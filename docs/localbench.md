@@ -28,9 +28,9 @@ Each trial starts at 1024 × 680. The first committed choice or save is final. T
 
 The eight tasks cover offer comparison, document revision, an order total, file selection, a Mail-to-Notes transfer, an upgrade popup, exact dictation and cancellation. They use browser simulations. Voice cases present text, and the interruption appears after a click. They measure neither speech recognition nor real-time interruption latency. The file and transfer scenarios never operate on native apps. Scores do not transfer to OSWorld or any public leaderboard.
 
-The Aurafall planner stays active for a whole task. The Claude reference runs a tool-free CLI invocation per decision with the last few actions and one image. The API adapters use their own client libraries. Wall times include model, network and process overhead. They compare complete setups and cannot isolate model speed. Token totals cover only mutually reported tasks, can include cached input and depend on provider conventions. Unfinished Aurafall trials have unknown token usage. Use multiple seeds and repeat runs before drawing performance conclusions.
+The Aurafall planner stays active for a whole task. The Claude reference runs a tool-free CLI invocation per decision with the last few actions and one image. The API adapters use their own client libraries. Aurafall and `claude-warm` stay open in daily use, so their clock starts at the request, once they are ready. For the others wall times include model, network and process overhead. Runs from before this change timed the start of Aurafall too (`config.json` has no `start` then) and cannot be combined with newer ones. They compare complete setups and cannot isolate model speed. Token totals cover only mutually reported tasks, can include cached input and depend on provider conventions. Unfinished Aurafall trials have unknown token usage. Use multiple seeds and repeat runs before drawing performance conclusions.
 
-`config.json` records the conditions and fixture hash. `results.json` records outcomes, timing, reported tokens and action traces. Regenerate the standalone HTML with `python3 scripts/localbench/report.py build/local-pair`. Review generated text before sharing.
+`config.json` records the conditions and fixture hash. `results.json` records outcomes, timing, reported tokens, cost and action traces. `solved` is the time until the task was right, `seconds` until the assistant had finished, `startup` the tokens of its start, which `tokens` and `cost` leave out. Regenerate the standalone HTML with `python3 scripts/localbench/report.py build/local-pair`. Review generated text before sharing.
 
 ### Check the effect of memory
 
@@ -79,7 +79,36 @@ On macOS, version 2 translates Linux Ctrl+Left and Ctrl+Right to Option for word
 python3 scripts/localbench/report.py build/test-comparison
 ```
 
+### Aurafall against plain Claude, both already running
+
+Measured on 27 December 2026 with `19d112e`, one trial per task, five parts side by side, Chromium 159.0.8154.6. "Before" is `96ffa28`. Aurafall ran with the app's own prompt and all its actions (`aurafall-full`). Plain Claude (`claude-warm`) is one open session with a short prompt made for this simulator. It cannot control a Mac.
+
+| 100 tasks, seed 43 | Correct | Task right, median | Finished, median | Total | Cost | Reported tokens | Tokens to start |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Aurafall, Sonnet 5.6 | 100 | 1.41 s | 1.92 s | 260 s | $1.05 | 1,656,915 | 7,705 |
+| Aurafall before, Sonnet 5.6 | 100 | 1.35 s | 2.31 s | 267 s | $1.43 | 3,428,647 | 12,896 |
+| Plain Claude, Sonnet 5.6 | 100 | 1.46 s | 2.50 s | 289 s | $1.19 | 644,752 | 911 |
+
+With seed 17 the same setups finished in a median 2.04, 2.40 and 2.73 seconds, and plain Claude Opus 5.6 in 3.72 seconds for $2.48. All were right 100 times.
+
+- Aurafall saves the call that only says a task is done. The task itself is right a little later than before.
+- The slowest tasks got slower. The 95th percentile until finished is 4.97 s, against 4.44 s before and 4.60 s for plain Claude. These are tasks that need a look after every click: `interrupt` takes 4.80 s against 3.29 s before, `handoff` 4.67 s against 4.33 s.
+- Most of Aurafall's tokens are read from Claude's cache, which costs little. That is why it reports more tokens than plain Claude and still costs less per task.
+- Up to $0.013 of the cost of plain Claude is Claude Code naming the session with Haiku, which Aurafall turns off.
+- The start is not in the cost. With nothing cached it is about $0.03 for Aurafall and under $0.01 for plain Claude, so Aurafall only becomes the cheaper one after about 20 of these tasks.
+- Repeating the same tasks within an hour finds their screenshots in the cache and makes a run look cheaper. Take a new seed to compare costs.
+
+```sh
+env -u ANTHROPIC_API_KEY scripts/localbench/run --hundred --seed 43 --steps 10 --agents aurafall-full:sonnet --out build/ready-aura
+env -u ANTHROPIC_API_KEY scripts/localbench/run --hundred --seed 43 --steps 10 --agents claude-warm:sonnet --out build/ready-plain
+python3 scripts/localbench/compare.py build/ready-{aura,plain} --out build/ready-comparison
+```
+
+Set `AURAFALL_TEST_RUNNER` to a command that runs the tests of another build, such as an optimized or an older one, to measure that instead.
+
 ### First 100-task comparison
+
+This run started every assistant from cold for each task, which counted against Aurafall.
 
 The first 100-case run used the compact simulator prompt and 11 guest tools for Aurafall with the Sonnet alias. The installed Mac app uses its regular system prompt and all tools. The shorter configuration removes instructions about capabilities that do not exist inside the simulated guest. Use `--agents aurafall:sonnet aurafall-full:sonnet` to compare the two prompts and catalogs in the same simulator. Both stay inside the guest. The regular OSWorld bridge retains the full configuration by default.
 

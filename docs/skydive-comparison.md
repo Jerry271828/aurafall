@@ -59,6 +59,28 @@ The test with 60 identical controls across two different images replaced 2,118 b
 
 [TaskEfficiencyTests.swift](../Tests/AurafallTests/TaskEfficiencyTests.swift) exercises four simulated workflows (Notes, Chrome, Cursor and Slack), browser context changes, unsupported requests, literal punctuation, Unicode, phone approval, streamed JSON at every split, oversized batches and stale control lists. The new stream parser validates the array header before acting and stops speculative processing at an invalid step. The normal completed tool call handles unsupported headers.
 
+### Fourth pass · fewer model calls
+
+A request used to end with one more model call, in which Claude looked at the result and only said "ok". Every call also read 50 tool descriptions and the coding rules in the user's own `CLAUDE.md`.
+
+| Change | Effect and limits |
+| --- | --- |
+| The request ends with the reply Claude gave along with its steps | Saves the last call. Claude still looks if a step failed, nothing changed on the screen, something was approved, the steps are to be learned, or the user added something. |
+| Actions are lines in the description of `do_steps`, not tools of their own | The start takes 7,705 tokens instead of 12,896. |
+| `confirm_action` takes the steps that follow | They run as soon as they are approved, and not at all otherwise. Saves a call for each message sent. |
+| No picture after a page or a list was read as text | Saves about 1,000 tokens each time. |
+| `CLAUDE.md` files and session titles are left out | Jobs in a project folder still read them. |
+| Line breaks inside a message are typed as Shift+Return in ChatGPT, Claude and Slack | A question of several lines could be sent in two pieces. Only tested on the simulated Mac. |
+
+Thirty-five everyday requests across apps, with real Claude on a [simulated Mac](../Tests/AurafallTests/VibeCodingTests.swift), twice per build in the order new, old, old, new:
+
+| | Right | Reply, mean | Model calls | Tokens | Cost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before (`96ffa28`) | 70 of 70 | 5.13 s | 122 | 2,886,597 | $1.40 |
+| After (`19d112e`) | 70 of 70 | 5.22 s | 109 | 1,375,648 | $1.06 |
+
+The user gets the reply equally fast, as it was already given before the check. The prompt was adjusted with these requests, so they are no independent test. The [100 single-screen tasks](localbench.md#aurafall-against-plain-claude-both-already-running) are.
+
 #### Compare future builds
 
 On each revision run the full Swift tests first, then collect the following log on the same Mac with similar load. Change the filename for the candidate. Keep the same compiler configuration across both builds. These debug test logs are for new comparisons, separate from the optimized parser table.
