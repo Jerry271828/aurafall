@@ -1,0 +1,116 @@
+import AVFoundation
+
+/// Listens while Aurafall talks: takes the reply out of what the microphone hears and notices when somebody talks over it.
+final class TalkOver: @unchecked Sendable {
+    /// 16 kHz sound and when it was played or heard.
+    struct Track {
+        private(set) var start: TimeInterval = 0, samples: [Float] = []
+        private static let inexact = 160, gone = Int(Dictation.sampleRate)   // samples
+        var end: TimeInterval { start + Double(samples.count) / Dictation.sampleRate }
+
+        /// The clocks of two devices differ a little, and the canceller gets used to that. Moving the sound each time it would not.
+        mutating func add(_ new: [Float], at time: TimeInterval) {
+            let gap = samples.isEmpty ? Self.gone : Int(((time - end) * Dictation.sampleRate).rounded())
+            if gap >= Self.gone || gap < -Self.inexact { (start, samples) = (time, new) } else {
+                samples += [Float](repeating: 0, count: gap > Self.inexact ? gap : 0) + new
+            }
+        }
+        /// Silence where there is nothing.
+        func part(at time: TimeInterval, count: Int) -> [Float] {
+            let first = Int(((time - start) * Dictation.sampleRate).rounded())
+            return (first..<first + count).map { samples.indices.contains($0) ? samples[$0] : 0 }
+        }
+        mutating func forget(before time: TimeInterval) {
+            let old = min(samples.count, max(0, Int(((time - start) * Dictation.sampleRate).rounded())))
+            samples.removeFirst(old)
+            start += Double(old) / Dictation.sampleRate
+        }
+    }
+
+    private static let block = EchoCanceller.block, blockTime = Double(block) / Dictation.sampleRate
+    /// The speakers' sound is known a little before the microphone hears it. If it still isn't after this long, nothing was playing.
+    private static let patience: TimeInterval = 0.25
+    /// So many of the latest blocks (16 ms each) have to be a voice. Then it is looked at again after that many more.
+    private static let voiced = 10, latest = 16, again = 20
+    private static let kept = 500, breath = 25, onset = 19, learning = 190   // blocks: 8 s, 0.4 s, 0.3 s, 3 s
+
+    private let lock = NSLock()
+    private var canceller = EchoCanceller(), detector = SpeechDetector()
+    private var played = Track(), heard = Track()
+    private var clean: [(sound: [Float], isVoice: Bool)] = [], sinceLook = again, began = 0   // where in `clean` somebody began to talk
+    private var learned = 0   // blocks of a reply heard in this room
+
+    /// What the speakers play.
+    func playing(_ samples: [Float], at time: TimeInterval) { lock.withLock { played.add(samples, at: time - Self.margin) } }
+    /// A sound that seemed to come after its own echo couldn't be taken out, and clocks aren't exact.
+    private static let margin: TimeInterval = 0.03
+
+    /// What the microphone hears. Returns it without the reply, up to `patience` later, and whether somebody seems to talk.
+    func hear(_ samples: [Float], at time: TimeInterval) -> (sound: [Float], isTalking: Bool) {
+        lock.withLock {
+            heard.add(samples, at: time)
+            var sound: [Float] = [], isTalking = false
+            while heard.samples.count >= Self.block, played.end >= heard.start + Self.blockTime || heard.end - heard.start > Self.patience {
+                let playing = played.part(at: heard.start, count: Self.block)
+                let (next, damped) = canceller.clean(heard.samples.prefix(Self.block), playing: playing[...])
+                if AudioTap.level(playing) > Self.audible { learned += 1 }
+                heard.forget(before: heard.start + Self.blockTime)
+                detector.hear(damped)
+                clean.append((next, detector.hearsVoice))
+                sound += next
+                sinceLook += 1
+                if sinceLook >= Self.again, clean.suffix(Self.latest).filter(\.isVoice).count >= Self.voiced { (sinceLook, isTalking, began) = (0, true, beginning()) }
+            }
+            played.forget(before: heard.start - 1)
+            let old = max(0, clean.count - Self.kept)
+            clean.removeFirst(old)
+            began = max(0, began - old)
+            return (sound, isTalking)
+        }
+    }
+
+    private func beginning() -> Int {
+        var first = clean.count, silence = 0
+        for i in clean.indices.reversed() where silence <= Self.breath {
+            if clean[i].isVoice { (first, silence) = (i, 0) } else { silence += 1 }
+        }
+        return max(0, first - Self.onset)
+    }
+
+    /// Everything since somebody began to talk, without the reply.
+    func words() -> [Float] { lock.withLock { clean[began...].flatMap(\.sound) } }
+    /// The end of the recording, which was still waiting for what the speakers play.
+    func rest() -> [Float] { lock.withLock { defer { heard = Track() }; return heard.samples } }
+
+    /// A new reply. How the sound gets from the speakers to the microphone is remembered.
+    func begin() {
+        lock.withLock {
+            canceller.begin()
+            (clean, played, heard, detector, sinceLook, began) = ([], Track(), Track(), SpeechDetector(), Self.again, 0)
+        }
+    }
+    /// Another microphone or other speakers.
+    func forget() { lock.withLock { (canceller, learned) = (EchoCanceller(), 0) } }
+    /// Until then much of the reply is left in the sound, and can be taken for somebody's words.
+    var knowsTheRoom: Bool { lock.withLock { learned >= Self.learning } }
+    private static let audible: Float = 0.003
+
+    /// Tells somebody's words from what is left of the reply. Speech recognition finds words in that too, but other ones each time it looks.
+    /// Measured on 36 laptops and phones that played speech for 16 s: one look would stop 10 of them for nothing, two that agree 2.
+    struct Interruption {
+        private var before: Set<String> = [], lookedAt = Date.distantPast
+        /// What people begin with when they interrupt. The leftovers hardly ever do.
+        private static let atOnce: Set<String> = ["stop", "wait", "no", "nope", "hold", "hey", "enough", "be", "quiet", "shut"], still: TimeInterval = 1
+
+        /// `isSure`: it knows how the reply sounds in this room. Before that, only what begins with a word like "stop" or "wait" counts.
+        mutating func isReal(_ words: [String], over reply: [String], isStop: Bool, isSure: Bool, at now: Date = Date()) -> Bool {
+            let said = Set(words), new = said.subtracting(reply), isTheirs = !new.isEmpty && new.count * 2 >= said.count
+            if isTheirs, isStop || Self.atOnce.contains(words[0]) { return true }
+            let isSaidStill = isTheirs && isLikely(at: now) && !before.isDisjoint(with: said)
+            (before, lookedAt) = (isTheirs && isSure ? said : [], now)
+            return isSaidStill
+        }
+        /// Seen once, a moment ago.
+        func isLikely(at now: Date = Date()) -> Bool { !before.isEmpty && now.timeIntervalSince(lookedAt) < Self.still }
+    }
+}

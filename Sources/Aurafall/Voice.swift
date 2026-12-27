@@ -16,9 +16,11 @@ final class Voice {
 
     /// How long a pause ends the request: short for a complete instant command, long when the sentence is clearly unfinished.
     static func pause(after text: String, instant: Bool) -> TimeInterval {
-        if instant { return 0.35 }
-        return unfinishedEndings.contains(words(text).last ?? "") || isOnlyAddressed(text) ? unfinishedPause : 0.7
+        if instant, !text.hasSuffix(",") { return 0.35 }
+        return unfinishedEndings.contains(words(text).last ?? "") || isOnlyAddressed(text) ? unfinishedPause : usualPause
     }
+    /// People stop this long after a whole sentence and then go on. Claude already works on what was said, so little of it is lost.
+    private static let usualPause: TimeInterval = 1.1
     /// "Ask ChatGPT…", "Tell Claude Code…", "commit it with the message…": what to say to them is still to come. A last "to" is often heard as "2".
     private static func isOnlyAddressed(_ text: String) -> Bool {
         QuickRoute.core(text).range(of: #"(?:^|\b(?:and|then)\s+)(?:ask|tell|message|text|email|have)\s+(?:claude\s+code|\w+|\w+(?:\s+\w+)?\s+(?:too|two|2))$|\bwith\s+the\s+message$"#, options: [.regularExpression, .caseInsensitive]) != nil
@@ -87,8 +89,8 @@ final class Voice {
         let input = engine.inputNode
         if forName, let own = Microphone.builtInInsteadOfBluetooth() { try input.auAudioUnit.setDeviceID(own) }
         guard input.outputFormat(forBus: 0).sampleRate > 0 else { throw ToolError.failed("no microphone is connected") }
-        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [tap] buffer, _ in
-            tap.ingest(buffer)
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [tap] buffer, when in
+            tap.ingest(buffer, at: when.isHostTimeValid ? AVAudioTime.seconds(forHostTime: when.hostTime) : nil)
         }
         engine.prepare()
         try engine.start()
@@ -109,6 +111,7 @@ final class Voice {
     private func reopenMicrophone() async {
         try? await Task.sleep(for: Speaker.deviceSettles)
         guard let engine, !engine.isRunning else { return }
+        tap.talkOver.forget()
         do { try openMicrophone(forName: isForName) } catch {
             guard Session.shared.micOn else { return closeMicrophone() }   // the standby task tries again
             stop()
@@ -128,8 +131,38 @@ final class Voice {
         return true
     }
 
-    /// Ignores the microphone while Aurafall talks, so it never answers itself.
-    func setMuted(_ muted: Bool) { tap.setMuted(muted) }
+    /// While Aurafall talks, what the microphone hears is no request, so it never answers itself.
+    /// `reply`: what it says, if its sound is known to `tap.talkOver`. Then talking over it stops it.
+    func setMuted(_ muted: Bool, saying reply: String? = nil) {
+        (self.reply, interruption) = (Session.shared.micOn ? reply : nil, .init())
+        if self.reply != nil { tap.onTalkOver = { Task { @MainActor in await Voice.shared.talkedOver() } } }
+        tap.setMuted(muted, overhearing: self.reply != nil)
+    }
+    private var reply: String?   // nil once somebody has talked over it
+    var canBeTalkedOver: Bool { reply != nil }
+    private var isLookingWhoTalks = false, hasTalkedOver = false, interruption = TalkOver.Interruption()
+
+    /// Somebody seems to talk over the reply. If they do, it stops, and what they have said so far is the beginning of a request.
+    private func talkedOver() async {
+        guard let reply, !isLookingWhoTalks else { return }
+        isLookingWhoTalks = true
+        defer { isLookingWhoTalks = false }
+        let heard = await OwnWords().words(in: tap.talkOver.words())
+        guard self.reply == reply, Session.shared.micOn, let text = heard.text.map(HeardNames.correct) else { return }
+        let isStop = Session.shared.asksToStop(text)
+        guard heard.who != .someoneElse || isStop, interruption.isReal(Self.words(text), over: Self.words(reply), isStop: isStop, isSure: tap.talkOver.knowsTheRoom) else { return }
+        letThemTalk()
+        Speaker.shared.stop()
+    }
+    private func letThemTalk() {
+        (reply, hasTalkedOver) = (nil, true)
+        tap.takeOver()
+    }
+    /// The reply is over. Somebody may have begun to talk in its last moment.
+    func heardOut() async {
+        while isLookingWhoTalks { try? await Task.sleep(for: .milliseconds(15)) }
+        if reply != nil, interruption.isLikely() { letThemTalk() }
+    }
 
     func stop() {
         ear = OwnWords()
@@ -312,7 +345,8 @@ final class Voice {
         if tap.isOnlyNear, follower == nil { farWords = count; return }
         let near = farWords == 0 ? words : words.split(separator: " ").dropFirst(farWords).joined(separator: " ")
         let text = withoutName(HeardNames.correct(near))
-        guard !text.isEmpty || words.isEmpty else { return }   // only its name
+        guard !Self.words(text).isEmpty || words.isEmpty else { return }   // only its name, or a full stop
+        guard follower != nil || tap.isAudible else { return }   // it finds a "yeah" in the noise of a silent room too
         let session = Session.shared
         if isOwner { session.input = text }
         if Self.isStopCommand(text), session.isWorking {
@@ -476,11 +510,17 @@ final class Voice {
         guard session.micOn else { return }
         if Self.isScreenLocked(), !session.asksToStop(heard) { return stop() }   // locked while they were talking
         if ear.isOwner || !VoiceCheck.shared.isOn { session.input = "" }   // what others say never got there
-        let isIgnored = !who.isObeyed && !session.asksToStop(heard) && !(who == .unsure && Self.isGoodbye(heard))
-        if isIgnored, !heard.isEmpty { VoiceCheck.shared.turnedAway(who) }
+        let isHush = hasTalkedOver && session.isFree && Self.onlyAsksForQuiet(heard)
+        hasTalkedOver = false
+        let isIgnored = isHush || !who.isObeyed && !session.asksToStop(heard) && !(who == .unsure && Self.isGoodbye(heard))
+        if isIgnored, !isHush, !heard.isEmpty { VoiceCheck.shared.turnedAway(who) }
         if heard.isEmpty || isIgnored { Agent.shared.cancelEarly() } else { session.submit(heard, note: note(on: heard, live: live, by: who, ear)) }
         await listening.value
     }
+
+    /// "Wait", "hold on a second": said over a reply it did what it was for, and Claude would only start talking again.
+    static func onlyAsksForQuiet(_ text: String) -> Bool { !words(text).isEmpty && words(text).allSatisfy(quietWords.contains) }
+    private static let quietWords: Set<String> = ["wait", "hold", "on", "hey", "enough", "be", "quiet", "shut", "up", "a", "second", "sec", "minute", "moment", "just", "uh", "um", "oh"]
 
     /// Only "stop" and what people say around it, so "stop the music" is still a request.
     static func isStopCommand(_ text: String) -> Bool {
@@ -505,7 +545,9 @@ final class AudioTap: @unchecked Sendable {
     private let lock = NSLock()
     private var samples: [Float] = []
     private var sink: PartialRecognizer?
-    private var muted = false
+    /// `deaf` and `overhearing`: Aurafall talks. `echoing`: it was just stopped by somebody, and its last words are still in the room.
+    private enum Ear: Equatable { case open, deaf, overhearing, takingOver, echoing(until: Date) }
+    private var ear = Ear.open
     private var loudness: Float = 0
     private var lastLoudAt = Date.distantPast
     private var isWaiting = true   // nothing said yet, so old silence can go
@@ -557,7 +599,14 @@ final class AudioTap: @unchecked Sendable {
 
     /// Called on the audio thread when someone starts talking.
     var onVoice: (@Sendable () -> Void)?
+    /// Called on the audio thread when someone seems to talk while Aurafall does.
+    var onTalkOver: (@Sendable () -> Void)?
+    let talkOver = TalkOver()
+    /// The room and the speakers go on for a moment after a reply was stopped.
+    private static let echoTail: TimeInterval = 0.6
 
+    /// Whether anybody can have been talking, even far away.
+    var isAudible: Bool { Self.levels(samplesSoFar()).contains { $0 > Self.voiceLevel / 2 } }
     /// Seconds since the microphone last heard anything close to the speaker's own loudness.
     var quietTime: TimeInterval { Date().timeIntervalSince(lastLoud) }
     var lastLoud: Date { lock.withLock { lastLoudAt } }
@@ -566,12 +615,47 @@ final class AudioTap: @unchecked Sendable {
 
     init() { DispatchQueue.global().async { SpeechDetector.prepare() } }   // or the first word would wait for it
 
-    func setMuted(_ value: Bool) { lock.lock(); muted = value; lock.unlock() }
+    func setMuted(_ value: Bool, overhearing: Bool = false) {
+        if value, overhearing { talkOver.begin() }
+        lock.withLock {
+            if value { ear = overhearing ? .overhearing : .deaf } else if ear == .deaf || ear == .overhearing { ear = .open }
+        }
+    }
+    /// Goes on with what was said over the reply, as if it was being said now. The audio thread does it, so everything stays in order.
+    func takeOver() { lock.withLock { ear = .takingOver } }
 
-    func ingest(_ buffer: AVAudioPCMBuffer) {
-        lock.lock(); let skip = muted; lock.unlock()
-        if skip { return }
+    /// `time` is when it began, by the clock that `AVAudioTime` uses.
+    func ingest(_ buffer: AVAudioPCMBuffer, at time: TimeInterval? = nil) {
+        let ear = lock.withLock { self.ear }
+        if ear == .deaf { return }
         let resampled = Dictation.resample(buffer)
+        guard ear != .open else { return take(resampled, buffer) }
+        let (sound, isTalking) = talkOver.hear(resampled, at: time ?? AVAudioTime.seconds(forHostTime: mach_absolute_time()))
+        switch ear {
+        case .takingOver:
+            passOn(talkOver.words(), as: buffer)
+            change(from: ear, to: .echoing(until: Date() + Self.echoTail))
+        case .echoing(let end):
+            passOn(sound, as: buffer)
+            guard Date() > end else { return }
+            passOn(talkOver.rest(), as: buffer)
+            change(from: ear, to: .open)
+        default: if isTalking { onTalkOver?() }
+        }
+    }
+    private func change(from old: Ear, to new: Ear) { lock.withLock { if ear == old { ear = new } } }   // unless the next reply has begun
+
+    /// In parts as long as the microphone's, and in its format, as the live recognizer expects.
+    private func passOn(_ sound: [Float], as buffer: AVAudioPCMBuffer) {
+        let step = max(1, Int(Double(buffer.frameLength) / buffer.format.sampleRate * Dictation.sampleRate))
+        for start in stride(from: 0, to: sound.count, by: step) {
+            let part = Array(sound[start..<min(sound.count, start + step)])
+            guard let whole = ChineseSpeech.buffer(part, rate: Dictation.sampleRate) else { continue }
+            take(part, Dictation.convert(whole, to: buffer.format) ?? whole)
+        }
+    }
+
+    private func take(_ resampled: [Float], _ buffer: AVAudioPCMBuffer) {
         let level = Self.level(resampled)
         lock.lock()
         samples += resampled

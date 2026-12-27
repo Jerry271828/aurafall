@@ -131,7 +131,7 @@ func e2eAgentsCodeAndChatTogether() async throws {
     ]
     for (text, want) in expected { #expect(route(text) == want, "\(text)") }
     let inputs: [(String, QuickRoute)] = [
-        ("zoom in", .press("cmd+=", done: "Zoomed in.")), ("Undo that.", .press("cmd+z", done: "Undid that.")),
+        ("zoom in", .press("cmd+=", done: "Zoomed in.")), ("Undo that.", .press("cmd+z", done: "Undid that.")), ("Undo that,", .press("cmd+z", done: "Undid that.")),
         ("Press Command Shift T", .press("command+shift+t", done: "Pressed command+shift+t.")), ("hit enter", .press("enter", done: "Pressed enter.")),
         ("press cmd+l please", .press("cmd+l", done: "Pressed cmd+l.")), ("double click", .clickHere(.left, count: 2)),
         ("Right-click here.", .clickHere(.right, count: 1)), ("click", .clickHere(.left, count: 1)),
@@ -152,9 +152,9 @@ func e2eAgentsCodeAndChatTogether() async throws {
 }
 
 @MainActor @Test func pausesFitTheSentence() {
-    #expect(Voice.pause(after: "Go to Chrome", instant: true) < 0.5)
-    #expect(Voice.pause(after: "summarize this page.", instant: false) == 0.7)
-    for text in ["ask ChatGPT what this means", "tell Claude Code yes", "tell Claude yes", "message Maya that I'm late", "open Notes", "undo that"] { #expect(Voice.pause(after: text, instant: false) == 0.7, "\(text)") }
+    #expect(Voice.pause(after: "Go to Chrome", instant: true) < 0.5 && Voice.pause(after: "Go to Chrome,", instant: true) > 1)
+    #expect(Voice.pause(after: "summarize this page.", instant: false) == 1.1)
+    for text in ["ask ChatGPT what this means", "tell Claude Code yes", "tell Claude yes", "message Maya that I'm late", "open Notes", "undo that"] { #expect(Voice.pause(after: text, instant: false) == 1.1, "\(text)") }
     for text in ["or other window for um", "open Notes and", "write an email to...", "Ask ChatGPT.", "Okay, tell Claude Code", "Tell Claude Code 2.", "Tell Claude Cog too.", "Open Cursor and ask Claude", "Commit it with the message", "Make a branch called"] { #expect(Voice.pause(after: text, instant: false) > 1.5) }
 }
 
