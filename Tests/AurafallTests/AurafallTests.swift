@@ -355,6 +355,29 @@ func e2eEarlyStartWaitsForTheUser() async throws {
         #expect(!BarController.shared.isVisible)
     }
 
+    @MainActor @Test func whatOpenedWhileTheUserWasTalkingIsNotOpenedAgain() async throws {
+        let mac = PretendMac(), session = Session.shared, agent = Agent.shared, speaks = AppSettings.shared.speakReplies
+        let safari = QuickRoute.openApp("Safari"), site = QuickRoute.openURL(URL(string: "https://github.com")!)
+        AppSettings.shared.speakReplies = false
+        Tools.standIn = { await mac.run($0, $1) }
+        defer { (Tools.standIn, agent.opened, session.phase, AppSettings.shared.speakReplies) = (nil, [], .idle, speaks) }
+        session.phase = .idle
+        func done(_ text: String, opened: [QuickRoute]) async -> [String] {
+            let before = mac.log.count
+            agent.startOpening(opened)
+            agent.opened = opened
+            session.submit(text)
+            agent.opened = []
+            #expect(await AppControl.waitUntil(5) { !session.isWorking })
+            return mac.log.dropFirst(before).map { "\($0.name) \($0.detail)" }
+        }
+        let both = await done("Open Safari, go to GitHub and scroll down", opened: [safari, site])
+        #expect(both.count == 3 && both[0].hasPrefix("open_app") && both[1].hasPrefix("open_url") && both[2].contains("scroll"), "\(both)")
+        #expect(session.reply == "Opened Safari. Opened github.com. ok")
+        let app = await done("Open Safari and scroll down", opened: [safari])   // they may have clicked elsewhere since
+        #expect(app.count == 3 && app[1].contains("openApp") && app[2].contains("scroll"), "\(app)")
+    }
+
     /// A field of several lines could also take Return for a new line.
     @MainActor @Test func returnSendsWhatWasTypedInTheBar() throws {
         let session = Session.shared, draft = session.input

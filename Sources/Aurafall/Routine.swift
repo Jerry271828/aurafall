@@ -25,6 +25,13 @@ struct Routine {
         }
     }
 
+    /// Without opening the sites that Aurafall opens itself for this request, which would leave two tabs.
+    func steps(besides opened: [QuickRoute]) -> [[String: Any]] {
+        func bare(_ url: String) -> String { url.lowercased().trimmingCharacters(in: ["/"]) }
+        let sites = opened.compactMap { if case .openURL(let url) = $0 { bare(url.absoluteString) } else { nil } }
+        return steps.filter { $0["tool"] as? String != "open_url" || !sites.contains(bare(($0["args"] as? [String: Any])?["url"] as? String ?? "")) }
+    }
+
     /// In a chat that sends, in a terminal it runs.
     var pressesReturn: Bool {
         steps.contains { step in
