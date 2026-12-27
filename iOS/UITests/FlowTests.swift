@@ -23,8 +23,11 @@ final class FlowTests: XCTestCase {
         let app = try await open()
         try await mock("hear", "send Sam a message")
         app.buttons["Talk"].tap()
-        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
-        if allow.waitForExistence(timeout: 2) {
+        // iOS can expose the same permission button as both parent and child.
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            .alerts.matching(NSPredicate(format: "label CONTAINS[c] %@", "microphone"))
+            .buttons.matching(NSPredicate(format: "label == %@", "Allow")).firstMatch
+        if allow.waitForExistence(timeout: 5) {
             shoot("microphone")
             allow.tap()
         }
