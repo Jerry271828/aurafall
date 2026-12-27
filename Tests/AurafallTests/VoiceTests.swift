@@ -510,3 +510,18 @@ func e2eShortCommandsActAtOnce() async throws {
     }
     for isListening in [true, false] { #expect(await Chime.shared.play(isListening: isListening, volume: 0)) }
 }
+
+@Test func theGreetingSetsProximityEvenWhenLoudConversationIsStillBuffered() throws {
+    let tap = AudioTap(), calls = LiveTexts()
+    tap.ingest(try sound(0.001))
+    for _ in 0..<10 { tap.ingest(try sound(0.7)) }
+    for _ in 0..<12 { tap.ingest(try sound(0.001)) }
+    for _ in 0..<6 { tap.ingest(try sound(0.04)) }
+    tap.followOnlyNear(0.2)
+    _ = tap.takeSamples()
+    tap.onVoice = { calls.add("voice") }
+    tap.ingest(try sound(0.006))
+    #expect(calls.all.isEmpty)
+    tap.ingest(try sound(0.025))
+    #expect(calls.all.count == 1)
+}

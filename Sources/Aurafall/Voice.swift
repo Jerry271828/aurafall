@@ -436,6 +436,8 @@ final class Voice {
                 let voiceEnd = tap.lastLoud
                 if !liveText.isEmpty, isOwner { Agent.shared.glanceAhead() }
                 let said = tap.samplesSoFar(), heard = await ear.words(in: said)
+                guard !Task.isCancelled else { return }
+                guard tap.lastLoud == voiceEnd else { startOver(); continue }
                 var text = heard.text.map { withoutName($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 // Others in the room can turn "bye" or "scroll down" into something else, so a short one is also looked at on its own.
                 var isolated: String?
@@ -458,6 +460,16 @@ final class Voice {
                 guard tap.lastLoud == voiceEnd else {   // they went on talking
                     startOver()
                     continue
+                }
+                // The full and isolated clips already agree. Once the final
+                // pause has elapsed, avoid decoding this quiet name again.
+                if looked == 0, !VoiceCheck.shared.isOn, AppSettings.shared.wakeByName,
+                   who.isObeyed, !ear.isCut, let text, let isolated,
+                   Self.name.confirmsFusedGoodbye(text, retry: isolated),
+                   tap.quietTime >= Self.looks[1], AudioTap.clearName(in: said) != nil,
+                   tap.lastLoud == voiceEnd {
+                    session.input = ""
+                    return session.leave()
                 }
                 looked += 1
                 // A later filtered pass can invalidate a provisional mixed transcript.
@@ -622,7 +634,10 @@ final class AudioTap: @unchecked Sendable {
     /// Measured from what was just said. Not from its loudest moment, which may be a key press.
     /// `share`: how much softer the rest may be.
     func followOnlyNear(_ share: Float) {
-        let levels = Self.levels(samplesSoFar()), most = levels.max() ?? 0
+        // A single transcription may include earlier, louder conversation.
+        // Use only the speaker after the last long pause to set proximity.
+        let all = Self.levels(samplesSoFar())
+        let levels = all.dropFirst(Self.latestOnset(all) / Self.frame), most = levels.max() ?? 0
         let voiced = levels.filter { $0 > most * Self.quietShare }.sorted()
         lock.withLock { nearLevel = voiced.isEmpty ? 0 : voiced[voiced.count * 3 / 4] * share }
     }
@@ -639,10 +654,9 @@ final class AudioTap: @unchecked Sendable {
         return (start, [Float](repeating: 0, count: second / 5) + samples[start..<end] + [Float](repeating: 0, count: second / 2))
     }
 
-    /// The four-second window may still contain a louder sentence. Split
-    /// only after a long pause, and only for the isolated-name retry.
-    static func nameRetry(in samples: [Float]) -> (start: Int, samples: [Float])? {
-        let levels = levels(samples)
+    /// The four-second window may still contain a louder sentence.
+    /// Preserve the onset of the latest phrase and any short internal pauses.
+    private static func latestOnset(_ levels: [Float]) -> Int {
         var start = 0, previous: Int?
         for i in levels.indices where levels[i] > voiceLevel {
             if let previous, (i - previous - 1) * frame >= Int(longPause * Dictation.sampleRate) {
@@ -650,6 +664,11 @@ final class AudioTap: @unchecked Sendable {
             }
             previous = i
         }
+        return start
+    }
+
+    static func nameRetry(in samples: [Float]) -> (start: Int, samples: [Float])? {
+        let start = latestOnset(levels(samples))
         guard let clear = clearName(in: Array(samples[start...])) else { return nil }
         return (start, clear)
     }
