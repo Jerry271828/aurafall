@@ -20,7 +20,6 @@ ICONSET="$STAGE/Aurafall.iconset" && mkdir -p "$ICONSET"
 cp Assets/Logo.png "$APP/Contents/Resources/Logo.png"
 cp -R Phone Assets/VoiceCheck.mlmodelc Assets/SpeechDetector.mlmodelc "$APP/Contents/Resources/"
 cp Assets/README.md Assets/VoiceCheck-LICENSE.txt "$APP/Contents/Resources/"
-cp -R .build/release/FluidAudio_LuxTtsG2pResources.bundle "$APP/Contents/Resources/"
 cp Assets/Logo.png "$ICONSET/base.png"
 for s in 16 32 128 256 512; do
   sips -z $s $s "$ICONSET/base.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
