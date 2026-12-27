@@ -47,7 +47,7 @@ final class PhoneLink: ObservableObject {
     var voice: () -> ((String) async throws -> [Float])? = PhoneLink.kokoro
     var hearChinese: ([Float]) async throws -> String = { try await ChineseSpeech.transcribe($0) }
     var chineseProblem: () async -> String? = { await ChineseSpeech.shared.problem() }
-    var chineseVoice: () -> ((String) async throws -> [Float])? = ChineseVoice.reader
+    var chineseVoice: () -> ((String) async throws -> [Float])? = { ChineseVoice.phoneReader() }
 
     init() {
         phonesChange = phones.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
@@ -362,8 +362,20 @@ final class PhoneLink: ObservableObject {
         reply = (text, speech)
     }
 
+    /// A deliberate handoff from the Mac. Never move a pending confirmation.
+    @discardableResult func shareLastReply(with id: UUID) -> Bool {
+        let session = Session.shared
+        guard server.isRunning, phones.contains(id), session.phase == .idle, !session.startedEarly,
+              !Agent.shared.isAtWork, !Agent.shared.isChecking, !Voice.isScreenLocked(),
+              let text = session.reply, !text.isEmpty else { return false }
+        origin = id
+        say(text)
+        return true
+    }
+
     /// The user has left the Mac, so the phone they used last is told what comes of their last request, and asked for a yes.
     func takeOver() {
+        LiveGuide.shared.cancel()
         guard origin == nil, server.isRunning else { return }
         origin = phones.all.max { $0.lastUsed < $1.lastUsed }?.id
     }
@@ -373,8 +385,14 @@ final class PhoneLink: ObservableObject {
 
     /// A background agent has finished. That can wait until the phone has its reply to what it is asking right now.
     func tell(about job: AgentJob) {
+        guard let destination = origin else { return }
         Task {
-            repeat { try? await Task.sleep(for: .seconds(1)) } while !Session.shared.isFree
+            guard origin == destination else { return }
+            while !Session.shared.isFree {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard origin == destination else { return }
+            }
+            guard phones.contains(destination) else { return }
             AgentJobs.shared.show(job)
             Speaker.shared.say(origin == nil ? nil : Session.shared.reply)
         }

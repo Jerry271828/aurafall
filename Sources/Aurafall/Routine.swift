@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// A request Claude carried out with one fixed list of steps, so the same words can be done again at once, without Claude.
 struct Routine {
@@ -57,10 +57,41 @@ struct Routine {
         return Routine(request: request, steps: steps, say: say)
     }
 
-    @MainActor static func learn(_ routine: Routine) {
+    /// Window and browser operations with implicit targets are only valid in
+    /// the same foreground app. Revalidate old records against today's rules.
+    var dependsOnFront: Bool {
+        for step in steps {
+            let args = step["args"] as? [String: Any]
+            switch step["tool"] as? String {
+            case "open_app", "activate_app": return false
+            case "window_action": return (args?["app"] as? String)?.isEmpty != false
+            case "browser_navigate": return (args?["browser"] as? String)?.isEmpty != false
+            case "open_url": return true
+            default: continue
+            }
+        }
+        return false
+    }
+
+    @MainActor static func replay(_ request: String) -> Routine? {
+        guard let routine = find(request), routine.isSafe, routine.steps.count <= Tools.maxSteps else { return nil }
+        if routine.dependsOnFront {
+            guard let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                  !PasswordApps.matches(front),
+                  saved.first(where: { $0["words"] == words(request) })?["front"] == front else { return nil }
+        }
+        return routine
+    }
+
+    @MainActor static func learn(_ routine: Routine, front: String? = nil) {
         guard routine.isSafe, let json = try? JSONSerialization.data(withJSONObject: routine.steps) else { return }
+        var entry = ["words": words(routine.request), "steps": String(decoding: json, as: UTF8.self), "say": routine.say]
+        if routine.dependsOnFront {
+            guard let front, !PasswordApps.matches(front) else { return }
+            entry["front"] = front
+        }
         forget(routine.request)
-        saved = (saved + [["words": words(routine.request), "steps": String(decoding: json, as: UTF8.self), "say": routine.say]]).suffix(limit)
+        saved = (saved + [entry]).suffix(limit)
     }
 
     static func forget(_ request: String) { saved = saved.filter { $0["words"] != words(request) } }

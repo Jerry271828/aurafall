@@ -32,6 +32,7 @@ extension UserDefaults {
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
+    @AppStorage("liveFrames", store: .app) var liveFrames = true
     @AppStorage("mouseSpeed", store: .app) var mouseSpeed: Double = 0.85          // 0 = slow, 1 = instant
     @AppStorage("actionSpeed", store: .app) var actionSpeedRaw = ActionSpeed.fast.rawValue
     @AppStorage("speedTier", store: .app) var speedTierRaw = SpeedTier.standard.rawValue

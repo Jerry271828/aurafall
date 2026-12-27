@@ -26,8 +26,18 @@ struct UIElementInfo: Equatable {
     }
 
     static func trim(_ s: String) -> String {
-        let one = s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-        return one.count > textLimit ? String(one.prefix(textLimit)) + "…" : one
+        // Normalize before counting. CRLF, for instance, changes character
+        // boundaries when the line feed becomes a space. Only scan the rest
+        // when the sample doesn't prove we need an ellipsis.
+        func normalized(_ input: String) -> String {
+            input.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        }
+        let sample = s.prefix(textLimit + 16)
+        let head = normalized(String(sample))
+        if head.count > textLimit { return String(head.prefix(textLimit)) + "…" }
+        guard sample.endIndex != s.endIndex else { return head }
+        let full = normalized(s)
+        return full.count > textLimit ? String(full.prefix(textLimit)) + "…" : full
     }
 
     var actionable: Bool { UIElementRules.actionableRoles.contains(role) }
@@ -61,18 +71,28 @@ enum UIElementRules {
 enum UIElementCollector {
     static func collect<E>(roots: [E], children: (E) -> [E], info: (E, String?) -> UIElementInfo, subrole: (E) -> String?,
                            maxDepth: Int = 40, maxVisited: Int = 4000, until deadline: Date = .distantFuture) -> [(info: UIElementInfo, element: E)] {
+        collect(roots: roots, inspect: { element, layer, descend in
+            let item = info(element, layer)
+            guard !UIElementRules.prunedRoles.contains(item.role) else { return (item, nil, []) }
+            return (item, layer == nil ? subrole(element) : nil, descend ? children(element) : [])
+        }, maxDepth: maxDepth, maxVisited: maxVisited, until: deadline)
+    }
+
+    static func collect<E>(roots: [E], inspect: (E, String?, Bool) -> (UIElementInfo, String?, [E]),
+                           maxDepth: Int = 40, maxVisited: Int = 4000, until deadline: Date = .distantFuture) -> [(info: UIElementInfo, element: E)] {
         var out: [(info: UIElementInfo, element: E)] = []
         var stack: [(E, Int, String?)] = roots.reversed().map { ($0, 0, nil) }
         var visited = 0
         while let (el, depth, inherited) = stack.popLast(), visited < maxVisited, Date() < deadline {
             visited += 1
-            var i = info(el, inherited)
+            let (item, subrole, children) = inspect(el, inherited, depth < maxDepth)
+            var i = item
             if UIElementRules.prunedRoles.contains(i.role) { continue }
-            let layer = inherited ?? UIElementRules.layerRoles[i.role] ?? subrole(el).flatMap { UIElementRules.layerRoles[$0] }
+            let layer = inherited ?? UIElementRules.layerRoles[i.role] ?? subrole.flatMap { UIElementRules.layerRoles[$0] }
             i.layer = layer
             if UIElementRules.listable(i) { out.append((i, el)) }
             guard depth < maxDepth else { continue }
-            for c in children(el).reversed() { stack.append((c, depth + 1, layer)) }
+            for c in children.reversed() { stack.append((c, depth + 1, layer)) }
         }
         return out
     }
@@ -87,13 +107,14 @@ enum UIElementOrdering {
         func group(_ i: UIElementInfo) -> Int {
             (i.layer == nil ? 3 : 0) + (i.actionable ? (i.enabled ? 0 : 1) : 2)
         }
-        let sorted = items.enumerated().sorted { a, b in
-            let fa = a.element.info.frame ?? .zero, fb = b.element.info.frame ?? .zero
-            let ka = (group(a.element.info), Int(fa.minY) / 8, Int(fa.minX), a.offset)
-            let kb = (group(b.element.info), Int(fb.minY) / 8, Int(fb.minX), b.offset)
-            return ka < kb
-        }.map(\.element)
-        return (Array(sorted.prefix(max(0, limit))), sorted.count > limit)
+        // Compute expensive role lookups once. Sort lightweight indices so
+        // elements and their strings never move through the comparison loop.
+        let keys = items.indices.map { index in
+            let item = items[index].info, frame = item.frame ?? .zero
+            return (group(item), Int(frame.minY) / 8, Int(frame.minX), index)
+        }
+        let ordered = keys.sorted { $0 < $1 }
+        return (ordered.prefix(max(0, limit)).map { items[$0.3] }, items.count > limit)
     }
 
     /// `#N role "name" = "value" (disabled) (in open menu) @x,y` with the center in screenshot pixels; N counts up from `first`.
@@ -151,4 +172,25 @@ enum UIElementCheck {
         let deltas = [a.minX - b.minX, a.minY - b.minY, a.width - b.width, a.height - b.height]
         return deltas.contains { abs($0) > tolerance } ? "moved or resized" : nil
     }
+}
+
+/// Reuse only the most recent listing. Keep the handles in ElementBook so
+/// eviction, a new window or a replacement control forces a fresh list.
+struct ElementListing {
+    let app: String, title: String, mapping: ScreenMapping, truncated: Bool
+    let first: Int, count: Int
+
+    func matches<E>(_ items: [(info: UIElementInfo, element: E)], in book: ElementBook<E>,
+                    app: String, title: String, mapping: ScreenMapping, truncated: Bool,
+                    same: (E, E) -> Bool) -> Bool {
+        guard self.app == app, self.title == title, self.mapping == mapping,
+              self.truncated == truncated, count == items.count, count > 0 else { return false }
+        for (i, current) in items.enumerated() {
+            guard let old = book[first + i], old.info == current.info,
+                  same(old.element, current.element) else { return false }
+        }
+        return true
+    }
+
+    var reminder: String { "Same controls #\(first)–#\(first + count - 1)." }
 }

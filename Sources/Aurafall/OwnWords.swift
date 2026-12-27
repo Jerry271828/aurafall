@@ -137,6 +137,26 @@ final class OwnWords {
         return (0..<count).map { stretch.lowerBound + $0 * length..<($0 == count - 1 ? stretch.upperBound : stretch.lowerBound + ($0 + 1) * length) }
     }
 
+    // One utterance only. Reuse transcription when all the added samples are
+    // below the noise floor. Even a single possible consonant triggers a new read.
+    private var prior: (audio: [Float], text: String)?
+    static func unchanged(_ before: [Float], _ after: [Float]) -> Bool {
+        !before.isEmpty && after.count >= before.count && after.count - before.count <= 8000 &&
+            after.dropFirst(before.count).allSatisfy { abs($0) < 0.0001 } &&
+            after.prefix(before.count).elementsEqual(before)
+    }
+    private func transcript(_ samples: [Float]) async -> String? {
+        if let prior, Self.unchanged(prior.audio, samples) {
+            Performance.trace.emitEvent("ReusedTranscript")
+            return prior.text
+        }
+        let end = Performance.span("Transcription")
+        defer { end() }
+        let result = await Dictation.shared.transcribe(samples)
+        if let result, !Task.isCancelled { prior = (samples, result) }
+        return result
+    }
+
     /// What was said and by whom, without what everybody else says. "Stop" counts from anyone, so if nobody counts it is their words.
     func words(in said: [Float], by hear: @escaping ([Float]) async throws -> String?) async throws -> (text: String?, who: VoiceCheck.Verdict) {
         // Both at once, unless others were already talking a moment ago.
@@ -147,7 +167,7 @@ final class OwnWords {
         return (isFirst ? try await all : try await hear(said), own.who)
     }
     func words(in said: [Float]) async -> (text: String?, who: VoiceCheck.Verdict) {
-        do { return try await words(in: said) { await Dictation.shared.transcribe($0) } } catch { return (nil, .off) }   // it never throws
+        do { return try await words(in: said) { await self.transcript($0) } } catch { return (nil, .off) }   // it never throws
     }
 }
 

@@ -81,6 +81,10 @@ fun Help(onBack: () -> Unit) {
             Text(stringResource(R.string.help), Modifier.padding(start = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp), Arrangement.spacedBy(12.dp)) {
+            Topic(stringResource(R.string.privacy))
+            Body(stringResource(R.string.disclosure))
+            Body(stringResource(R.string.retention))
+            Body(stringResource(R.string.headset_notice))
             Topic(stringResource(R.string.help_button))
             Body(stringResource(R.string.help_button_1))
             Body(stringResource(R.string.help_button_2, app))

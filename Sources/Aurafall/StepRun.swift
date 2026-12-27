@@ -5,7 +5,10 @@ import Foundation
 final class StepRun {
     private(set) var log: [String] = []
     private(set) var failed = false
+    private(set) var interrupted = false
+    private(set) var lastStepSettled = false
     private(set) var handedOver = 0
+    private let generation = ComputerControl.shared.generation
     private var last: Task<Void, Never>?
 
     init() { Tools.cameToFront = false }
@@ -13,12 +16,15 @@ final class StepRun {
     private static let notInBatches: Set<String> = ["do_steps", "ask_user", "confirm_action", "start_agents", "agent_results", "ask_sentient", ReactionLog.toolName]
 
     func add(_ steps: [[String: Any]]) {
-        for step in steps {
+        // Queue one overflow result at most, even for a huge streamed batch.
+        for step in steps.prefix(max(0, Tools.maxSteps + 1 - handedOver)) {
             handedOver += 1
             let number = handedOver, before = last
             last = Task {
                 await before?.value
-                await run(step, number)
+                await ComputerControl.$expectedGeneration.withValue(generation) {
+                    await run(step, number)
+                }
             }
         }
     }
@@ -27,6 +33,11 @@ final class StepRun {
 
     private func run(_ step: [String: Any], _ number: Int) async {
         guard !failed else { return }
+        guard generation == ComputerControl.shared.generation else {
+            failed = true
+            interrupted = true
+            return
+        }
         let name = step["tool"] as? String ?? "no tool"
         let result: ToolResult = if number > Tools.maxSteps {
             ToolResult(text: "not done: at most \(Tools.maxSteps) steps per call. Send the rest in another call.", isError: true)
@@ -36,30 +47,55 @@ final class StepRun {
             await Tools.$batching.withValue(true) { await Tools.call(name, step["args"] as? [String: Any] ?? [:]) }
         }
         log.append("\(number). \(name): \(result.text)")
+        lastStepSettled = result.settled
+        interrupted = result.interrupted
         failed = result.isError
     }
 }
 
 /// Picks finished steps out of `{"steps": [{…}, {…` while it is still being written.
 struct StepReader {
-    private var nesting: [UInt8] = [], inString = false, escaped = false, object: [UInt8] = []
+    private var depth = 0, inString = false, escaped = false
+    private var readingSteps = false, stopped = false, expectingObject = true
+    private var buffer = Data()
 
     mutating func read(_ piece: String) -> [[String: Any]] {
         var finished: [[String: Any]] = []
+        guard !stopped else { return finished }
         for byte in piece.utf8 {
-            let opens = !inString && (byte == UInt8(ascii: "{") || byte == UInt8(ascii: "["))
-            if opens { nesting.append(byte) }
-            let inStep = nesting.starts(with: Array("{[{".utf8))
-            if inStep { object.append(byte) }
+            if !readingSteps {
+                // Validate the header once before acting on any object. Other
+                // arrays, unusual headers and invalid streams wait for doSteps.
+                guard buffer.count < 4096 else { stopped = true; break }
+                buffer.append(byte)
+                if !inString && depth == 1 && byte == UInt8(ascii: "[") {
+                    buffer.append(contentsOf: "]}".utf8)
+                    guard let head = try? JSONSerialization.jsonObject(with: buffer) as? [String: Any],
+                          let steps = head["steps"] as? [Any], steps.isEmpty else { stopped = true; break }
+                    buffer.removeAll(keepingCapacity: true)
+                    readingSteps = true
+                }
+            } else if depth == 2 {
+                if byte == 32 || byte == 9 || byte == 10 || byte == 13 { continue }
+                if !expectingObject && byte == UInt8(ascii: ",") { expectingObject = true; continue }
+                guard expectingObject && byte == UInt8(ascii: "{") else { stopped = true; break }
+                buffer.append(byte)
+            } else {
+                buffer.append(byte)
+            }
             if inString {
                 if escaped { escaped = false } else if byte == UInt8(ascii: "\\") { escaped = true } else if byte == UInt8(ascii: "\"") { inString = false }
             } else if byte == UInt8(ascii: "\"") {
                 inString = true
+            } else if byte == UInt8(ascii: "{") || byte == UInt8(ascii: "[") {
+                depth += 1
             } else if byte == UInt8(ascii: "}") || byte == UInt8(ascii: "]") {
-                _ = nesting.popLast()
-                if inStep, nesting.count == 2 {
-                    if let step = try? JSONSerialization.jsonObject(with: Data(object)) as? [String: Any] { finished.append(step) }
-                    object = []
+                depth -= 1
+                if readingSteps && depth == 2 {
+                    guard let step = try? JSONSerialization.jsonObject(with: buffer) as? [String: Any] else { stopped = true; break }
+                    finished.append(step)
+                    buffer.removeAll(keepingCapacity: true)
+                    expectingObject = false
                 }
             }
         }

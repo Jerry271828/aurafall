@@ -35,11 +35,15 @@ class Vault(context: Context) {
         }
     }
 
+    var consented: Boolean
+        get() = prefs.getBoolean("aiConsentV2", false)
+        set(value) = prefs.edit().putBoolean("aiConsentV2", value).apply()
+
     fun save(paired: Paired) {
         val cipher = Cipher.getInstance(CIPHER)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val sealed = cipher.iv + cipher.doFinal(paired.token.toByteArray())
-        prefs.edit().putString("host", paired.host).putString("name", paired.name)
+        prefs.edit().putBoolean("aiConsentV2", true).putString("host", paired.host).putString("name", paired.name)
             .putString("token", Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
     }
 
@@ -48,7 +52,7 @@ class Vault(context: Context) {
         get() = prefs.getString("code", null)
         set(code) = prefs.edit().putString("code", code).apply()
 
-    fun clear() = prefs.edit().remove("host").remove("name").remove("token").apply()
+    fun clear() = prefs.edit().remove("aiConsentV2").remove("host").remove("name").remove("token").apply()
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance(STORE).apply { load(null) }

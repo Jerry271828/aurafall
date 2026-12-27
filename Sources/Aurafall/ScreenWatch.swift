@@ -13,8 +13,7 @@ final class ScreenWatch: ObservableObject {
     var every = 0.8, patience = 10.0, leavesAfter = 4.0
     /// Takes a picture. Tests replace it.
     var take: () async throws -> Data = {
-        guard let data = Data(base64Encoded: try await ScreenCapture.shared.capture(forPhone: true, quality: 0.5).jpegBase64) else { throw ToolError.failed("no picture") }
-        return data
+        try await ScreenCapture.shared.capture(forPhone: true, quality: 0.5).jpeg
     }
 
     /// The phone that is watching now; the newest if there are several.
@@ -29,11 +28,13 @@ final class ScreenWatch: ObservableObject {
 
     /// The next picture that isn't the one the phone has. `view` is the phone's name for this one time of watching.
     func next(after tag: String?, view: String, phone: UUID, name: String, isGone: () -> Bool = { false }) async throws -> Outcome {
-        guard !ended.contains(view) else { return .ended }
         let end = Date() + patience
         repeat {
+            guard !ended.contains(view) else { return .ended }
             stay(view, phone, name)
-            let picture = try await picture()
+            let picture: Picture
+            do { picture = try await self.picture() }
+            catch where ended.contains(view) { return .ended }
             if ended.contains(view) { return .ended }
             if picture.tag != tag { return .picture(picture) }
             try await Task.sleep(for: .seconds(every))
@@ -42,16 +43,26 @@ final class ScreenWatch: ObservableObject {
     }
 
     /// Several phones share a picture, and nobody can make the Mac take more than one at a time.
-    private var taking: Task<Data, Error>?
+    private var taking: Task<Picture, Error>?
     private func picture() async throws -> Picture {
         if let latest, Date().timeIntervalSince(latest.at) < every * 0.9 { return latest.picture }
-        let task = taking ?? Task { try await take() }
+        if let taking { return try await taking.value }
+        // Fan out the finished picture, including its tag. Only the originating
+        // task may populate the cache, and only while its view is still live.
+        let task = Task<Picture, Error> {
+            let jpeg = try await take()
+            try Task.checkCancellation()
+            let tag = await Task.detached(priority: .utility) {
+                SHA256.hash(data: jpeg).prefix(12).map { String(format: "%02x", $0) }.joined()
+            }.value
+            try Task.checkCancellation()
+            return Picture(tag: tag, jpeg: jpeg)
+        }
         taking = task
         defer { if taking == task { taking = nil } }
-        let jpeg = try await task.value
-        let new = Picture(tag: SHA256.hash(data: jpeg).prefix(12).map { String(format: "%02x", $0) }.joined(), jpeg: jpeg)
-        latest = (new, Date())
-        return new
+        let picture = try await task.value
+        if taking == task { latest = (picture, Date()) }
+        return picture
     }
 
     private func stay(_ view: String, _ phone: UUID, _ name: String) {
@@ -64,7 +75,7 @@ final class ScreenWatch: ObservableObject {
         guard leaving == nil else { return }
         leaving = Task {
             while !watching.isEmpty {
-                try? await Task.sleep(for: .seconds(min(0.5, leavesAfter / 4)))
+                do { try await Task.sleep(for: .seconds(min(0.5, leavesAfter / 4))) } catch { return }
                 watching = watching.filter { $0.value.until > Date() }
                 // Claude doesn't see the sign, so its clicks have to go through; the user can still press Stop.
                 sign?.ignoresMouseEvents = Session.shared.isWorking && !ComputerControl.shared.humanIsActive
@@ -74,6 +85,8 @@ final class ScreenWatch: ObservableObject {
     }
 
     private func leave() {
+        taking?.cancel()
+        taking = nil
         (watcher, latest, leaving) = (nil, nil, nil)
         if let awake { ProcessInfo.processInfo.endActivity(awake) }
         awake = nil

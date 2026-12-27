@@ -7,13 +7,44 @@ enum ChineseVoice {
     /// What reads Chinese replies for a phone, or nil if no Chinese voice is installed: then the phone does.
     static func reader() -> ((String) async throws -> [Float])? { macVoice.map { voice in { try await render($0, voice) } } }
 
+    /// The phone has its own speech engine. If the Mac voice stalls, stop
+    /// trying it for a minute so follow-up replies can play immediately.
+    @MainActor private static var retryAfter: ContinuousClock.Instant?
+    @MainActor static func phoneReader() -> ((String) async throws -> [Float])? {
+        if let retryAfter, retryAfter > .now { return nil }
+        guard let read = reader() else { return nil }
+        return { text in
+            do {
+                return try await boundedRead(text, timeout: .milliseconds(2500), read: read)
+            } catch {
+                if !Task.isCancelled { retryAfter = .now + .seconds(60) }
+                throw error
+            }
+        }
+    }
+
+    @MainActor static func boundedRead(_ text: String, timeout: Duration, read: @escaping (String) async throws -> [Float]) async throws -> [Float] {
+        let (results, sink) = AsyncThrowingStream<[Float], Error>.makeStream()
+        let work = Task {
+            do { sink.yield(try await read(text)); sink.finish() }
+            catch { sink.finish(throwing: error) }
+        }
+        let timer = Task {
+            try await Task.sleep(for: timeout)
+            sink.finish(throwing: ToolError.failed("Use the phone voice"))
+        }
+        defer { work.cancel(); timer.cancel(); sink.finish() }
+        for try await samples in results { return samples }
+        throw CancellationError()
+    }
+
     /// Tingting, which comes with macOS, else the best Mandarin voice installed.
     static let macVoice = AVSpeechSynthesisVoice.speechVoices()
         .filter { $0.language == "zh-CN" && !$0.voiceTraits.contains(.isNoveltyVoice) && AVSpeechSynthesisVoice(identifier: $0.identifier) != nil }
         .max { rank($0) < rank($1) }
     private static func rank(_ voice: AVSpeechSynthesisVoice) -> Int { voice.quality.rawValue + (voice.identifier.contains("Tingting") ? 10 : 0) }
 
-    private static let patience: Duration = .seconds(30), lastPartsTake: Duration = .milliseconds(200)
+    private static let patience: Duration = .seconds(6), lastPartsTake: Duration = .milliseconds(200)
 
     @MainActor static func render(_ text: String, _ voice: AVSpeechSynthesisVoice) async throws -> [Float] {
         let synthesizer = AVSpeechSynthesizer(), utterance = AVSpeechUtterance(string: text), (parts, part) = AsyncStream.makeStream(of: AVAudioPCMBuffer?.self)
@@ -25,20 +56,58 @@ enum ChineseVoice {
             guard let buffer = buffer as? AVAudioPCMBuffer, buffer.frameLength > 0 else { part.yield(nil); return part.finish() }   // an empty one is the last
             part.yield(buffer)
         }
+        let firstBuffer = Task { try await Task.sleep(for: .milliseconds(500)); part.finish() }
         let limit = Task { try await Task.sleep(for: patience); part.finish() }
-        defer { limit.cancel(); synthesizer.stopSpeaking(at: .immediate); withExtendedLifetime(end) {} }   // the synthesizer doesn't keep its delegate
+        defer { firstBuffer.cancel(); limit.cancel(); synthesizer.stopSpeaking(at: .immediate); withExtendedLifetime(end) {} }   // the synthesizer doesn't keep its delegate
         var samples: [Float] = [], voiceRate = 0.0, isWhole = false
         for await buffer in parts {
+            firstBuffer.cancel()
             guard let buffer else { isWhole = true; break }
             let plain = AVAudioFormat(standardFormatWithSampleRate: buffer.format.sampleRate, channels: 1)!
             guard let sound = Dictation.convert(buffer, to: plain), let channel = sound.floatChannelData else { continue }
             voiceRate = plain.sampleRate
             samples += UnsafeBufferPointer(start: channel[0], count: Int(sound.frameLength))
         }
+        try Task.checkCancellation()
+        if !isWhole || samples.isEmpty {
+            synthesizer.stopSpeaking(at: .immediate)
+            return try await systemReader(text)
+        }
         // All at once: changing the rate piece by piece would click at every seam.
         guard isWhole, let all = ChineseSpeech.buffer(samples, rate: voiceRate), let out = Dictation.convert(all, to: AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1)!),
               let channel = out.floatChannelData else { throw ToolError.failed("the Mac's Chinese voice said nothing") }
         return Array(UnsafeBufferPointer(start: channel[0], count: Int(out.frameLength)))
+    }
+
+    /// Some Mac voices are listed but never deliver AVSpeech buffers. Feed text
+    /// through stdin, keep the temporary audio private and bound the fallback.
+    static func systemReader(_ text: String) async throws -> [Float] {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("voice.aiff")
+        let process = Process(), input = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        process.arguments = ["-v", "Tingting", "-o", url.path]
+        process.standardInput = input
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        try input.fileHandleForWriting.write(contentsOf: Data(text.prefix(800).utf8))
+        try input.fileHandleForWriting.close()
+        let deadline = ContinuousClock.now + .seconds(12)
+        while process.isRunning, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(30)) }
+        guard !process.isRunning, process.terminationStatus == 0 else { throw ToolError.failed("Mandarin voice unavailable") }
+        let file = try AVAudioFile(forReading: url)
+        guard file.length > 0, file.length < 10_000_000,
+              let audio = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else {
+            throw ToolError.failed("Empty speech file")
+        }
+        try file.read(into: audio)
+        guard let out = Dictation.convert(audio, to: AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1)!),
+              let samples = out.floatChannelData else { throw ToolError.failed("Cannot resample speech") }
+        return Array(UnsafeBufferPointer(start: samples[0], count: Int(out.frameLength)))
     }
 }
 

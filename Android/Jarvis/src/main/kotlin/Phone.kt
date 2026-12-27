@@ -101,7 +101,22 @@ class Phone(private val context: Context) {
     private var patience: Job? = null
     private var lastSign = 0L
 
-    init { vault.load()?.let(::use) }
+    var visible = false
+    var headsetSession = false
+    var pending = if (vault.consented) null else vault.load()
+        private set
+
+    init { if (vault.consented) vault.load()?.let(::use) }
+
+    fun decidePrevious(allow: Boolean) {
+        val paired = pending ?: return
+        pending = null
+        if (allow) {
+            vault.consented = true
+            use(paired)
+            connect()
+        } else vault.clear()
+    }
 
     val canRecord get() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
@@ -201,6 +216,7 @@ class Phone(private val context: Context) {
         connectivity.unregisterNetworkCallback(networkCallback)
         following?.cancel()
         following = null
+        patience?.cancel()
         talking?.cancel()
         outgoing?.cancel()
         voice.cancelChildren()
@@ -210,7 +226,7 @@ class Phone(private val context: Context) {
     }
 
     /** It can be turned off in the notification while the app is open. Whoever then uses the app wants a reply. */
-    private fun turnOnAgain() { if (following == null) TalkService.start(context) }
+    private fun turnOnAgain() { if (following == null) connect() }
 
     fun claimHeadsetButton() { if (!state.value.isListening && !state.value.isSpeaking) scope.launch(voice) { sound.claimHeadsetButton() } }
 

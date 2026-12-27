@@ -29,7 +29,7 @@ enum Sentient {
             }
         }
         try? await Task.sleep(for: .milliseconds(200))   // let the text box take focus
-        await control.type(task.split(whereSeparator: \.isNewline).joined(separator: " "))
+        try await control.type(task.split(whereSeparator: \.isNewline).joined(separator: " "))
         try? await Task.sleep(for: .milliseconds(100))
         guard panelIsOpen(app) else { throw ToolError.failed("Sentient's Sidekick closed before the task was sent.") }
         try control.press("return")

@@ -22,11 +22,39 @@ extension SharedAgentTests {
     @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
     func e2eAndroidApp() async throws {
         try await serve { base, code in
-            let p = Process(), folder = Self.repo.appendingPathComponent("Android/archive/Aurafall")
+            let p = Process(), folder = Self.repo.appendingPathComponent("Android/Jarvis")
             (p.executableURL, p.currentDirectoryURL) = (folder.appendingPathComponent("gradlew"), folder)
             p.arguments = ["testDebugUnitTest", "--tests", "*RealMacTest", "--rerun", "--console=plain"]
             let sdk = ["ANDROID_HOME": NSHomeDirectory() + "/Library/Android/sdk"]
             p.environment = sdk.merging(ProcessInfo.processInfo.environment) { $1 }.merging(["AURAFALL_MAC": base, "AURAFALL_CODE": code]) { $1 }
+            return p
+        }
+    }
+
+    /// The same with the iPhone app's network code (RealMacTests.swift). Needs an iPhone simulator.
+    /// Opt-in: AURAFALL_E2E=1 swift test --filter e2eIOSApp   (AURAFALL_SIMULATOR=name if it isn't called iPhone 17)
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
+    func e2eIOSApp() async throws {
+        let speech = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
+        defer { try? FileManager.default.removeItem(at: speech) }
+        let say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = ["-o", speech.path, "--data-format=LEI16@16000", "Tell Sam I'm running late"]
+        try say.run()
+        say.waitUntilExit()
+        try await serve { base, code in
+            let p = Process(), environment = ProcessInfo.processInfo.environment
+            if environment["AURAFALL_IOS_HOST"] == "1" {
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/swift")
+                p.arguments = ["test", "--package-path", Self.repo.appendingPathComponent("build/store/native").path,
+                               "--skip-build", "--filter", "RealMacTests"]
+                p.environment = environment.merging(["AURAFALL_MAC": base, "AURAFALL_CODE": code, "AURAFALL_SPEECH": speech.path]) { $1 }
+                return p
+            }
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/xcodebuild")
+            p.arguments = ["test", "-project", Self.repo.appendingPathComponent("iOS/Jarvis.xcodeproj").path, "-scheme", "Jarvis",
+                           "-destination", "platform=iOS Simulator,name=\(environment["AURAFALL_SIMULATOR"] ?? "iPhone 17")", "-only-testing:JarvisTests/RealMacTests"]
+            p.environment = environment.merging(["TEST_RUNNER_AURAFALL_MAC": base, "TEST_RUNNER_AURAFALL_CODE": code, "TEST_RUNNER_AURAFALL_SPEECH": speech.path]) { $1 }
             return p
         }
     }

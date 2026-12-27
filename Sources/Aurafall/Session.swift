@@ -45,7 +45,7 @@ final class Session: ObservableObject {
         switch phase {
         case .idle: startedEarly ? "Thinking" : notice ?? (!micOn ? "Ready" : VoiceCheck.shared.isOn ? VoiceCheck.shared.listensTo : "Listening")
         case .listening: "Listening"
-        case .thinking: "Thinking"
+        case .thinking: LiveGuide.shared.active ? "Live view · sharing screen" : "Thinking"
         case .acting(let what): what
         case .asking: "Waiting for you"
         case .confirming: "Review before I continue"
@@ -71,12 +71,17 @@ final class Session: ObservableObject {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         input = ""
+        if let question = LiveGuide.question(text) {
+            LiveGuide.shared.start(question)
+            return
+        }
         submit(text)
     }
 
     /// `phone` asked for it, so that is where the answer goes; nil is the user at the Mac.
     /// `note`: what Claude should know besides. `byOwner`: it was their voice for sure, which is what unlocking takes.
     func submit(_ text: String, from phone: UUID? = nil, note: String? = nil, byOwner: Bool = false) {
+        LiveGuide.shared.cancel()
         if confirmNeedsYes, PhoneLink.shared.settlesConfirm(text) { return }   // said at the Mac, about what a phone asked for
         (phoneAsked, headStartJoined) = (phone != nil || isPhoneWork, .distantPast)
         PhoneLink.shared.origin = phone
@@ -101,13 +106,14 @@ final class Session: ObservableObject {
         reply = nil
         if Self.isComplaint(text), let last = lastRoutine, Date().timeIntervalSince(last.at) < 60 { Routine.forget(last.request) }
         lastRoutine = nil
+        Performance.trace.emitEvent("Route")
         if let quick = quickRoutes(text) {
             ReactionLog.shared.chose("shortcut", apps: quick.compactMap { if case .openApp(let app) = $0 { app } else { nil } })
             Agent.shared.cancelEarly()
             Agent.shared.dropCheck()
             return run(quick, text)
         }
-        if let routine = Routine.find(text), !ReactionLog.shared.knowsBetter(text), !isWorking, !(phoneAsked && routine.pressesReturn) {   // that may send something, so Claude has another look
+        if let routine = Routine.replay(text), !ReactionLog.shared.knowsBetter(text), !isWorking, !(phoneAsked && routine.pressesReturn) {   // that may send something, so Claude has another look
             ReactionLog.shared.chose("routine")
             Agent.shared.cancelEarly()
             Agent.shared.dropCheck()
@@ -165,7 +171,7 @@ final class Session: ObservableObject {
     }
 
     /// Whether this can be done without Claude.
-    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || quickRoutes(text) != nil || (isFree && Routine.find(text) != nil && !ReactionLog.shared.knowsBetter(text)) }
+    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || quickRoutes(text) != nil || (isFree && Routine.replay(text) != nil && !ReactionLog.shared.knowsBetter(text)) }
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {
@@ -185,6 +191,7 @@ final class Session: ObservableObject {
                 await steps.finish()
             }
             guard turn == agent.turn else { return }   // stopped meanwhile
+            if steps.interrupted { phase = .idle; return }
             if steps.failed {
                 Routine.forget(text)
                 agent.note("ran the usual steps for the next request, but one failed:\n\(steps.log.joined(separator: "\n"))")
@@ -215,11 +222,15 @@ final class Session: ObservableObject {
     private func run(_ steps: [QuickRoute], _ text: String) {
         if case .scroll(let pixels) = steps.last { lastScroll = (pixels, Date()) } else { lastScroll = nil }
         phase = .acting(steps[0].label)
+        let request = lastRequest
         Task {
             var done: [String] = []
             do {
                 for step in steps {
-                    guard case .acting = phase else { return }   // stopped meanwhile
+                    guard request == lastRequest, case .acting = phase else {
+                        if request == lastRequest, phase == .paused { phase = .idle }
+                        return
+                    }
                     if phoneAsked, let what = step.needsYes(PhoneLink.shared.language) {
                         let asked = lastRequest
                         guard await confirm(what, seconds: AppSettings.shared.confirmSeconds) else {
@@ -232,12 +243,18 @@ final class Session: ObservableObject {
                         if isOpen { BarController.shared.releaseFocus() }   // the yes may have been a click on the bar
                     }
                     phase = .acting(step.label)
-                    done.append(try await step.run())
+                    let control = ComputerControl.shared, generation = control.generation
+                    let result = try await ComputerControl.$expectedGeneration.withValue(generation) { try await step.run() }
+                    try control.check(generation)
+                    done.append(result)
                     if case .openURL = step, step != steps.last { await AppControl.waitUntil(1.5) { Browser.isFront } }
                 }
                 let isSpoken = steps.contains(where: \.isSpoken), brief = Teaching.Brief(rawValue: AppSettings.shared.briefReplies) ?? .full
                 finish(text, done.joined(separator: " "), spoken: isSpoken && brief == .full)
                 if isSpoken, brief == .done, PhoneLink.shared.origin == nil { Speaker.shared.say("Done.") }
+            } catch is CancellationError {
+                if request == lastRequest, phase == .paused { phase = .idle }
+                return
             } catch ToolError.failed(let why) where steps[done.count].claudeCanRetry {
                 guard case .acting = phase else { return }   // stopped meanwhile
                 Agent.shared.note("tried shortcuts for the next request. Done: \(done.isEmpty ? "nothing" : done.joined(separator: " ")) Then: \(why)")
@@ -313,6 +330,9 @@ final class Session: ObservableObject {
     func stop() {
         stops += 1
         unlocker.stop()
+        LiveGuide.shared.cancel()
+        ComputerControl.shared.interruptInput()
+        Performance.trace.emitEvent("Stop")
         if isWorking { AgentJobs.shared.cancelAll() }   // stopping mid-task means everything; just closing the bar doesn't
         Agent.shared.stop()
         Voice.shared.stop()

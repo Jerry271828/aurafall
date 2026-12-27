@@ -273,10 +273,12 @@ extension SharedAgentTests {
         // A form on another page can't send this header.
         for value in ["", "0", "1,1"] { #expect(try await status("POST", "/v1/stop", phone.token, ["X-Aurafall": value]) == 403) }
         #expect(try await status("POST", "/v1/pair", nil, ["X-Aurafall": ""], "{}") == 403)
-        // Tokens.
+        // The invalid token must differ even when a random token starts with zero.
+        let wrongToken = (phone.token.hasPrefix("0") ? "1" : "0") + phone.token.dropFirst()
+        #expect(wrongToken != phone.token)
         for path in ["/v1/state", "/v1/events", "/v1/screen", "/v1/speech/x"] {
             #expect(try await status("GET", path, nil) == 401)
-            #expect(try await status("GET", path, "0" + phone.token.dropFirst()) == 401)
+            #expect(try await status("GET", path, wrongToken) == 401)
         }
         for value in ["Bearer", "Bearer ", "bearer \(phone.token)", "Basic \(phone.token)", phone.token] { #expect(try await status("GET", "/v1/state", nil, ["Authorization": value]) == 401, "\(value)") }
         #expect(try await status("POST", "/v1/say", nil, ["X-Request-ID": UUID().uuidString], #"{"text":"hello"}"#) == 401)

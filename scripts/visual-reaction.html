@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aurafall · Visual reaction test</title>
+<style>
+*{box-sizing:border-box}
+body{font:16px/1.5 system-ui;margin:4vh auto;width:min(92%,1100px);color:#1d293a;background:#f6f7fa}
+h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.04em;margin:0}
+p{max-width:77ch}
+nav{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+button,select{font:inherit;border:1px solid #a6b3bf;background:white;padding:8px 15px;border-radius:9px}
+button:enabled{cursor:pointer}
+#start{color:white;background:#233249}
+#stage{height:47vh;min-height:215px;background:#fff;border:1px solid #d3dae3;border-radius:15px;margin:22px 0;position:relative;display:grid;place-items:center;text-align:center}
+#dot{position:absolute;width:88px;height:88px;border-radius:50%;border:0;background:#1264e9}
+#status{color:#566277}
+table{border-collapse:collapse;width:100%;text-align:left;font-variant-numeric:tabular-nums}
+td,th{padding:8px;border-bottom:1px solid #d3dae3}
+small{color:#52637b}
+</style>
+<h1>Visual reaction test</h1>
+<p>Give each assistant the same instruction. “Click Start trial, then click the blue circle once as soon as it appears.” Keep this window visible and use the same zoom and cursor settings for both assistants.</p>
+<nav>
+<select id="product" aria-label="Assistant"><option>Aurafall</option><option>Skydive</option></select>
+<button id="start">Start trial</button>
+<button id="save" disabled>Export CSV</button>
+<span id="status" role="status">Ready</span>
+</nav>
+<div id="stage"><button id="dot" aria-label="Blue circle" hidden></button></div>
+<table><thead><tr><th>Assistant</th><th>Hits / trials</th><th>Median</th><th>p95</th></tr></thead><tbody></tbody></table>
+<p><small>Times run from the circle’s first scheduled paint to pointer down. A premature click, miss or 15-second timeout counts as a failure. Timings include hits only. Trials stay in this tab until reload. This measures one visual task, not general performance.</small></p>
+<script>
+'use strict'
+const byID = id => document.getElementById(id)
+const product = byID('product'), start = byID('start'), save = byID('save')
+const stage = byID('stage'), dot = byID('dot'), label = byID('status')
+const rows = [], conditions = []
+let pending, timer, onset, paint
+function summarize() {
+  const body = document.querySelector('tbody')
+  body.replaceChildren()
+  for (const item of product.options) {
+    const trials = rows.filter(row => row.name === item.value)
+    const hits = trials.filter(row => row.result === 'hit').map(row => row.ms).sort((a,b) => a-b)
+    const median = hits.length ? Math.round((hits[Math.floor((hits.length-1)/2)] + hits[Math.floor(hits.length/2)])/2) + ' ms' : '—'
+    const tail = hits.length >= 20 ? hits[Math.ceil(.95*hits.length)-1] + ' ms' : '—'
+    const tr = body.insertRow()
+    for (const value of [item.value, hits.length + ' / ' + trials.length, median, tail]) tr.insertCell().textContent = value
+  }
+}
+function finish(result) {
+  if (!pending) return
+  clearTimeout(timer)
+  cancelAnimationFrame(paint)
+  const ms = result === 'hit' ? Math.round(performance.now()-onset) : ''
+  if (result !== 'cancelled') rows.push({...pending,result,ms})
+  pending = null
+  label.textContent = result === 'hit' ? 'Hit in ' + ms + ' ms' : result
+  dot.hidden = true
+  product.disabled = start.disabled = false
+  save.disabled = !rows.length
+  summarize()
+}
+start.onclick = () => {
+  if (pending) return
+  const name = product.value, index = rows.filter(row => row.name === name).length
+  // Match the delay and location across products within a pair.
+  conditions[index] ??= {x:Math.random(), y:Math.random(), delay:800+Math.round(Math.random()*1800)}
+  pending = {name, trial:index+1, ...conditions[index]}
+  onset = null
+  label.textContent = 'Waiting for target'
+  product.disabled = start.disabled = save.disabled = true
+  timer = setTimeout(() => {
+    paint = requestAnimationFrame(() => {
+      dot.style.left = Math.round(pending.x*(stage.clientWidth-88))+'px'
+      dot.style.top = Math.round(pending.y*(stage.clientHeight-88))+'px'
+      dot.hidden = false
+      onset = performance.now()
+      timer = setTimeout(() => finish('timeout'),15000)
+    })
+  }, pending.delay)
+}
+document.addEventListener('pointerdown', event => {
+  if (pending) finish(onset === null ? 'premature' : event.target === dot && event.button === 0 ? 'hit' : 'miss')
+}, true)
+document.addEventListener('visibilitychange', () => { if(document.hidden) finish('cancelled') })
+window.addEventListener('resize', () => finish('cancelled'))
+save.onclick = () => {
+  const data = ['assistant,trial,x,y,delay_ms,result,ms',...rows.map(row => Object.values(row).join(','))].join('\n')
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([data], {type:'text/csv'}))
+  link.download = 'visual-reaction.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href),1000)
+}
+summarize()
+</script>
+</html>

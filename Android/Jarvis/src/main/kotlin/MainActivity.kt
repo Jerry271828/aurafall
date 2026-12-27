@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import androidx.compose.material3.*
+import androidx.compose.ui.res.stringResource
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,23 +17,34 @@ import androidx.compose.runtime.setValue
 
 class MainActivity : ComponentActivity() {
     private var link by mutableStateOf("")
-    private var isVisible = false
+    private var previous by mutableStateOf<String?>(null)
+    private var wantsHeadset = false
 
     /** Whatever the answer: without the microphone, typing still works. */
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        startTalking()
-        if (!phone.canRecord) phone.press()   // says what's missing
+        if (phone.visible && phone.ui.value.macName != null) {
+            if (wantsHeadset && phone.canRecord) TalkService.start(this)
+            else if (!phone.canRecord) phone.press()
+        }
+        wantsHeadset = false
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        previous = phone.pending?.name
         if (savedInstanceState == null) read(intent) else link = savedInstanceState.getString(LINK).orEmpty()
         setContent {
             val ui by phone.ui.collectAsState()
             AurafallTheme {
-                Aurafall(ui, phone, link, onLink = { link = it }, onPaired = ::askThenStart,
-                    onTalk = { if (phone.canRecord) phone.press() else askThenStart() }, onTurnOff = {
+                if (previous != null) {
+                    fun decide(ok: Boolean) { phone.decidePrevious(ok); previous = null }
+                    AlertDialog(onDismissRequest = { finish() },
+                        title = { Text(previous.orEmpty()) }, text = { Text(stringResource(R.string.disclosure)) },
+                        confirmButton = { TextButton({ decide(true) }) { Text(stringResource(R.string.agree_connect)) } },
+                        dismissButton = { TextButton({ decide(false) }) { Text(stringResource(R.string.remove)) } })
+                } else Aurafall(ui, phone, link, onLink = { link = it }, onPaired = { link = ""; phone.connect() }, onHeadset = { askThenStart(true) },
+                    onTalk = { if (phone.canRecord) phone.press() else askThenStart(false) }, onTurnOff = {
                     TalkService.turnOff(this)
                     finish()
                 })
@@ -39,9 +52,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onSaveInstanceState(state: Bundle) {
-        super.onSaveInstanceState(state)
-        state.putString(LINK, link)
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(LINK, link)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -51,12 +64,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        isVisible = true
-        startTalking()
+        phone.visible = true
+        phone.connect()
     }
 
     override fun onStop() {
-        isVisible = false
+        phone.visible = false
+        if (!phone.headsetSession && !isChangingConfigurations) phone.disconnect()
         super.onStop()
     }
 
@@ -66,13 +80,12 @@ class MainActivity : ComponentActivity() {
         if (text != null && PairingLink.find(text)?.let(phone::isUsed) != true) link = text
     }
 
-    private fun askThenStart() {
-        link = ""
+    private fun askThenStart(headset: Boolean) {
+        wantsHeadset = headset
         permissions.launch(listOfNotNull(Manifest.permission.RECORD_AUDIO,
-            if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null).toTypedArray())
+            if (headset && Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null).toTypedArray())
     }
 
-    private fun startTalking() { if (isVisible && phone.ui.value.macName != null) TalkService.start(this) }
 
     private companion object { const val LINK = "link" }
 }

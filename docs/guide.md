@@ -78,7 +78,7 @@ Your phone and your Mac find each other through [Tailscale](https://tailscale.co
 
 1. Install Tailscale on your Mac and your phone, and sign in to the same account on both.
 2. In Aurafall, open **Settings › Phone** and switch on **Use Aurafall from my phone**. If a **Turn on HTTPS** button appears, click it: phones only allow the microphone on a secure page. The certificate lists your Mac's Tailscale name publicly.
-3. Click **Show a code** and point your phone's camera at it. On an iPhone, add the page to your Home Screen first and pair it from there. On Android, the page works as it is, or tap **Open in the app** if you have installed [the Android app](../Android/Jarvis/README.md), which also works with the screen off.
+3. Click **Show a code** and point your phone's camera at it. On an iPhone, add the page to your Home Screen first and pair it from there, or scan the code in [Jarvis for iOS](../iOS/README.md). On Android, the page works as it is, or tap **Open in the app** if you have installed [the Android app](../Android/Jarvis/README.md), which also works with the screen off.
 
 Hold the button to talk, or tap to start and tap to send. You can also type, stop the Mac, look at its screen, and answer its questions. If the network drops, the phone sends your request again, and your Mac still does it only once. Your Mac has to be awake and unlocked. **Leave it running** sees to that while you're out, and your voice can [unlock it](#unlocking-by-voice).
 
@@ -109,7 +109,7 @@ This is new. So far it has been tested with a stand-in for the lock screen, so c
 
 ## Safety and privacy
 
-- **A paired phone can do everything Aurafall can,** and that is nearly everything on your Mac. Only pair your own phones, and click **Remove** in Settings › Phone if you lose one. Codes work once, for five minutes. When a phone's request needs your OK, Aurafall waits for a clear yes and never goes ahead by itself. With the Android app, whoever holds your locked phone can talk to your Mac with the headphones' button; choosing **Only me** in Settings › My voice keeps most people out.
+- **A paired phone can do everything Aurafall can,** and that is nearly everything on your Mac. Only pair your own phones, and click **Remove** in Settings › Phone if you lose one. Codes work once, for five minutes. When a phone's request needs your OK, Aurafall waits for a clear yes and never goes ahead by itself. Lock Screen shortcuts on iPhone and optional headset sessions on Android can let someone else issue commands while the phone is locked; choosing **Only me** in Settings › My voice keeps most people out.
 - **Screenshots go to Claude, or to the [other AI](#other-ais) you chose.** Most requests include one, so close anything private first.
 - **It pauses before acting on your behalf.** Aurafall is told to check before it sends, buys or permanently deletes anything, and always checks before a coding agent starts. The countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
 - **Waking it by name keeps the microphone on,** so macOS shows its orange dot. What it hears is turned into text on your Mac and forgotten unless it has "hi" or "bye" and the name in it. If it listens only to you, what others say isn't even turned into text. Once awake it follows voices about as near as yours, but someone close by can still set it off. A locked Mac ignores the name, except to [unlock](#unlocking-by-voice).
@@ -125,6 +125,12 @@ This is new. So far it has been tested with a stand-in for the lock screen, so c
 
 ## Optional extras
 
+- **Live view** gives read-only advice about a changing screen. Enter an OpenAI API key in Settings › General › Live view, turn off the mic and Away mode, then type `/live Where is the export button?` in the Mac bar. It sends your question and up to four JPEGs of the display under the cursor to OpenAI in 15 seconds. Close sensitive windows first. API charges apply separately from Claude and ChatGPT subscriptions. The key stays in memory for this launch. Clear it to disable Live view. Double Escape stops the session. Regular requests continue using Claude. [Realtime WebSocket guide](https://developers.openai.com/api/docs/guides/realtime-websocket)
+- **Mandarin phone replies** can use the phone’s own speech engine. When the Mac voice is unavailable or takes longer than 2.5 seconds, the phone can read the text itself. Aurafall skips the slow Mac voice for the next minute. Make sure the phone has a Mandarin voice installed.
+- **Send last reply** in Settings › Phone makes the last completed answer available to one paired phone. Check the device name before sharing. Pending confirmations stay where they are.
+- **Recent screen frame** in Settings › General controls local screen buffering during model requests. Turn it off to use individual screenshots. An active stream keeps one recent frame, stops after ten seconds without a capture request, and closes at the end of a turn. The preview and the model use separate coordinate mappings.
+- **Fast** skips extra waits after verified app activation and accessibility value changes. It also shortens small pointer moves and the gaps between typing packets. Choose Balanced if an app struggles with quick typing. Unverified steps keep the normal wait. Press Escape twice to stop. Moving the mouse during a gesture interrupts the remaining movement and releases a held button.
+
 - **Codex jobs** need the [Codex CLI](https://github.com/openai/codex), signed in.
 - **Spoken replies** use [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) through [FluidAudio](https://github.com/FluidInference/FluidAudio) (both Apache-2.0). Change the voice or turn it off in Settings › General.
 - **Voice** shows your words live with Apple's speech recognition, then gets the final text from [Cohere Transcribe 2.0 Nano](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml) (English, Apache-2.0) on the Neural Engine, also through FluidAudio. That one copes better with mumbling, whispering and single words; where the two differ, Claude gets both. It downloads once, the first time you use the mic (about 450 MB); until then Apple's text is used. Your words go to Claude as soon as you pause, so it can answer sooner. If you start with an app ("open Terminal and…"), it opens while you are still talking; everything else waits until you have finished.
@@ -136,6 +142,7 @@ This is new. So far it has been tested with a stand-in for the lock screen, so c
 Sources/Aurafall/     the app: bar, screen reading, control, agents and voice
 Tests/AurafallTests/  unit and end-to-end tests
 Phone/                the web app for phones: plain HTML, CSS and JavaScript
+iOS/                  the native SwiftUI companion and widget
 Android/Jarvis/       the Android app, in Chinese and English: Kotlin and Compose
 Android/archive/      the earlier Aurafall for Android, kept for reference
 scripts/install.sh    builds Aurafall.app and puts it in Applications
@@ -143,6 +150,19 @@ scripts/bundle.sh     only builds and signs it, into build/
 docs/                 the guide, and how the phone link works
 Assets/               logo and illustration
 ```
+
+Run `scripts/release.sh` for a timestamped Mac app and ZIP in `build/`. It uses the Unified bundle identifier, preserves earlier releases and runs `--check-bundle` before packaging and after extraction. This offline startup check loads the four bundled Core ML models, verifies the phone files and exercises command routing and tool registration. It exits before registering shortcuts or starting the agent.
+
+For mobile packaging and test instructions see the [mobile release checklist](mobile-release.md).
+
+For the complete local release check, run `scripts/integrate.sh`. It needs the [OSWorld setup](osworld.md), Bun with Chromium, the [Android toolchain](../Android/Jarvis/README.md) and the local speech models, which may download on first use. It runs the Swift suite, the synthetic OSWorld loop, desktop challenge checks, voice playback into transcription, phone browser and Jarvis network tests, and builds both deliverables. It does not provision a VM, invoke a paid model or install either app.
+
+
+For timing in Instruments, record the Points of Interest or os_signpost instrument and filter by `app.aurafall` and `Latency`. The intervals cover Tool, Transcription, Accessibility and Capture. Events include SpeechPause, Route, ModelWrite, Input, LiveFrame, ReusedTranscript, Stop and Takeover. These signposts contain no request text, keys, screenshots or audio.
+
+The `agent_results` tool accepts an optional list of job `ids` and `first: true` to return on the first selected completion, including a failure. Omit these fields to wait for all existing jobs. Overlapping project folders are still rejected.
+
+[Comparison method and measurements](skydive-comparison.md) · [Local reaction test](../scripts/visual-reaction.html)
 
 ```bash
 swift test                                   # unit tests
