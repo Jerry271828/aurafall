@@ -228,7 +228,11 @@ final class Voice {
     private func listenForName() async {
         var lookedAt: Date?, nextLook = Date().addingTimeInterval(Self.nameLookEvery)   // when the voice looked at last had ended
         var givenUp = AudioTap.longPause, heardOwner = Date()
-        while tap.quietTime < givenUp || lookedAt != tap.lastLoud {
+        while !Task.isCancelled {
+            if let lookedAt, tap.quietTime >= givenUp, tap.finishName(ifUnchanged: lookedAt) {
+                follower = nil
+                return
+            }
             try? await Task.sleep(for: .milliseconds(30))
             guard !Task.isCancelled else { return }
             let voiceStart = tap.lastStart, voiceEnd = tap.lastLoud
@@ -299,8 +303,6 @@ final class Voice {
             }
             if isPause, who == .someoneElse, !isMixed, tap.lastLoud == voiceEnd { tap.keepLast(Self.nameOnset) }   // the owner may be the next to speak
         }
-        follower = nil
-        _ = tap.takeSamples()
     }
     /// "Bye Jarvis" also puts away a bar that isn't listening. Without the name, "bye" could be the beginning of something else.
     private func isLeaving(_ text: String, atPause isPause: Bool) -> Bool {
@@ -436,8 +438,11 @@ final class Voice {
                 let said = tap.samplesSoFar(), heard = await ear.words(in: said)
                 var text = heard.text.map { withoutName($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 // Others in the room can turn "bye" or "scroll down" into something else, so a short one is also looked at on its own.
-                if !ear.isCut, tap.isOnlyNear, said.count < AudioTap.shortRequest, let all = text, !session.isInstant(all),
-                   let alone = await Dictation.shared.transcribe(AudioTap.nearVoice(in: said).samples), session.isInstant(alone) || Self.name.rest(of: alone) == "" { text = withoutName(alone) }
+                var isolated: String?
+                if !ear.isCut, tap.isOnlyNear, said.count < AudioTap.shortRequest, let all = text, !session.isInstant(all) {
+                    isolated = await Dictation.shared.transcribe(AudioTap.nearVoice(in: said).samples)
+                    if let isolated, session.isInstant(isolated) || Self.name.rest(of: isolated) == "" { text = withoutName(isolated) }
+                }
                 who = heard.who
                 if looked == Self.looks.count - 1, AppSettings.shared.wakeByName, !ear.isCut, who != .someoneElse,
                    !isInstant, !session.isInstant(text ?? ""), !Self.isGoodbye(text ?? ""), Self.words(text ?? "").count <= 3, tap.lastLoud == voiceEnd,
@@ -446,7 +451,7 @@ final class Voice {
                         text = liveText
                     } else if let retry = await Dictation.shared.transcribe(clear) {
                         if Self.name.isNamedGoodbye(retry) { text = retry }
-                        else if Self.name.confirmsFusedGoodbye(text ?? "", retry: retry) { text = "Bye" }
+                        else if Self.name.confirmsQuietGoodbye([text, isolated, transcript], retry: retry) { text = "Bye" }
                     }
                 }
                 guard !Task.isCancelled else { return }
@@ -737,7 +742,7 @@ final class AudioTap: @unchecked Sendable {
         if isWaiting, samples.count > 2 * Self.waitingSamples { samples = Array(samples.suffix(Self.waitingSamples)) }
         // A louder utterance must not set the threshold for the next one.
         // Keep the continuous noise estimate and the separate near-voice gate.
-        if isWaiting && !isAnnounced && Date().timeIntervalSince(lastLoudAt) >= Self.longPause {
+        if (sink == nil || isWaiting && !isAnnounced) && Date().timeIntervalSince(lastLoudAt) >= Self.longPause {
             loudness = 0
         }
         loudness = max(level, loudness * Self.loudnessFade)
@@ -767,6 +772,18 @@ final class AudioTap: @unchecked Sendable {
     func keepLast(_ seconds: TimeInterval) { lock.withLock { samples = Array(samples.suffix(Int(seconds * Dictation.sampleRate))) } }
     func drop(_ count: Int) { lock.withLock { samples = Array(samples.dropFirst(count)) } }
     func samplesSoFar() -> [Float] { lock.withLock { samples } }
+
+    /// Recognition runs concurrently with capture. Only retire the sentence
+    /// we actually checked, keeping the onset of a possible quiet next word.
+    func finishName(ifUnchanged end: Date) -> Bool {
+        lock.withLock {
+            guard lastLoudAt == end else { return false }
+            samples = Array(samples.suffix(Self.onset))
+            past = []
+            (isWaiting, isAnnounced, loudness, softLeft) = (true, false, 0, 0)
+            return true
+        }
+    }
 
     func takeSamples() -> [Float] {
         lock.lock(); defer { lock.unlock() }

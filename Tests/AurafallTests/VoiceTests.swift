@@ -483,3 +483,21 @@ func e2eShortCommandsActAtOnce() async throws {
     tap.ingest(try sound(0.012))
     #expect(calls.all.count == 3)
 }
+
+@Test func aLateNameResultCannotDiscardTheNextGreeting() async throws {
+    let tap = AudioTap()
+    tap.ingest(try sound(0.001))
+    tap.ingest(try sound(0.7))
+    tap.keepEverything()
+    let previous = tap.lastLoud
+    try await Task.sleep(for: .seconds(AudioTap.longPause))
+    tap.ingest(try sound(0.012))
+    let current = tap.lastLoud
+    #expect(current > previous)
+    let count = tap.samplesSoFar().count
+    #expect(!tap.finishName(ifUnchanged: previous))
+    #expect(tap.samplesSoFar().count == count)
+    for _ in 0..<5 { tap.ingest(try sound(0.001)) }
+    #expect(tap.finishName(ifUnchanged: current))
+    #expect(tap.samplesSoFar().count == AudioTap.onset)
+}
