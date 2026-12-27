@@ -46,6 +46,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("wakeByName", store: .app) var wakeByName = false                 // the microphone stays on, so only if asked for
     @AppStorage("wakeName", store: .app) var wakeName = WakeName.standard
     @AppStorage("onlyMyVoice", store: .app) var onlyMyVoice = false               // ignore requests from other voices
+    @AppStorage("alsoGuests", store: .app) var alsoGuests = false                 // except from people whose voices the owner added
     @AppStorage("speakReplies", store: .app) var speakReplies = true
     @AppStorage("voiceID", store: .app) var voiceID = ""                          // empty = best installed voice
     @AppStorage("phoneLink", store: .app) var phoneLink = false                   // lets paired phones control this Mac

@@ -279,7 +279,7 @@ extension SharedAgentTests {
         link.chineseProblem = { nil }
         let token = try scene.pair().token
         func speak(_ said: String, _ language: String, _ who: VoiceCheck.Verdict) async throws -> String? {
-            (link.hear, link.hearChinese, link.whose) = ({ _ in said }, { _ in said }, { _ in who })
+            (link.hear, link.hearChinese, link.words) = ({ _ in said }, { _ in said }, { (try await $1($0), who) })
             let headers = ["X-Request-ID": UUID().uuidString, "X-Language": language, "Content-Type": "audio/wav"]
             return try await scene.ask("POST", "/v1/say", token, headers, Wave.encode([0.1, 0.1], rate: 16_000)).json["status"] as? String
         }

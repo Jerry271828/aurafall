@@ -197,7 +197,7 @@ struct Answer {
         Voice.isScreenLocked = { false }
         link.canHear = { true }
         link.hear = { _ in nil }
-        link.whose = { _ in .off }
+        link.words = { (try await $1($0), .off) }
         link.voice = { voice ? { text in [Float](repeating: 0.1, count: text.count) } : nil }
         _ = await link.tailscale.connect()   // so it knows the Mac's name
         try await link.open(port: 0)
@@ -532,7 +532,7 @@ extension SharedAgentTests {
         defer { scene.end() }
         let token = try scene.pair().token, sound = Wave.encode([Float](repeating: 0.1, count: 1600), rate: 16_000)
         for (said, who, status) in [("send it to everyone", VoiceCheck.Verdict.someoneElse, "notYou"), ("send it", .unsure, "notYou"), ("stop", .someoneElse, "stopped"), ("make a haiku", .owner, "accepted")] {
-            (scene.link.hear, scene.link.whose) = ({ _ in said }, { _ in who })
+            (scene.link.hear, scene.link.words) = ({ _ in said }, { (try await $1($0), who) })
             let answer = try await scene.ask("POST", "/v1/say", token, ["X-Request-ID": UUID().uuidString, "Content-Type": "audio/wav"], sound)
             #expect(answer.json["status"] as? String == status, "\(said)")
         }

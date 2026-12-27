@@ -63,7 +63,7 @@ enum Chinese {
         // Unlocking
         "Unlocking": "正在解锁", Unlock.done: "Mac 已解锁。",
         Unlock.notSetUp: "还不能解锁 Mac。请先在 Mac 上打开 Settings › My voice，保存它的密码。",
-        Unlock.needsVoice: "只有确定是你的声音时，我才会解锁 Mac。请完整地说“请帮我解锁我的电脑”，并确认 Settings › My voice 里已打开 Only my voice。",
+        Unlock.needsVoice: "只有确定是你的声音时，我才会解锁 Mac。请完整地说“请帮我解锁我的电脑”，并确认 Settings › My voice 里没有选择 Everyone。",
         Unlock.newVoice: "你录制的声音变了，所以需要再输入一次 Mac 的密码。请在 Mac 上打开 Settings › My voice 输入。",
         Unlock.changed: "保存的密码已经不对，所以我把它删掉了。请在 Mac 上打开 Settings › My voice，保存新密码。",
         Unlock.unreadable: "macOS 不让我读取保存的密码。请在 Mac 上打开 Settings › My voice，点击 Try it，然后选择“始终允许”。如果登录钥匙串会随屏幕一起锁定，请在“钥匙串访问”中关闭这个设置。",

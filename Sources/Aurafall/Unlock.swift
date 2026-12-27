@@ -184,7 +184,7 @@ final class Unlock: ObservableObject {
 
     nonisolated static let done = "Your Mac is unlocked."
     nonisolated static let notSetUp = "I can't unlock your Mac yet. Save its password in Settings › My voice on your Mac first."
-    nonisolated static let needsVoice = "I only unlock your Mac when I'm sure it's your voice. Say my name and “unlock my Mac” in one breath, and check that Only my voice is on in Settings › My voice."
+    nonisolated static let needsVoice = "I only unlock your Mac when I'm sure it's your voice. Say my name and “unlock my Mac” in one breath, and check that Settings › My voice isn't set to Everyone."
     nonisolated static let newVoice = "Your recorded voice has changed, so I need your Mac's password once more. Type it in Settings › My voice on your Mac."
     nonisolated static let changed = "The saved password isn't right any more, so I removed it. Save the new one in Settings › My voice on your Mac."
     nonisolated static let unreadable = "macOS didn't let me read the saved password. On your Mac, click Try it in Settings › My voice and choose Always Allow. If your login keychain locks with the screen, turn that off in Keychain Access."

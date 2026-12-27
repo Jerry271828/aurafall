@@ -1,6 +1,6 @@
 # Models that come with the app
 
-Both run on your Mac and send nothing anywhere.
+They run on your Mac and send nothing anywhere.
 
 ## `VoiceCheck.mlmodelc`: whose voice is it?
 
@@ -8,6 +8,18 @@ Both run on your Mac and send nothing anywhere.
 
 Changed for Aurafall: converted to Core ML for 2 seconds of 16 kHz sound, weights rounded to 8 bits, and the average voice taken off the result.
 That average comes from recordings of [LibriSpeech](https://www.openslr.org/12) and the [AMI corpus](https://groups.inf.ed.ac.uk/ami/corpus/) (both CC BY 4.0); none of them are in here.
+
+## `VoiceFilter.mlmodelc`, `VoiceFilterKey.mlmodelc`: only this person's voice
+
+[VoxLock](https://huggingface.co/arbazsiddiqui/voxlock), [Apache License 2.0](VoiceCheck-LICENSE.txt):
+
+> VoxLock, Copyright 2026 Arbaz Siddiqui
+>
+> The VoxLock model weights are fine-tuned from the REAL-TSE tfmap_context_causal_100 baseline checkpoint, trained by Ke Zhang and released through the REAL-TSE WeSep project (https://github.com/REAL-TSE/wesep-real-tse). Ke Zhang has confirmed that the inference code he wrote and the parameters he trained are available under Apache-2.0. This notice is attribution only and does not imply endorsement by the REAL-TSE organizers.
+>
+> wesep/ is the WeSep model code from the REAL-TSE challenge baseline (https://github.com/REAL-TSE/wesep-real-tse), Apache-2.0 per its source headers.
+
+Changed for Aurafall: converted to Core ML, one model for the voice to keep (three seconds of it) and one for the sound, 0.2 seconds at a time; weights rounded to 8 bits.
 
 ## `SpeechDetector.mlmodelc`: is anybody speaking?
 

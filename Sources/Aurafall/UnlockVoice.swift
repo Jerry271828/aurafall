@@ -13,25 +13,25 @@ extension VoiceCheck {
 
     /// Much stricter than `judge`, and no if it can't be told: not turned on, nothing recorded, or the model doesn't work.
     func isSurelyOwner(_ samples: [Float]) async -> Bool {
-        guard isOn, await load(), let model else { return false }
+        guard isOn, await load() else { return false }
         func seconds(_ count: Int) -> Double { Double(count) / Dictation.sampleRate }
         let parts = Self.stretches(in: samples).flatMap(OwnWords.parts), speech = parts.flatMap { samples[$0] }
         guard seconds(speech.count) >= Self.enough else { return false }
         do {
             for part in parts where seconds(part.count) >= Self.shortest {
-                guard likeness(try await model.numbers(of: Array(samples[part]))) >= Self.needed(for: seconds(part.count)) + Self.more else { return false }
+                guard likeness(try await numbers(of: Array(samples[part]))) >= Self.needed(for: seconds(part.count)) + Self.more else { return false }
             }
-            return likeness(try await model.numbers(of: speech)) >= Self.sure(for: seconds(speech.count))
+            return likeness(try await numbers(of: speech)) >= Self.sure(for: seconds(speech.count))
         } catch {
             NSLog("Aurafall voice check: \(error)")
             return false
         }
     }
 
-    /// Changes with every change to the recorded voice. The file with it isn't protected from other programs, so `Unlock` keeps this in the keychain.
+    /// Changes with every change to the owner's recorded voice. The file with it isn't protected from other programs, so `Unlock` keeps this in the keychain.
     var fingerprint: String {
         var hash = SHA256()
-        for profile in profiles.sorted(by: { $0.microphone < $1.microphone }) {
+        for profile in profiles.filter({ $0.guest == nil }).sorted(by: { $0.microphone < $1.microphone }) {
             hash.update(data: Data(profile.microphone.utf8) + [0])
             profile.voice.withUnsafeBytes { hash.update(bufferPointer: $0) }
         }

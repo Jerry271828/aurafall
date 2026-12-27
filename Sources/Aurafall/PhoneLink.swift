@@ -41,7 +41,7 @@ final class PhoneLink: ObservableObject {
 
     // Tests replace these.
     var hear: ([Float]) async -> String? = { await Dictation.shared.transcribe($0) }
-    var whose: ([Float]) async -> VoiceCheck.Verdict = { await VoiceCheck.shared.verdict($0) }
+    var words: ([Float], @escaping ([Float]) async throws -> String?) async throws -> (text: String?, who: VoiceCheck.Verdict) = { try await OwnWords().words(in: $0, by: $1) }
     var mayUnlock: ([Float]) async -> Bool = { await Session.shared.unlocker.mayUnlock($0) }
     var canHear: () async -> Bool = { await Dictation.shared.isLoaded(within: 15) }
     var voice: () -> ((String) async throws -> [Float])? = PhoneLink.kokoro
@@ -240,21 +240,24 @@ final class PhoneLink: ObservableObject {
     private func run(_ r: HTTPRequest, by phone: UUID) async -> PhoneAnswer {
         let said: String, language = language(of: r)
         let stopsBefore = Session.shared.stops
-        var byOwner = false   // typed words never unlock the Mac: anyone can type on a phone that isn't locked
+        var note: String?, byOwner = false   // typed words never unlock the Mac: anyone can type on a phone that isn't locked
         switch r.headers["content-type"]?.prefix(while: { $0 != ";" }).lowercased() {
         case "audio/wav":
             guard let samples = Wave.decode(r.body) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
             if language == .zh { if let problem = await chineseProblem() { return .error(503, problem) } } else {
                 guard await canHear() else { return .error(503, "Your Mac is still getting ready to understand speech. Try again in a minute, or type.") }
             }
-            async let who = whose(samples)
-            do { said = language == .zh ? try await hearChinese(samples) : await hear(samples) ?? "" } catch {
+            let who: VoiceCheck.Verdict
+            do {
+                let heard = try await words(samples) { [self] in language == .zh ? try await hearChinese($0) : await hear($0) }
+                (said, who, note) = (heard.text ?? "", heard.who, heard.who.note)
+            } catch {
                 NSLog("Aurafall phone: Chinese speech recognition failed: \(error)")
                 return .error(503, ChineseSpeech.didNotWork)
             }
             let session = Session.shared, isWaiting = session.confirmID != nil
             // A no is as harmless as a stop, so both count from anyone.
-            if await !who.isObeyed, !session.asksToStop(said), !(isWaiting && Self.isNo(said)) { return .json(["status": "notYou", "heard": ""]) }
+            if !who.isObeyed, !session.asksToStop(said), !(isWaiting && Self.isNo(said)) { return .json(["status": "notYou", "heard": ""]) }
             if Unlock.asks(WakeName(AppSettings.shared.wakeName).rest(of: said) ?? said) {
                 byOwner = await mayUnlock(samples)
                 guard session.stops == stopsBefore else { return .json(["status": "stopped", "heard": ""]) }   // said while this was being looked at
@@ -273,7 +276,7 @@ final class PhoneLink: ObservableObject {
         if settlesConfirm(text, from: phone) { return .json(["status": "accepted", "heard": text]) }
         let session = Session.shared, isStop = session.asksToStop(text)
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it
-        session.submit(text, from: phone, byOwner: byOwner)
+        session.submit(text, from: phone, note: note, byOwner: byOwner)
         heard = text
         update()
         return .json(["status": isStop ? "stopped" : "accepted", "heard": text])

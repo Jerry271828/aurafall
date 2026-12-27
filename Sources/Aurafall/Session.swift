@@ -43,7 +43,7 @@ final class Session: ObservableObject {
 
     var statusLabel: String {
         switch phase {
-        case .idle: startedEarly ? "Thinking" : notice ?? (!micOn ? "Ready" : VoiceCheck.shared.isOn ? "Listening only to you" : "Listening")
+        case .idle: startedEarly ? "Thinking" : notice ?? (!micOn ? "Ready" : VoiceCheck.shared.isOn ? VoiceCheck.shared.listensTo : "Listening")
         case .listening: "Listening"
         case .thinking: "Thinking"
         case .acting(let what): what
@@ -75,8 +75,8 @@ final class Session: ObservableObject {
     }
 
     /// `phone` asked for it, so that is where the answer goes; nil is the user at the Mac.
-    /// `alsoHeard`: what a second speech recognizer made of it. `byOwner`: it was their voice for sure, which is what unlocking takes.
-    func submit(_ text: String, from phone: UUID? = nil, alsoHeard: String? = nil, byOwner: Bool = false) {
+    /// `note`: what Claude should know besides. `byOwner`: it was their voice for sure, which is what unlocking takes.
+    func submit(_ text: String, from phone: UUID? = nil, note: String? = nil, byOwner: Bool = false) {
         if confirmNeedsYes, PhoneLink.shared.settlesConfirm(text) { return }   // said at the Mac, about what a phone asked for
         (phoneAsked, headStartJoined) = (phone != nil || isPhoneWork, .distantPast)
         PhoneLink.shared.origin = phone
@@ -113,7 +113,7 @@ final class Session: ObservableObject {
             return run(routine, text)
         }
         phase = .thinking
-        Agent.shared.send(text, alsoHeard: alsoHeard)
+        Agent.shared.send(text, note: note)
     }
 
     /// Unlocks the Mac, then does what else was asked for. Never through Claude, so nothing it reads can make it do that.
@@ -150,10 +150,10 @@ final class Session: ObservableObject {
     var isFree: Bool { askContinuation == nil && !isWorking }
 
     /// Gives Claude a head start on what the user has probably finished saying.
-    func startEarly(_ text: String, alsoHeard: String? = nil) {
+    func startEarly(_ text: String, note: String? = nil) {
         guard isFree, !isInstant(text) else { return }
         if isPhoneWork { headStartJoined = Date() + Self.longestRequest }
-        Agent.shared.startEarly(text, alsoHeard: alsoHeard)
+        Agent.shared.startEarly(text, note: note)
     }
 
     /// What to do at once for this text, or nil if it needs Claude (or answers a question Claude asked).
