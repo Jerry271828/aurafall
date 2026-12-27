@@ -21,7 +21,7 @@ final class Teaching: ObservableObject {
     @Published private(set) var isLearning = false
     @Published private(set) var problem: String?
 
-    static let enoughLessons = 10, keptCorrections = 10, examplesShown = 6, guideLimit = 1500
+    static let enoughLessons = 10, keptCorrections = 10, examplesShown = 6, guideLimit = 1500, wantedLimit = 400
 
     private init() {
         lessons = Self.load("lessons") ?? []
@@ -34,7 +34,7 @@ final class Teaching: ObservableObject {
     var next: Situation? { Situation.all.first { situation in !lessons.contains { $0.id == situation.id } } }
 
     func answer(_ situation: Situation, _ wanted: String) {
-        let lesson = Lesson(id: situation.id, request: situation.request, facts: situation.facts, wanted: String(wanted.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400)))
+        let lesson = Lesson(id: situation.id, request: situation.request, facts: situation.facts, wanted: String(wanted.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.wantedLimit)))
         lessons = (lessons.filter { $0.id != situation.id } + [lesson]).sorted { $0.id < $1.id }
     }
     func undo() { lessons = Array(lessons.dropLast()) }
@@ -44,6 +44,25 @@ final class Teaching: ObservableObject {
         AppSettings.shared.reportGuide = ""
         AppSettings.shared.briefReplies = Brief.full.rawValue
         Agent.shared.restartWhenIdle()
+    }
+
+    // MARK: From a settings file
+
+    /// Each returns what puts the old ones back.
+    func replace(lessons new: [Lesson]) -> @MainActor () -> Void {
+        let old = lessons
+        lessons = new
+        return { self.lessons = old }
+    }
+    func replace(corrections new: [Correction]) -> @MainActor () -> Void {
+        let old = corrections
+        corrections = new
+        return { self.corrections = old }
+    }
+    func forgetFit() -> @MainActor () -> Void {
+        let old = fit
+        fit = nil
+        return { self.fit = old }
     }
 
     // MARK: Learning

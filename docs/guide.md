@@ -37,6 +37,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 | Talk without touching it | Say "Hi Jarvis" to bring it up and "bye Jarvis" to put it away. Off at first; switch it on and pick a name in **Settings › General › Voice** |
 | Leave it running while you're out | Right-click the Dock icon and pick **Leave it running**, then close the lid. Limits, and a test for your own MacBook, are in **Settings › Away**. To have Aurafall back after a restart, switch on **Start Aurafall at login** in General |
 | Hear shorter or fuller answers | Say "too long" or "next time just say done" after a reply, or pick what you'd like to hear in 30 examples in **Settings › Teach** |
+| Move to another Mac, or keep a backup | **Settings › Backup** saves your settings and Teach answers in a file, and reads one back. You see every change first and can undo it |
 | Stop everything | Say or type "stop", or press <kbd>Esc</kbd> <kbd>Esc</kbd> |
 | Approve a pending action now | <kbd>Tab</kbd> |
 | Keep a note on the screen longer | Rest the mouse on it |
@@ -122,6 +123,7 @@ This is new, and has worked on the real lock screen of one Mac so far (macOS 27.
   - Your Mac keeps numbers that describe each voice and three seconds of its sound, and sends them nowhere. **Delete** removes them.
 - **It can make mistakes.** Keep an eye on it, especially with anything important.
 - Memory and settings stay on your Mac. Usage counts toward your Claude plan, or is billed by the other AI you chose, and toward your ChatGPT plan if you use Codex.
+- **A settings file isn't encrypted.** It never holds passwords, keys, paired phones or your voice, nor the settings that keep you safe, such as the review pause. Custom instructions, memory and your comments on replies are only in it if you tick **Include private notes**. Only import files you trust: some of the text becomes part of Claude's instructions, so read what is shown before you click **Import**.
 
 ## Optional extras
 

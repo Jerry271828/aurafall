@@ -1,0 +1,250 @@
+import SwiftUI
+
+/// The user's settings and what Teach learned, as a file to keep or take to another Mac. Only what is listed here ever goes into it or comes out of it:
+/// no passwords, keys, phones or voice, and nothing that decides what the app may do without asking.
+@MainActor
+enum SettingsFile {
+    static let kind = "aurafall-settings", version = 1, maxBytes = 1_000_000
+    private static let textLimit = 10_000
+
+    /// What has to be told about a new value. The settings pages do this only while they are open.
+    enum Effect: Hashable { case shortcut, voice, chinese, bar, claude }
+
+    /// One thing an import would change.
+    struct Change {
+        let title, old, new: String
+        /// It becomes part of Claude's instructions, so the user has to see all of it.
+        var isInstruction = false
+        var effect: Effect?
+        /// Makes the change and returns what takes it back.
+        let make: @MainActor () -> @MainActor () -> Void
+    }
+    struct Import { var changes: [Change] = [], skipped: [String] = [] }
+
+    // MARK: What may be in it
+
+    private struct Item {
+        let key, title: String
+        var effect: Effect?
+        let get: @MainActor (AppSettings) -> Any
+        /// Nil if this can't be a value of the setting.
+        let change: @MainActor (Any, AppSettings) -> Change?
+    }
+
+    private static func item<Value: Equatable>(_ key: String, _ title: String, _ path: ReferenceWritableKeyPath<AppSettings, Value>, _ effect: Effect? = nil,
+                                               show: @escaping (Value) -> String, read: @escaping (Any) -> Value?) -> Item {
+        Item(key: key, title: title, effect: effect, get: { $0[keyPath: path] }) { raw, settings in
+            guard let new = read(raw) else { return nil }
+            return Change(title: title, old: show(settings[keyPath: path]), new: show(new), effect: effect) {
+                let old = settings[keyPath: path]
+                settings[keyPath: path] = new
+                return { settings[keyPath: path] = old }
+            }
+        }
+    }
+    private static func flag(_ key: String, _ title: String, _ path: ReferenceWritableKeyPath<AppSettings, Bool>, _ effect: Effect? = nil) -> Item {
+        item(key, title, path, effect, show: { $0 ? "On" : "Off" }, read: bool)
+    }
+    private static func choice(_ key: String, _ title: String, _ path: ReferenceWritableKeyPath<AppSettings, String>, _ effect: Effect? = nil,
+                               show: @escaping (String) -> String = { $0.capitalized }, isValid: @escaping (String) -> Bool) -> Item {
+        item(key, title, path, effect, show: show) { ($0 as? String).flatMap { isValid($0) ? $0 : nil } }
+    }
+
+    private static let items: [Item] = [
+        choice("shortcut", "Shortcut", \.shortcutRaw, .shortcut, show: { $0 }) { ShortcutPreset(rawValue: $0) != nil },
+        choice("model", "Model", \.speedTierRaw, .claude) { SpeedTier(rawValue: $0) != nil },
+        choice("actionSpeed", "Action speed", \.actionSpeedRaw) { ActionSpeed(rawValue: $0) != nil },
+        item("mouseSpeed", "Mouse speed", \.mouseSpeed, show: { "\(Int(($0 * 100).rounded()))%" }) { raw in
+            guard bool(raw) == nil, let speed = raw as? Double, (0...1).contains(speed) else { return nil }
+            return speed
+        },
+        flag("sendVoiceWhenIPause", "Send voice requests when I pause", \.voiceAutoSend),
+        choice("name", "Name it listens for", \.wakeName, show: { $0.isEmpty ? WakeName.standard : $0 }) { $0.count <= 40 && $0 == cleaned($0) && !$0.contains(where: \.isNewline) },
+        flag("readRepliesAloud", "Read replies aloud", \.speakReplies, .voice),
+        choice("voice", "Voice", \.voiceID, .voice, show: voiceName) { id in id.isEmpty || NaturalVoice.voices.contains { $0.id == id } || Speaker.voices().contains { $0.identifier == id } },
+        flag("understandChinese", "Understand Chinese", \.understandChinese, .chinese),
+        choice("replyBackground", "Reply background", \.replyBackgroundHex, show: { $0.isEmpty ? "Glass" : $0.capitalized }, isValid: isColor),
+        choice("replyText", "Reply text", \.replyTextHex, show: { $0.isEmpty ? "Standard" : $0.capitalized }, isValid: isColor),
+        choice("barPosition", "Bar position", \.barAnchor, .bar) { ["left", "center", "right"].contains($0) },
+    ]
+
+    private static func isColor(_ text: String) -> Bool { text.isEmpty || text.count <= 20 && Color(hex: text) != nil }
+    private static func voiceName(_ id: String) -> String {
+        if id.isEmpty { return NaturalVoice.voices[0].name }
+        return NaturalVoice.voices.first { $0.id == id }?.name ?? Speaker.voices().first { $0.identifier == id }.map(Speaker.label) ?? id
+    }
+    /// JSON's true and 1 are both numbers to Foundation.
+    private static func bool(_ raw: Any) -> Bool? {
+        guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+    /// Without characters that can't be seen, which could tell Claude something the user isn't shown. Joiners stay: emoji and some languages need them.
+    static func cleaned(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter { c in
+            switch c.properties.generalCategory {
+            case .control: c == "\n" || c == "\t"
+            case .format: c == "\u{200D}" || c == "\u{200C}"
+            default: true
+            }
+        }))
+    }
+
+    // MARK: Export
+
+    /// `withNotes`: also custom instructions, memory and corrections, which can say private things.
+    static func export(withNotes: Bool, now: Date = Date()) throws -> Data {
+        let settings = AppSettings.shared, teaching = Teaching.shared
+        var file: [String: Any] = ["kind": kind, "version": version, "saved": now.ISO8601Format(),
+                                   "settings": Dictionary(uniqueKeysWithValues: items.map { ($0.key, $0.get(settings)) })]
+        var teach: [String: Any] = [:]
+        if !teaching.lessons.isEmpty { teach["answers"] = teaching.lessons.map { ["situation": $0.id, "wanted": $0.wanted] as [String: Any] } }
+        if !settings.reportGuide.isEmpty { teach["guide"] = settings.reportGuide }
+        if !teach.isEmpty {
+            teach["briefReplies"] = settings.briefReplies
+            file["teach"] = teach
+        }
+        if withNotes {
+            var notes: [String: Any] = [:]
+            if !settings.customInstructions.isEmpty { notes["customInstructions"] = settings.customInstructions }
+            if !settings.memory.isEmpty { notes["memory"] = settings.memory }
+            if !teaching.corrections.isEmpty { notes["corrections"] = teaching.corrections.map { ["request": $0.request, "reply": $0.reply, "comment": $0.comment] } }
+            if !notes.isEmpty { file["notes"] = notes }
+        }
+        return try JSONSerialization.data(withJSONObject: file, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    }
+
+    static func name(now: Date = Date()) -> String { "\(AppName.current) settings \(now.formatted(.iso8601.year().month().day())).json" }
+
+    // MARK: Import
+
+    static func read(_ url: URL) throws -> Import {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        return try read(try handle.read(upToCount: maxBytes + 1) ?? Data())
+    }
+
+    /// Checks everything and changes nothing.
+    static func read(_ data: Data) throws -> Import {
+        let settings = AppSettings.shared, teaching = Teaching.shared
+        guard data.count <= maxBytes else { throw ToolError.failed("This file is too big to be settings.") }
+        guard let file = try? JSONSerialization.jsonObject(with: data) as? [String: Any], file["kind"] as? String == kind,
+              let made = file["version"].flatMap({ bool($0) == nil ? $0 as? Int : nil }), made >= 1 else { throw ToolError.failed("This isn't a settings file, or it is damaged.") }
+        guard made <= version else { throw ToolError.failed("This file is from a newer version. Update \(AppName.current) first.") }
+        var found = Import()
+
+        func section(_ name: String) -> [String: Any] {
+            guard let raw = file[name] else { return [:] }
+            if let section = raw as? [String: Any] { return section }
+            found.skipped.append("“\(name)”: not readable")
+            return [:]
+        }
+        func add(_ change: Change) { if change.old != change.new { found.changes.append(change) } }
+        func text(_ raw: Any?, _ title: String, limit: Int, _ path: ReferenceWritableKeyPath<AppSettings, String>, also: @escaping @MainActor () -> @MainActor () -> Void = { {} }) {
+            guard let raw else { return }
+            guard let given = raw as? String, given.count <= limit else { return found.skipped.append("\(title): not text, or too long") }
+            let new = cleaned(given)
+            guard !new.isEmpty else { return }
+            add(Change(title: title, old: settings[keyPath: path], new: new, isInstruction: true, effect: .claude) {
+                let old = settings[keyPath: path], undo = also()
+                settings[keyPath: path] = new
+                return { settings[keyPath: path] = old; undo() }
+            })
+        }
+
+        let values = section("settings")
+        for item in items {
+            guard let raw = values[item.key] else { continue }
+            if let change = item.change(raw, settings) { add(change) } else {
+                found.skipped.append(item.key == "voice" && raw is String ? "Voice: not on this Mac" : "\(item.title): not a possible value")
+            }
+        }
+        let unknown = Set(values.keys).subtracting(items.map(\.key)).count
+        if unknown > 0 { found.skipped.append(unknown == 1 ? "1 setting that can't be imported" : "\(unknown) settings that can't be imported") }
+
+        let teach = section("teach")
+        if let raw = teach["answers"] {
+            let given = raw as? [Any] ?? [], lessons = lessons(from: given)
+            if lessons.count < max(given.count, 1) { found.skipped.append("Teach answers: \(raw is [Any] ? "\(given.count - lessons.count)" : "all") not readable") }
+            if !lessons.isEmpty {
+                add(Change(title: "Teach answers", old: list(teaching.lessons), new: list(lessons), isInstruction: true, effect: .claude) { teaching.replace(lessons: lessons) })
+            }
+        }
+        // How well the guide did in the test says nothing about another one.
+        text(teach["guide"], "What Teach learned", limit: textLimit, \.reportGuide) { teaching.forgetFit() }
+        if let raw = teach["briefReplies"] {
+            func show(_ brief: String) -> String { ["done": "“Done.”", "silent": "Nothing"][brief] ?? "A full reply" }
+            let item = choice("briefReplies", "After quick things it says", \.briefReplies, .claude, show: show) { Teaching.Brief(rawValue: $0) != nil }
+            if let change = item.change(raw, settings) { add(change) } else { found.skipped.append("\(item.title): not a possible value") }
+        }
+
+        let notes = section("notes")
+        text(notes["customInstructions"], "Custom instructions", limit: textLimit, \.customInstructions)
+        text(notes["memory"], "Memory", limit: Tools.memoryLimit, \.memory)
+        if let raw = notes["corrections"] {
+            let given = raw as? [Any] ?? [], corrections = corrections(from: given)
+            if corrections.count < max(given.count, 1) { found.skipped.append("Corrections: some or all not readable") }
+            if !corrections.isEmpty {
+                add(Change(title: "Corrections to replies", old: list(teaching.corrections), new: list(corrections), isInstruction: true, effect: .claude) { teaching.replace(corrections: corrections) })
+            }
+        }
+        return found
+    }
+
+    /// The questions are the app's own; the file only says which one and what the user wanted to hear.
+    private static func lessons(from raw: [Any]) -> [Teaching.Lesson] {
+        var found: [Int: Teaching.Lesson] = [:]
+        for case let answer as [String: Any] in raw {
+            guard let id = answer["situation"] as? Int, let situation = Situation.with(id), found[id] == nil, let wanted = answer["wanted"] as? String, wanted.count <= Teaching.wantedLimit else { continue }
+            found[id] = .init(id: id, request: situation.request, facts: situation.facts, wanted: cleaned(wanted).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return found.values.sorted { $0.id < $1.id }
+    }
+    private static func corrections(from raw: [Any]) -> [Teaching.Correction] {
+        raw.prefix(Teaching.keptCorrections).compactMap { raw in
+            guard let one = raw as? [String: Any], let request = one["request"] as? String, let reply = one["reply"] as? String, let comment = one["comment"] as? String,
+                  !comment.isEmpty, request.count <= 200, reply.count <= 300, comment.count <= 200 else { return nil }
+            return .init(request: cleaned(request), reply: cleaned(reply), comment: cleaned(comment))
+        }
+    }
+    private static func list(_ lessons: [Teaching.Lesson]) -> String {
+        lessons.map { "\($0.request) (\($0.facts))\n→ \($0.wanted.isEmpty ? "Nothing" : $0.wanted)" }.joined(separator: "\n\n")
+    }
+    private static func list(_ corrections: [Teaching.Correction]) -> String {
+        corrections.map { "“\($0.comment)”\nAsked: \($0.request)\nReply: \($0.reply)" }.joined(separator: "\n\n")
+    }
+}
+
+/// Makes the changes of an import, and takes them back.
+@MainActor
+final class SettingsImport: ObservableObject {
+    static let shared = SettingsImport()
+    /// What takes the last import back. Gone once the app quits.
+    @Published private(set) var undo: (() throws -> Void)?
+    var tell: (Set<SettingsFile.Effect>) -> Void = SettingsImport.apply   // tests must not take the user's shortcut
+
+    func make(_ found: SettingsFile.Import) throws {
+        try checkTeaching()
+        let effects = Set(found.changes.compactMap(\.effect)), undos = found.changes.map { $0.make() }
+        tell(effects)
+        undo = { [weak self] in
+            try self?.checkTeaching()
+            undos.reversed().forEach { $0() }
+            self?.undo = nil
+            self?.tell(effects)
+        }
+    }
+
+    /// It would end by writing its own guide over the imported one.
+    private func checkTeaching() throws {
+        if Teaching.shared.isLearning { throw ToolError.failed("\(AppName.current) is learning from your Teach answers right now. Try again when it's done.") }
+    }
+
+    private static func apply(_ effects: Set<SettingsFile.Effect>) {
+        let settings = AppSettings.shared
+        if effects.contains(.shortcut) { Hotkey.shared.register(settings.shortcut) }
+        if effects.contains(.voice) { Speaker.shared.warmUp() }
+        if effects.contains(.chinese), settings.phoneLink || !settings.understandChinese { ChineseSpeech.shared.applySetting() }
+        if effects.contains(.bar) { BarController.shared.moveToAnchor() }
+        if effects.contains(.claude) { Agent.shared.restartWhenIdle() }
+    }
+}

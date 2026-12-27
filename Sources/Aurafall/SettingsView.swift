@@ -14,6 +14,7 @@ struct SettingsView: View {
             Tab("Away", systemImage: "figure.walk") { AwaySettings() }
             Tab("Permissions", systemImage: "lock.shield") { ScrollView { PermissionsView().padding(20) }.settingsPage("Permissions") }
             Tab("Usage", systemImage: "chart.bar") { UsageView() }
+            Tab("Backup", systemImage: "externaldrive") { Form { BackupSettings() }.settingsPage("Backup") }
         }
         .tabViewStyle(.sidebarAdaptable)
         .frame(width: 680, height: 480)
