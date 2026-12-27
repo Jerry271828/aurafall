@@ -35,6 +35,8 @@ It checks what is missing, builds the app and opens it. Then:
 1. Click **Grant** next to Accessibility and Screen Recording. A small bar under System Settings [shows the steps](docs/guide.md#permissions).
 2. Press <kbd>⌃</kbd> <kbd>Space</kbd> and ask, or press <kbd>⌘</kbd> <kbd>D</kbd> to talk.
 
+**Can't hear you from across the room?** Turn **System Settings › Sound › Input › Input volume** all the way up. On a MacBook Air, that took "Hi Jarvis" from about 3 meters to roughly 8–10. [More about this](docs/guide.md#hearing-you-from-further-away)
+
 Things to try:
 
 - `Open Calculator, work out 48 × 17 and put the answer in a new note`
