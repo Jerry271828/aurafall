@@ -14,7 +14,7 @@ enum QuickRoute: Equatable {
     private static let sentientName = #"(?:os\s+)?senti(?:ent|ant|nel|nal)(?:\s+os)?"#
     private static let webEndings = "com|org|net|io|ai|dev|app|edu|gov|co|me|tv"
     private static let lead = #"^(?:(?:um+|uh+|ok(?:ay)?|hey|aura\s?fall|now|so|please|just|(?:can|could|would|will)\s+you|i\s+want(?:\s+you)?\s+to|i\s+need\s+you\s+to|let'?s)[\s,]+)+"#
-    private static let trail = #"(?:[\s,]+(?:please|for\s+me|now|thanks|thank\s+you))*[\s.!?]*$"#
+    private static let trail = #"(?:[\s,]+(?:please|for\s+me|now|thanks|thank\s+you))*[\s,.!?]*$"#
     private static let go = #"(?:go|switch|change|move|jump)(?:\s+over)?\s+to\s+"#
     private static let sites = [
         "youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "google": "https://www.google.com",
@@ -300,7 +300,7 @@ enum QuickRoute: Equatable {
 
     /// What to ask first when a phone wants this: it starts, sends or runs something, which whoever holds the phone may not be able to see. nil: just do it.
     func needsYes(_ language: Language) -> String? {
-        let isChinese = language == .zh
+        let isChinese = language.isChinese
         switch self {
         case .askSentient(let task): return Sentient.confirmation(task, language)
         case .press(let keys, _) where Self.isReturn(keys): return isChinese ? "在最前面的窗口里按 \(keys)" : "press \(keys) in the window in front"

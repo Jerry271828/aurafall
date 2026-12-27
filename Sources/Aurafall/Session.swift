@@ -43,7 +43,7 @@ final class Session: ObservableObject {
 
     var statusLabel: String {
         switch phase {
-        case .idle: startedEarly ? "Thinking" : notice ?? (!micOn ? "Ready" : VoiceCheck.shared.isOn ? "Listening only to you" : "Listening")
+        case .idle: startedEarly ? "Thinking" : notice ?? (!micOn ? "Ready" : VoiceCheck.shared.isOn ? VoiceCheck.shared.listensTo : "Listening")
         case .listening: "Listening"
         case .thinking: LiveGuide.shared.active ? "Live view · sharing screen" : "Thinking"
         case .acting(let what): what
@@ -79,8 +79,8 @@ final class Session: ObservableObject {
     }
 
     /// `phone` asked for it, so that is where the answer goes; nil is the user at the Mac.
-    /// `alsoHeard`: what a second speech recognizer made of it. `byOwner`: it was their voice for sure, which is what unlocking takes.
-    func submit(_ text: String, from phone: UUID? = nil, alsoHeard: String? = nil, byOwner: Bool = false) {
+    /// `note`: what Claude should know besides. `byOwner`: it was their voice for sure, which is what unlocking takes.
+    func submit(_ text: String, from phone: UUID? = nil, note: String? = nil, byOwner: Bool = false) {
         LiveGuide.shared.cancel()
         if confirmNeedsYes, PhoneLink.shared.settlesConfirm(text) { return }   // said at the Mac, about what a phone asked for
         (phoneAsked, headStartJoined) = (phone != nil || isPhoneWork, .distantPast)
@@ -120,7 +120,7 @@ final class Session: ObservableObject {
             return run(routine, text)
         }
         phase = .thinking
-        Agent.shared.send(text, alsoHeard: alsoHeard)
+        Agent.shared.send(text, note: note)
     }
 
     /// Unlocks the Mac, then does what else was asked for. Never through Claude, so nothing it reads can make it do that.
@@ -155,12 +155,15 @@ final class Session: ObservableObject {
 
     /// Nothing is under way and Claude isn't waiting for an answer, so what the user says is a new request.
     var isFree: Bool { askContinuation == nil && !isWorking }
+    var canAnnounceAgentAlert: Bool {
+        isFree && !startedEarly && input.isEmpty && !Agent.shared.isChecking && (!micOn || !Voice.shared.hasVoiceInProgress)
+    }
 
     /// Gives Claude a head start on what the user has probably finished saying.
-    func startEarly(_ text: String, alsoHeard: String? = nil) {
+    func startEarly(_ text: String, note: String? = nil) {
         guard isFree, !isInstant(text) else { return }
         if isPhoneWork { headStartJoined = Date() + Self.longestRequest }
-        Agent.shared.startEarly(text, alsoHeard: alsoHeard)
+        Agent.shared.startEarly(text, note: note)
     }
 
     /// What to do at once for this text, or nil if it needs Claude (or answers a question Claude asked).
@@ -175,7 +178,7 @@ final class Session: ObservableObject {
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {
-        text.range(of: #"^\W*(?:no|nope|wrong|not|undo|that'?s\s+(?:not|wrong)|that\s+(?:is\s+(?:not|wrong)|didn'?t))\b|^(?:不对|不是|错了|撤销)"#, options: [.regularExpression, .caseInsensitive]) != nil
+        text.range(of: #"^\W*(?:no|nope|wrong|not|undo|that'?s\s+(?:not|wrong)|that\s+(?:is\s+(?:not|wrong)|didn'?t))\b|^(?:不对|不是|错了|撤销|搞错)"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// Does again what Claude did for the same words before. If a step fails, Claude takes over.

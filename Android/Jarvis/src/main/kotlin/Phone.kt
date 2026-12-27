@@ -20,19 +20,28 @@ import java.io.IOException
 import java.security.GeneralSecurityException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 class AurafallApp : Application() {
@@ -56,10 +65,13 @@ data class Ui(
     val notice: String? = null,
     val unsent: Request? = null,
     val canRepeat: Boolean = false,
+    val microphone: Sound.Microphone = Sound.Microphone.PHONE,
 ) {
     /** Only then is the phone kept awake. */
     val needsPhoneAwake get() = isListening || isSending || isWaiting || isSpeaking
     val canStop get() = needsPhoneAwake || state?.isWorking == true
+    val isReadyForAgentAlert get() = isConnected && state?.agentAlertsReady == true &&
+        !needsPhoneAwake && !state.isWorking
 
     /** [text] looks up a resource. */
     fun status(text: (Int) -> String) = describe(text, state?.label)
@@ -67,7 +79,7 @@ data class Ui(
     fun publicStatus(text: (Int) -> String) = describe(text, null)
 
     private fun describe(text: (Int) -> String, label: String?) = when {
-        isListening -> text(R.string.status_listening)
+        isListening -> text(if (microphone == Sound.Microphone.HEADSET) R.string.status_listening_headset else R.string.status_listening)
         isRetrying -> text(if (isMacReady) R.string.status_no_connection else R.string.status_mac_not_ready)
         isSending -> text(R.string.status_sending)
         state?.confirm != null -> text(R.string.status_confirm)
@@ -85,12 +97,21 @@ class Phone(private val context: Context) {
     private val voice = SupervisorJob(scope.coroutineContext.job)
     private val vault = Vault(context)
     private val sound = Sound(context)
-    private val spoken = SpokenLanguage(context)
-    val language = spoken.flow
-    private val awake = Awake(context)
-    private val narrator = Narrator()
     private val state = MutableStateFlow(Ui())
     val ui = state.asStateFlow()
+    private val spoken = SpokenLanguage(context)
+    val language = spoken.flow
+    /** The Mac tells languages apart, so there is nothing to choose. */
+    val isLanguageAuto = combine(spoken.isAuto, state) { auto, ui -> auto && ui.state?.isClever != false }
+        .stateIn(scope, SharingStarted.Eagerly, spoken.isAuto.value)
+    val prefersAuto = spoken.isAuto
+    private val awake = Awake(context)
+    private val narrator = Narrator()
+
+    private val alertPrefs = context.getSharedPreferences("agent-alerts", Context.MODE_PRIVATE)
+    private val heardAlerts = alertPrefs.getString("heard", null)?.split(' ')?.toMutableList() ?: mutableListOf()
+    private var alertWorker: Job? = null
+    private var alertPlayback: Deferred<Boolean>? = null
 
     private var mac: Mac? = null
     private var following: Job? = null
@@ -216,6 +237,8 @@ class Phone(private val context: Context) {
         connectivity.unregisterNetworkCallback(networkCallback)
         following?.cancel()
         following = null
+        alertWorker?.cancel()
+        alertWorker = null
         patience?.cancel()
         talking?.cancel()
         outgoing?.cancel()
@@ -256,12 +279,74 @@ class Phone(private val context: Context) {
     private fun show(new: MacState) {
         val isExpected = narrator.waiting
         update { copy(state = new, isConnected = true) }
+        if (new.reply != null && new.isClever) spoken.heard(new.lang)
         narrator.next(new)?.let {
             lastReply = it
-            if (isExpected || sound.mayInterrupt) speak(it)
+            if (isExpected || sound.mayInterrupt && SystemClock.elapsedRealtime() > isOverUntil) speak(it)
         }
         update { copy(canRepeat = lastReply != null && lastReply?.text == new.reply && new.confirm == null) }
         waitForReply()
+        deliverAgentAlerts()
+    }
+
+    /** Wait for an ordinary request or reply to finish, and use the same silence policy as other unsolicited speech. */
+    private fun maySpeakAgentAlert(): Boolean = state.value.let { ui ->
+        ui.isReadyForAgentAlert && speaking?.isActive != true && outgoing?.isActive != true &&
+            !narrator.waiting && sound.mayInterrupt && SystemClock.elapsedRealtime() > isOverUntil
+    }
+
+    private fun deliverAgentAlerts() {
+        val source = mac ?: return
+        if (alertWorker?.isActive == true || state.value.state?.agentAlerts.isNullOrEmpty()) return
+        alertWorker = scope.launch {
+            while (source === mac && state.value.isConnected) {
+                val alert = state.value.state?.agentAlerts?.firstOrNull() ?: return@launch
+                if (alert.id !in heardAlerts) {
+                    if (!maySpeakAgentAlert() || !playAgentAlert(source, alert)) {
+                        delay(2_000)
+                        continue
+                    }
+                }
+                try {
+                    source.acknowledgeAgentAlert(alert.id)
+                } catch (e: Refused) {
+                    Log.i(TAG, "Agent alert acknowledgement refused: ${e.status}")
+                    return@launch
+                } catch (_: IOException) {
+                    delay(2_000)
+                    continue
+                }
+                // State updates can arrive after the acknowledgement response.
+                withTimeoutOrNull(8_000) {
+                    state.first { !it.isConnected || it.state?.agentAlerts?.none { item -> item.id == alert.id } != false }
+                }
+            }
+        }
+    }
+
+    private suspend fun playAgentAlert(source: Mac, alert: AgentAlert): Boolean {
+        val playback = scope.async(voice) {
+            val wav = try { source.speech(alert.id) } catch (_: Refused) { null } catch (_: IOException) { null }
+            if (source !== mac || !maySpeakAgentAlert()) return@async false
+            update { copy(isSpeaking = true) }
+            try {
+                val played = sound.say(wav, alert.text, alert.lang)
+                if (!played) update { copy(notice = listOfNotNull(notice, alert.text).joinToString("\n")) }
+                // Remember before acknowledging, so a lost response or reopening the app does not normally replay it.
+                heardAlerts.add(alert.id)
+                if (heardAlerts.size > 128) heardAlerts.removeAt(0)
+                alertPrefs.edit().putString("heard", heardAlerts.joinToString(" ")).apply()
+                true
+            } catch (_: SoundBusy) { false } finally { update { copy(isSpeaking = false) } }
+        }
+        alertPlayback = playback
+        return try { playback.await() } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            false
+        } finally {
+            if (!playback.isCompleted) playback.cancel()
+            if (alertPlayback === playback) alertPlayback = null
+        }
     }
 
     /** Stays awake for the reply, but not for ever: a job can take an hour, and the reply still wakes the phone. */
@@ -285,22 +370,36 @@ class Phone(private val context: Context) {
         if (!canRecord) return tell(context.getString(R.string.allow_microphone))
         turnOnAgain()
         voice.cancelChildren()
-        if (SystemClock.elapsedRealtime() - lastSign > Mac.SILENCE_MS) {   // the connection died while the phone slept
-            mac?.hangUp()
-            networkChanges.value++
-        }
+        freshen()
+
         val confirm = state.value.state?.confirm   // what a yes is about, even if the Mac has moved on by the end of it
         update { copy(isListening = true, notice = null, unsent = null) }
         talking = scope.launch {
-            val pcm = try { sound.record { level -> state.update { it.copy(level = level) } } } catch (e: SoundBusy) {
+            val pcm = try { sound.record(::hears) } catch (e: SoundBusy) {
                 return@launch update { copy(notice = context.getString(R.string.sound_busy)) }
             } finally {
                 talkingEnded = SystemClock.elapsedRealtime()
                 update { copy(isListening = false, level = 0.0) }
             }
-            if (pcm == null) tell(context.getString(R.string.heard_nothing)) else send(Request.spoken(pcm, confirm, language.value))
+            if (pcm == null) tell(context.getString(R.string.heard_nothing)) else send(Request.spoken(pcm, confirm, spokenCode))
         }
     }
+
+    private fun hears(level: Double) = state.update { it.copy(level = level, microphone = sound.microphone) }
+
+    private fun freshen() {
+        if (SystemClock.elapsedRealtime() - lastSign <= Mac.SILENCE_MS) return   // the connection died while the phone slept
+        mac?.hangUp()
+        networkChanges.value++
+    }
+
+    private val spokenCode get() = if (isLanguageAuto.value && state.value.state?.isClever == true) Request.AUTO else language.value.code
+
+    private fun goodbye(): ByteArray? = try {
+        context.assets.open("greetings/bye-${language.value.code}.wav").use { it.readBytes() }
+    } catch (_: IOException) { null }
+
+    private var isOverUntil = 0L
 
     /** The big button goes down: talking starts at once, whether it is held or only tapped. True if it did. */
     fun touch(): Boolean {
@@ -319,10 +418,12 @@ class Phone(private val context: Context) {
         }
     }
 
-    fun choose(lang: Lang) = spoken.choose(lang)
+    fun speak(lang: Lang) = spoken.speak(lang)
+    /** Null leaves it to the Mac. */
+    fun choose(lang: Lang?) = spoken.choose(lang)
 
     fun type(text: String) {
-        val confirm = state.value.state?.confirm ?: return send(Request.typed(text, language.value))
+        val confirm = state.value.state?.confirm ?: return send(Request.typed(text, spokenCode))
         val approve = yesOrNo(text) ?: return update { copy(notice = context.getString(R.string.yes_or_no_first)) }
         decide(confirm, approve)
     }
@@ -343,11 +444,18 @@ class Phone(private val context: Context) {
             return@reach tell(macProblem ?: context.getString(R.string.not_reached), aloud = request.isSpoken)
         }
         val confirm = request.confirm
-        when (answer.status) {
+        val isBye = request.isSpoken && answer.status == "accepted" && isGoodbye(answer.heard)
+        when (if (isBye) "bye" else answer.status) {
             "stopped" -> {
                 narrator.giveUp()
                 tell(context.getString(R.string.stopped), aloud = request.isSpoken)
             }
+            "bye" -> {
+                isOverUntil = SystemClock.elapsedRealtime() + OVER_MS
+                if (confirm == null) narrator.giveUp()
+                scope.launch(voice) { try { sound.greet(goodbye()) } catch (_: SoundBusy) { } }
+            }
+            "locked" -> tell(context.getString(R.string.unlock_first))
             "nothing", "notYou" -> {
                 if (confirm == null) narrator.giveUp()
                 tell(context.getString(if (answer.status == "notYou") R.string.not_you else R.string.not_caught), aloud = request.isSpoken)
@@ -475,14 +583,18 @@ class Phone(private val context: Context) {
     }
 
     private fun speak(line: Line) {
+        val alert = alertPlayback
+        alert?.cancel()
         val previous = speaking
         speaking = scope.launch(voice) {
             previous?.join()
+            alert?.join()
             talking?.join()
+            state.first { !it.isListening }
             update { copy(isSpeaking = true) }
             try {
                 val isSaid = sound.say(line.speech?.let { recording(it) }, line.text, line.lang)
-                if (!isSaid) context.getString(if (line.lang == Lang.ZH) R.string.no_voice_zh else R.string.no_voice_en).let { why ->
+                if (!isSaid) context.getString(if (line.lang.isChinese) R.string.no_voice_zh else R.string.no_voice_en).let { why ->
                     update { if (notice?.contains(why) == true) this else copy(notice = listOfNotNull(notice, why).joinToString("\n")) }
                 }
             } catch (e: SoundBusy) { Log.i(TAG, "Not spoken: ${e.message}") } finally { update { copy(isSpeaking = false) } }
@@ -505,6 +617,7 @@ class Phone(private val context: Context) {
         const val PATIENCE_MS = 600_000L
         const val SAME_PRESS_MS = 600L
         const val TAIL_MS = 200L
+        const val OVER_MS = 20_000L
     }
 }
 

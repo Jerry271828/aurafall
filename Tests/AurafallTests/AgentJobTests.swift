@@ -131,7 +131,7 @@ func e2eAgentsCodeAndChatTogether() async throws {
     ]
     for (text, want) in expected { #expect(route(text) == want, "\(text)") }
     let inputs: [(String, QuickRoute)] = [
-        ("zoom in", .press("cmd+=", done: "Zoomed in.")), ("Undo that.", .press("cmd+z", done: "Undid that.")),
+        ("zoom in", .press("cmd+=", done: "Zoomed in.")), ("Undo that.", .press("cmd+z", done: "Undid that.")), ("Undo that,", .press("cmd+z", done: "Undid that.")),
         ("Press Command Shift T", .press("command+shift+t", done: "Pressed command+shift+t.")), ("hit enter", .press("enter", done: "Pressed enter.")),
         ("press cmd+l please", .press("cmd+l", done: "Pressed cmd+l.")), ("double click", .clickHere(.left, count: 2)),
         ("Right-click here.", .clickHere(.right, count: 1)), ("click", .clickHere(.left, count: 1)),
@@ -152,9 +152,9 @@ func e2eAgentsCodeAndChatTogether() async throws {
 }
 
 @MainActor @Test func pausesFitTheSentence() {
-    #expect(Voice.pause(after: "Go to Chrome", instant: true) < 0.5)
-    #expect(Voice.pause(after: "summarize this page.", instant: false) == 0.7)
-    for text in ["ask ChatGPT what this means", "tell Claude Code yes", "tell Claude yes", "message Maya that I'm late", "open Notes", "undo that"] { #expect(Voice.pause(after: text, instant: false) == 0.7, "\(text)") }
+    #expect(Voice.pause(after: "Go to Chrome", instant: true) < 0.5 && Voice.pause(after: "Go to Chrome,", instant: true) > 1)
+    #expect(Voice.pause(after: "summarize this page.", instant: false) == 1.1)
+    for text in ["ask ChatGPT what this means", "tell Claude Code yes", "tell Claude yes", "message Maya that I'm late", "open Notes", "undo that"] { #expect(Voice.pause(after: text, instant: false) == 1.1, "\(text)") }
     for text in ["or other window for um", "open Notes and", "write an email to...", "Ask ChatGPT.", "Okay, tell Claude Code", "Tell Claude Code 2.", "Tell Claude Cog too.", "Open Cursor and ask Claude", "Commit it with the message", "Make a branch called"] { #expect(Voice.pause(after: text, instant: false) > 1.5) }
 }
 
@@ -167,4 +167,89 @@ func e2eAgentsCodeAndChatTogether() async throws {
     #expect(AppControl.next(after: 9, in: windows)?.id == 5)
     #expect(AppControl.next(after: 5, in: [window(5, "A")]) == nil)
     #expect(AppControl.describe(windows) == "Windows here, front to back: Chrome: \"A\". Minimized or on other Spaces: Chrome: \"B\".")
+}
+
+@Test func theAgentAlertDescribesTheTaskAndOmitsItsOutput() {
+    let job = AgentJob(id: 1, kind: .codex, task: "Detailed input", folder: nil, state: .done, result: "Verbose result", title: "Run the tests")
+    #expect(AgentAlert(job: job).text == "Codex finished the task “Run the tests”.")
+    let failed = AgentJob(id: 2, kind: .claude, task: "检查应用\nLong instructions", folder: nil, state: .failed, result: "Private output", language: .zh)
+    #expect(AgentAlert(job: failed).text == "Claude 未能完成任务“检查应用”。")
+}
+
+extension SharedAgentTests {
+    @MainActor @Test func completedJobsReachOnlyTheStartingPhoneWithoutReplacingTheReply() async throws {
+        let scene = try await PhoneScene(voice: true), link = scene.link, jobs = AgentJobs()
+        let stub = try makeClaude("input=$(cat); case \"$input\" in fail) exit 1 ;; esac; printf 'agent output'")
+        let path = scene.settings.claudePath
+        defer {
+            scene.settings.claudePath = path
+            scene.end()
+            try? FileManager.default.removeItem(at: stub)
+        }
+        scene.settings.claudePath = stub.path
+        let owner = try scene.pair("Starting phone", platform: "android"), other = try scene.pair("Other phone", platform: "android")
+        let requests = try [
+            AgentJobs.validated(["task": "pass", "title": "Check the tests"]),
+            AgentJobs.validated(["task": "fail", "title": "Check the build"]),
+        ]
+        _ = try jobs.start(requests, requestedBy: owner.id, language: .en)
+        link.origin = other.id
+        scene.session.reply = "Keep the current reply"
+        scene.session.phase = .acting("Switching windows")
+        #expect(await AppControl.waitUntil(3) { jobs.running.isEmpty })
+        #expect(link.state(for: owner.id)["agentAlerts"] == nil)
+        jobs.checkCompletions()
+        jobs.checkCompletions()
+
+        func alerts(_ token: String) async throws -> [[String: String]] {
+            let reply = try await scene.ask("GET", "/v1/state", token)
+            return reply.json["agentAlerts"] as? [[String: String]] ?? []
+        }
+        let pending = try await alerts(owner.token)
+        #expect(pending.count == 2)
+        let spoken = pending.compactMap { $0["text"] }
+        #expect(spoken.contains("Claude finished the task “Check the tests”."))
+        #expect(spoken.contains("Claude couldn't finish the task “Check the build”."))
+        #expect(scene.session.reply == "Keep the current reply")
+        #expect(scene.session.phase == .acting("Switching windows"))
+        #expect(link.state(for: owner.id)["agentAlertsReady"] as? Bool == false)
+        #expect(try await alerts(other.token).isEmpty)
+        scene.session.phase = .idle
+        #expect(link.state(for: owner.id)["agentAlertsReady"] as? Bool == true)
+        let id = try #require(pending.first?["id"])
+        #expect(try await scene.ask("GET", "/v1/speech/\(id)", other.token).status == 404)
+        #expect(try await scene.ask("GET", "/v1/speech/\(id)", owner.token).status == 200)
+
+        let ack = try JSONEncoder().encode(["id": id])
+        #expect(try await scene.ask("POST", "/v1/agent-alert/ack", other.token, [:], ack).status == 204)
+        #expect(try await alerts(owner.token).count == 2)
+        for _ in 0..<2 {
+            #expect(try await scene.ask("POST", "/v1/agent-alert/ack", owner.token, [:], ack).status == 204)
+        }
+        #expect(try await alerts(owner.token).count == 1)
+        #expect(try await scene.ask("GET", "/v1/speech/\(id)", owner.token).status == 404)
+    }
+
+    @MainActor @Test func aFinishedJobIsNewsEverywhere() async throws {
+        let scene = try await PhoneScene(voice: true), link = scene.link, session = scene.session
+        defer { scene.end() }
+        Away.isUserGone = { false }
+        let phone = try scene.pair(platform: "ios"), alert = AgentAlert(agent: "Codex", title: "Run the tests", language: .en, outcome: .finished)
+        // The iPhone and web apps don't know alerts, so it comes as a reply, after the one that is under way.
+        #expect(try await scene.say("make a haiku", phone.token).status == 200)
+        link.enqueue(alert, for: phone.id)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(link.state(for: phone.id)["reply"] is NSNull && link.state(for: phone.id)["agentAlerts"] == nil)
+        scene.claudeReplies("Here it is.")
+        #expect(link.state(for: phone.id)["reply"] as? String == "Here it is.")
+        #expect(await AppControl.waitUntil(4) { link.state(for: phone.id)["reply"] as? String == alert.text })
+        #expect(link.state(for: phone.id)["speech"] is String)
+        // They have gone on at the Mac: it is told there, in the bar if replies aren't spoken.
+        link.origin = nil
+        session.reply = nil
+        link.enqueue(alert, for: phone.id)
+        try await Task.sleep(for: .milliseconds(100))
+        AgentJobs.shared.checkCompletions()
+        #expect(session.reply == alert.text)
+    }
 }

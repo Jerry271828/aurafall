@@ -171,6 +171,12 @@ func e2eSoundDeviceChangesAreSurvived() async throws {
     let disturbed = try await playing.value
     print("DEVICE reply: \(whole) undisturbed, \(disturbed) disturbed")
     #expect(disturbed > whole && disturbed < whole * 2)
+    for _ in 0..<3 {   // stopping a reply once froze the whole app
+        let stopped = Task { try await NaturalVoice.shared.play(text, voice: "af_heart", volume: 0) }
+        try await Task.sleep(for: .seconds(1.5))
+        stopped.cancel()
+        _ = await stopped.result
+    }
 
     try Voice.shared.openMicrophone()
     defer { Voice.shared.stop() }
@@ -405,6 +411,9 @@ func e2eSpokenChainIsDoneQuickly() async throws {
 /// Short spoken commands and "stop", which must not wait for the live text, and noises, which must do nothing. Opt-in: AURAFALL_E2E=1 swift test --filter e2eShortCommands
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eShortCommandsActAtOnce() async throws {
+    let locked = Voice.isScreenLocked
+    Voice.isScreenLocked = { false }
+    defer { Voice.isScreenLocked = locked }
     Agent.sharesScreen = false
     AppSettings.shared.speakReplies = false
     let mac = PretendMac(), session = Session.shared, voice = Voice.shared, command = "check my notes"

@@ -60,6 +60,11 @@ final class NaturalVoice: ObservableObject {
         defer { NotificationCenter.default.removeObserver(change) }
         try engine.start()
         defer { player.stop(); engine.stop() }
+        let talkOver = Voice.shared.tap.talkOver
+        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, when in
+            guard when.isHostTimeValid else { return }
+            talkOver.playing(Dictation.resample(buffer), at: AVAudioTime.seconds(forHostTime: when.hostTime))
+        }
         player.play()
 
         var parts = 0, scheduled = 0, heard = 0
@@ -69,12 +74,13 @@ final class NaturalVoice: ObservableObject {
             guard parts > skipping else { continue }
             buffer.frameLength = buffer.frameCapacity
             buffer.floatChannelData![0].update(from: part.samples, count: part.samples.count)
-            // When the output changes, everything still waiting is reported as played too, but by then the engine has stopped.
-            player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in if engine.isRunning { signal.yield() } }
+            // Asking the engine anything in here would freeze the app when the reply is stopped: `player.stop()` waits for this, and this for the engine.
+            player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in signal.yield() }
             scheduled += 1
         }
         guard scheduled > 0 else { return nil }
-        for await _ in events { heard += 1; if heard == scheduled { return nil } }
+        // When the output changes, everything still waiting is reported as played too, but by then the engine has stopped.
+        for await _ in events where engine.isRunning { heard += 1; if heard == scheduled { return nil } }
         try Task.checkCancellation()
         return heard
     }

@@ -7,3 +7,5 @@ Local.xcconfig
 .DS_Store
 graphify-out/
 .env*
+__pycache__/
+.gradle/

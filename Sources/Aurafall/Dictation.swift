@@ -68,7 +68,8 @@ actor Dictation {
             // Rarely, it writes the same letters over and over. Nobody says that much in the time.
             let most = 20 + Int(Double(recording.count) / Self.sampleRate * Self.mostTokensPerSecond)
             let result = try await pipeline.transcribeLong(audio: recording, models: model, maxNewTokens: most, chunking: .pauseAligned())
-            return result.text.isEmpty || result.cappedWindows > 0 ? nil : HeardNames.correct(result.text)
+            // Of a noise it sometimes only writes a full stop.
+            return !result.text.contains { $0.isLetter || $0.isNumber } || result.cappedWindows > 0 ? nil : HeardNames.correct(result.text)
         } catch {
             NSLog("Aurafall voice: transcription failed: \(error)")
             return nil

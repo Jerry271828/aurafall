@@ -102,6 +102,13 @@ func e2eWakeByName() async throws {
         }
     }
     #expect(misses == 0)
+    // Dismiss by name alone, then wake again without pressing a button.
+    settings.wakeName = "Jarvis"
+    for speaker in ["Samantha", "Daniel"] {
+        #expect(try await say([("Hi Jarvis", silence: 1.5)], by: speaker) { session.micOn } != nil)
+        #expect(try await say([("Bye Jarvis", silence: 1.5)], by: speaker) { !session.micOn } != nil)
+    }
+    settings.wakeName = "Friday"
     // Locked while someone is talking to it: that isn't done any more, and it stops listening.
     #expect(try await say([("Hi Friday", silence: 1.5)], by: "Rishi") { session.micOn } != nil)
     let before = mac.log.count, asked = session.transcript.count

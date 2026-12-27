@@ -18,23 +18,24 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     /// `here` is for the Mac itself, even if a phone asked last.
-    func say(_ text: String?, here: Bool = false) {
+    func say(_ text: String?, here: Bool = false, language: Language? = nil) {
         if !here, PhoneLink.shared.origin != nil { return PhoneLink.shared.say(text) }
         guard AppSettings.shared.speakReplies, !Away.isUserGone(), let text = text?.plainText, !text.isEmpty else { return }
         if Session.shared.micOn, !Session.shared.input.isEmpty { return }   // never talk over the user
         stop()
-        // shortcut: the mic is deaf while Aurafall talks, so "stop" can't be said over it. Listening anyway finds it at most 7 times in 12; that needs echo cancellation.
-        Voice.shared.setMuted(true)
-        guard Language.of(text) == .en, let voice = NaturalVoice.id(chosen: AppSettings.shared.voiceID), NaturalVoice.shared.state == .ready else { return speakWithMacVoice(text) }
+        let spoken = language ?? Language.of(text)
+        guard spoken == .en, let voice = NaturalVoice.id(chosen: AppSettings.shared.voiceID), NaturalVoice.shared.state == .ready else { return speakWithMacVoice(text, language: spoken) }
+        Voice.shared.setMuted(true, saying: text)
         playback = Task {
             do {
                 try await NaturalVoice.shared.play(text, voice: voice)
                 try await Task.sleep(for: Self.echoTail)
+                await Voice.shared.heardOut()
             } catch {
                 guard !Task.isCancelled else { return }
                 NSLog("Aurafall voice: Kokoro failed, using the Mac's voice: \(error)")
                 playback = nil
-                return speakWithMacVoice(text)
+                return speakWithMacVoice(text, language: spoken)
             }
             guard !Task.isCancelled else { return }   // stopped, or a newer reply is playing
             playback = nil
@@ -42,9 +43,10 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    private func speakWithMacVoice(_ text: String) {
+    private func speakWithMacVoice(_ text: String, language: Language) {
+        Voice.shared.setMuted(true)   // shortcut: its sound isn't known here, so it can't be talked over. Play it through `NaturalVoice` if people use these voices.
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = (Language.of(text) == .zh ? ChineseVoice.macVoice : nil) ?? Self.voice(chosen: AppSettings.shared.voiceID)   // an English voice can't read Chinese
+        utterance.voice = (language.isChinese ? ChineseVoice.macVoice : nil) ?? Self.voice(chosen: AppSettings.shared.voiceID)   // an English voice can't read Chinese
         current = utterance
         synthesizer.speak(utterance)
     }

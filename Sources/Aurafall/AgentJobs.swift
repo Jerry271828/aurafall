@@ -13,6 +13,9 @@ struct AgentJob: Identifiable, Equatable {
     var result = ""
     /// Claude has been told how this ended.
     var reported = false
+    var title: String?
+    var requestedBy: UUID?
+    var language = Language.en
 
     var name: String { kind == .claude ? "Claude" : "Codex" }
 
@@ -33,6 +36,50 @@ struct AgentJob: Identifiable, Equatable {
     }
 }
 
+/// The short message sent separately from conversation replies. Full results stay in AgentJobs.
+struct AgentAlert: Codable, Equatable {
+    let id: UUID
+    let text: String
+    let language: Language
+
+    init(job: AgentJob) {
+        self.init(agent: job.name, title: job.title ?? job.task, language: job.language,
+                  outcome: job.state == .done ? .finished : .failed)
+    }
+
+    enum Outcome { case finished, failed, cancelled, unconfirmed }
+
+    init(agent: String, title: String, language: Language, outcome: Outcome) {
+        id = UUID()
+        self.language = language
+        let first = title.plainText.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let label = first.split(whereSeparator: \.isWhitespace).prefix(8).joined(separator: " ")
+        let brief = String(label.prefix(56)).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        if outcome == .unconfirmed {
+            text = language.isChinese ? "无法确认 \(agent) 是否完成了任务\(brief.isEmpty ? "" : "“" + brief + "”")。"
+                : "I couldn't confirm whether \(agent) finished the task\(brief.isEmpty ? "" : " “" + brief + "”")."
+        } else if language.isChinese {
+            let status = switch outcome {
+            case .finished: "已完成任务"
+            case .failed: "未能完成任务"
+            case .cancelled: "被停止，未完成任务"
+            case .unconfirmed: ""
+            }
+            text = "\(agent) \(status)\(brief.isEmpty ? "" : "“" + brief + "”")。"
+        } else {
+            let status = switch outcome {
+            case .finished: "finished the task"
+            case .failed: "couldn't finish the task"
+            case .cancelled: "was stopped before finishing the task"
+            case .unconfirmed: ""
+            }
+            text = "\(agent) \(status)\(brief.isEmpty ? "" : " “" + brief + "”")."
+        }
+    }
+
+    var json: [String: String] { ["id": id.uuidString, "text": text, "lang": language.rawValue] }
+}
+
 @MainActor
 final class AgentJobs: ObservableObject {
     static let shared = AgentJobs()
@@ -45,19 +92,22 @@ final class AgentJobs: ObservableObject {
     @Published private(set) var jobs: [AgentJob] = [] {
         didSet { for waiter in waiters.values { waiter.yield() } }
     }
-    private var destinations: [Int: UUID] = [:]
     private var processes: [Int: Process] = [:]
     private var nextID = 1
+    private var monitor: Task<Void, Never>?
+    private var completed: [(alert: AgentAlert, phone: UUID?)] = []
+    private static let checkInterval: Duration = .seconds(10)
 
     var running: [AgentJob] { jobs.filter { $0.state == .running } }
 
     /// Checks a request without starting it, so one bad entry doesn't leave half a batch running.
-    static func validated(_ raw: [String: Any]) throws -> (kind: AgentJob.Kind, task: String, folder: URL?) {
+    static func validated(_ raw: [String: Any]) throws -> (kind: AgentJob.Kind, task: String, folder: URL?, title: String?) {
         let task = try Tools.string(raw, "task")
+        let title = (raw["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let kind = AgentJob.Kind(rawValue: (raw["agent"] as? String ?? "claude").lowercased()) else {
             throw ToolError.invalid("agent must be claude or codex")
         }
-        guard let path = raw["folder"] as? String, !path.isEmpty else { return (kind, task, nil) }
+        guard let path = raw["folder"] as? String, !path.isEmpty else { return (kind, task, nil, title) }
         let folder = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).resolvingSymlinksInPath()
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue else {
@@ -67,14 +117,15 @@ final class AgentJobs: ObservableObject {
         guard folder.path != "/", !(home + "/").hasPrefix(folder.path + "/") else {
             throw ToolError.invalid("\(path) is too broad for a coding agent; pick a project folder.")
         }
-        return (kind, task, folder)
+        return (kind, task, folder, title)
     }
 
     static func overlaps(_ a: URL, _ b: URL) -> Bool {
         (a.path + "/").hasPrefix(b.path + "/") || (b.path + "/").hasPrefix(a.path + "/")
     }
 
-    func start(_ requests: [(kind: AgentJob.Kind, task: String, folder: URL?)]) throws -> [AgentJob] {
+    func start(_ requests: [(kind: AgentJob.Kind, task: String, folder: URL?, title: String?)],
+               requestedBy phone: UUID?, language: Language) throws -> [AgentJob] {
         guard !requests.isEmpty else { throw ToolError.invalid("agents must be a non-empty array") }
         guard running.count + requests.count <= Self.maxRunning else {
             throw ToolError.failed("At most \(Self.maxRunning) agents can run at once; \(running.count) already running.")
@@ -86,7 +137,9 @@ final class AgentJobs: ObservableObject {
             }
             busy.append(folder)
         }
-        return try requests.map { try launch(AgentJob(id: takeID(), kind: $0.kind, task: $0.task, folder: $0.folder)) }
+        return try requests.map {
+            try launch(AgentJob(id: takeID(), kind: $0.kind, task: $0.task, folder: $0.folder, title: $0.title, requestedBy: phone, language: language))
+        }
     }
 
     private func takeID() -> Int { defer { nextID += 1 }; return nextID }
@@ -101,10 +154,11 @@ final class AgentJobs: ObservableObject {
         let input = Pipe(), output = Pipe(), errors = Pipe()
         p.standardInput = input; p.standardOutput = output; p.standardError = errors
         try p.run()
-        processes[job.id] = p
-        destinations[job.id] = PhoneLink.shared.origin
+        let id = job.id
+        processes[id] = p
         let finished = jobs.filter { $0.state != .running }
         jobs = Array(finished.suffix(max(0, Self.maxKept - running.count - 1))) + running + [job]
+        monitorIfNeeded()
         let task = Data(job.task.utf8)
         Task.detached {
             try? input.fileHandleForWriting.write(contentsOf: task)
@@ -112,9 +166,9 @@ final class AgentJobs: ObservableObject {
             async let err = Self.readAll(errors)   // read both, or a full pipe would stall the agent
             let out = await Self.readAll(output), errText = await err
             p.waitUntilExit()
-            await self.finish(job.id, ok: p.terminationStatus == 0, output: out, errors: errText)
+            await self.finish(id, ok: p.terminationStatus == 0, output: out, errors: errText)
         }
-        Task { try? await Task.sleep(for: Self.timeout); self.cancel(job.id, reason: "Stopped after 30 minutes.") }
+        Task { try? await Task.sleep(for: Self.timeout); self.cancel(id, reason: "Stopped after 30 minutes.", announce: true) }
         return job
     }
 
@@ -125,18 +179,49 @@ final class AgentJobs: ObservableObject {
     }
 
     private func finish(_ id: Int, ok: Bool, output: String, errors: String) {
-        let destination = destinations.removeValue(forKey: id)
         processes[id] = nil
         guard let i = jobs.firstIndex(where: { $0.id == id && $0.state == .running }) else { return }   // cancelled
         let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
         jobs[i].state = ok ? .done : .failed
         jobs[i].result = String((ok || !text.isEmpty ? text : String(errors.suffix(500))).prefix(Self.resultLimit))
-        if let current = PhoneLink.shared.origin {
-            if destination == current { PhoneLink.shared.tell(about: jobs[i]) }
-            return
+        queueCompletion(of: jobs[i])
+    }
+
+    /// Store completion before the list of visible jobs can drop it.
+    private func queueCompletion(of job: AgentJob) {
+        queue(AgentAlert(job: job), for: job.requestedBy)
+    }
+
+    func queue(_ alert: AgentAlert, for phone: UUID?) {
+        completed.append((alert, phone))
+        monitorIfNeeded()
+    }
+
+    private func monitorIfNeeded() {
+        guard monitor == nil else { return }
+        monitor = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: Self.checkInterval) } catch { return }
+                guard let self else { return }
+                checkCompletions()
+                if running.isEmpty, completed.isEmpty {
+                    monitor = nil
+                    return
+                }
+            }
         }
-        // Don't talk over a task in progress; the chip shows it, and Claude hears about it on the next request.
-        if Session.shared.phase == .idle { show(jobs[i]) }
+    }
+
+    /// Reads only the tracked jobs' completion records. Never interacts with windows or the conversation reply.
+    func checkCompletions() {
+        for entry in completed {
+            if let phone = entry.phone { PhoneLink.shared.enqueue(entry.alert, for: phone) }
+        }
+        completed.removeAll { $0.phone != nil }
+        guard let next = completed.first, Session.shared.canAnnounceAgentAlert, !Speaker.shared.isSpeaking,
+              !Away.isUserGone(), !Voice.isScreenLocked() else { return }
+        completed.removeFirst()
+        if AppSettings.shared.speakReplies { Speaker.shared.say(next.alert.text, here: true, language: next.alert.language) } else { Session.shared.reply = next.alert.text }
     }
 
     func show(_ job: AgentJob) {
@@ -147,11 +232,12 @@ final class AgentJobs: ObservableObject {
         }
     }
 
-    func cancel(_ id: Int, reason: String = "Stopped.") {
+    func cancel(_ id: Int, reason: String = "Stopped.", announce: Bool = false) {
         guard let i = jobs.firstIndex(where: { $0.id == id && $0.state == .running }) else { return }
         jobs[i].state = .failed
         jobs[i].result = reason
         processes[id]?.terminate()
+        if announce { queueCompletion(of: jobs[i]) }
     }
 
     func cancelAll() {

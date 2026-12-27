@@ -5,7 +5,8 @@ enum ChineseVoice {
     static let rate = 24_000
 
     /// What reads Chinese replies for a phone, or nil if no Chinese voice is installed: then the phone does.
-    static func reader() -> ((String) async throws -> [Float])? { macVoice.map { voice in { try await render($0, voice) } } }
+    static func reader() -> ((String) async throws -> [Float])? { reader(macVoice) }
+    private static func reader(_ voice: AVSpeechSynthesisVoice?) -> ((String) async throws -> [Float])? { voice.map { voice in { try await render($0, voice) } } }
 
     /// The phone has its own speech engine. If the Mac voice stalls, stop
     /// trying it for a minute so follow-up replies can play immediately.
@@ -39,10 +40,13 @@ enum ChineseVoice {
     }
 
     /// Tingting, which comes with macOS, else the best Mandarin voice installed.
-    static let macVoice = AVSpeechSynthesisVoice.speechVoices()
-        .filter { $0.language == "zh-CN" && !$0.voiceTraits.contains(.isNoveltyVoice) && AVSpeechSynthesisVoice(identifier: $0.identifier) != nil }
-        .max { rank($0) < rank($1) }
-    private static func rank(_ voice: AVSpeechSynthesisVoice) -> Int { voice.quality.rawValue + (voice.identifier.contains("Tingting") ? 10 : 0) }
+    static let macVoice = best(["zh-CN"], "Tingting")
+    private static func best(_ languages: [String], _ name: String) -> AVSpeechSynthesisVoice? {
+        AVSpeechSynthesisVoice.speechVoices()
+            .filter { languages.contains($0.language) && !$0.voiceTraits.contains(.isNoveltyVoice) && AVSpeechSynthesisVoice(identifier: $0.identifier) != nil }
+            .max { rank($0, name) < rank($1, name) }
+    }
+    private static func rank(_ voice: AVSpeechSynthesisVoice, _ name: String) -> Int { voice.quality.rawValue + (voice.identifier.contains(name) ? 10 : 0) }
 
     private static let patience: Duration = .seconds(6), lastPartsTake: Duration = .milliseconds(200)
 

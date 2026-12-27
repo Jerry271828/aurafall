@@ -17,6 +17,7 @@ struct AurafallApp: App {
             }
         }
         AwayWatchdog.runIfAsked()
+        MainActor.assumeIsolated { ChatWatch.checkIfAsked() }
         // Build-time hook: scripts/bundle.sh renders the Dock/Finder icon from the logo view.
         if let i = CommandLine.arguments.firstIndex(of: "--export-icon"), i + 1 < CommandLine.arguments.count {
             let url = URL(fileURLWithPath: CommandLine.arguments[i + 1])
@@ -29,7 +30,7 @@ struct AurafallApp: App {
     @MainActor private static func checkBundle() throws {
         let config = MLModelConfiguration()
         config.computeUnits = .cpuOnly
-        for name in ["VoiceCheck", "SpeechDetector"] {
+        for name in ["VoiceCheck", "SpeechDetector", "VoiceFilter", "VoiceFilterKey"] {
             guard let url = Bundle.main.url(forResource: name, withExtension: "mlmodelc") else {
                 throw ToolError.failed("Missing bundled model \(name)")
             }
@@ -49,7 +50,7 @@ struct AurafallApp: App {
               LiveGuide.question("/live check") == "check" else {
             throw ToolError.failed("Tool registration or local routing failed")
         }
-        print("Bundle OK. \(tools.count) tools, local command chain, live command, phone assets and two Core ML models.")
+        print("Bundle OK. \(tools.count) tools, local command chain, live command, phone assets and four Core ML models.")
     }
 
     var body: some Scene {
