@@ -40,6 +40,8 @@ def render(folder):
         steps = sum(r["steps"] for r in trials)
         tokens = [results[t][agent]["tokens"] for t in paired]
         usage = f"{sum(tokens):,}" if tokens else "Incomplete"
+        costs = [r.get("cost") for r in trials]
+        cost = f" · ${sum(costs):.2f}" if all(costs) else ""
         versions = sorted({m for r in trials for m in r.get("models", [])})
         version = ", ".join(versions) or "Model alias only"
         print(
@@ -50,12 +52,12 @@ def render(folder):
             steps,
             "steps",
             usage,
-            "reported tokens",
+            "reported tokens" + cost,
         )
         cards.append(
             f"""<section><h2>{escape(agent)}</h2><small>{escape(version)}</small>
             <p><b>{wins}/{len(tasks)}</b> passed</p><meter min="0" max="{len(tasks)}" value="{wins}"></meter>
-            <p>{elapsed:.2f}s total · {latency:.2f}s median<br>{steps} steps · {usage} reported tokens</p></section>"""
+            <p>{elapsed:.2f}s total · {latency:.2f}s median<br>{steps} steps · {usage} reported tokens{cost}</p></section>"""
         )
     families = sorted({t.split("-")[0] for t in tasks})
     groups = []
@@ -76,7 +78,7 @@ def render(folder):
     ]
     guest_note = ""
     if any(a.startswith("aurafall:") for a in agents):
-        guest_note = "<p><strong>Simulator configuration</strong> · aurafall:sonnet and aurafall:opus use a short guest prompt and 11 tools. The installed Mac app uses a longer prompt and the full tool catalog. The optional aurafall-full runner keeps that prompt and catalog, with actions still confined to the simulator.</p>"
+        guest_note = "<p><strong>Simulator configuration</strong> · aurafall:sonnet and aurafall:opus use a short guest prompt and the 11 simulator actions. The installed Mac app uses a longer prompt and all its actions. The optional aurafall-full runner keeps that prompt and catalog, with actions still confined to the simulator.</p>"
     warning = ""
     if changed:
         warning = (
@@ -119,6 +121,11 @@ def render(folder):
     }
     </script>"""
     )
+    timing = (
+        "Assistants that stay open (Aurafall, claude-warm) are timed once they have started. Time includes network delays."
+        if config.get("start") == "ready"
+        else "Time includes local startup and network delays."
+    )
     style = """body{background:#f5f6f3;color:#152d33;font:16px/1.55 system-ui;margin:auto;max-width:1024px;padding:5vw}
     h1{font-size:clamp(29px,5vw,48px);letter-spacing:-.045em;line-height:1.1;margin:12px 0}
     h2,p{margin:8px 0}header,.Pass{color:#056753}.Miss{color:#b43520}summary{cursor:pointer;font-weight:600}
@@ -139,9 +146,9 @@ def render(folder):
     <h2>Task results</h2><p>Open a result to inspect its actions.</p>{controls}
     <div><table><thead><tr><th>Task</th>{header}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>
     <footer>Each task scores the final state in a simulated browser workspace. Voice cases use text.
-    These custom tasks have no official OSWorld score. Time includes local startup and network delays.
+    These custom tasks have no official OSWorld score. {timing}
     Aurafall keeps a planner session per task. CLI references start a fresh process per plan. Plans may contain multiple actions. Concurrent trials share host resources.
-    Reported tokens include cached input where available and do not measure cost.</footer></html>"""
+    Reported tokens include cached input where available and do not measure cost. The cost is what Claude Code reports, at API prices and without the start of a session.</footer></html>"""
 
 
 if __name__ == "__main__":

@@ -35,11 +35,30 @@ func tool(_ name: String, _ description: String, _ props: [String: [String: Any]
 @MainActor
 enum Tools {
     static let xy: [String: [String: Any]] = [
-        "x": prop("number", "X in screenshot pixels"),
-        "y": prop("number", "Y in screenshot pixels"),
+        "x": prop("number", ""),
+        "y": prop("number", ""),
     ]
 
     static let definitions: [[String: Any]] = baseDefinitions + PowerTools.definitions
+
+    /// What Claude is shown. Everything that can run in do_steps is one line in its description rather than a tool of its own: far fewer tokens
+    /// with every request, each step can start while Claude writes the next, and there is always a place for the reply.
+    static func listed(_ isAvailable: (String) -> Bool = { _ in true }) -> [[String: Any]] {
+        func name(_ tool: [String: Any]) -> String { tool["name"] as? String ?? "" }
+        let own = StepRun.notInBatches.union(["screenshot", "annotate"]), available = definitions.filter { isAvailable(name($0)) }
+        let actions = available.filter { !own.contains(name($0)) }.map(line).joined(separator: "\n")
+        return available.filter { own.contains(name($0)) }.map { tool in
+            name(tool) == "do_steps" ? tool.merging(["description": "\(tool["description"] ?? "")\n\(actions)" as Any]) { $1 } : tool
+        }
+    }
+
+    /// `click(x, y, button?) Click there. button: left or right.`
+    private static func line(_ tool: [String: Any]) -> String {
+        let schema = tool["inputSchema"] as? [String: Any], props = schema?["properties"] as? [String: [String: Any]] ?? [:], required = schema?["required"] as? [String] ?? []
+        let names = required + props.keys.filter { !required.contains($0) }.sorted()
+        let notes = names.compactMap { name in (props[name]?["description"] as? String).flatMap { $0.isEmpty ? nil : "\(name): \($0)" } }
+        return "\(tool["name"] ?? "")(\(names.map { required.contains($0) ? $0 : $0 + "?" }.joined(separator: ", "))) \(tool["description"] ?? "")" + (notes.isEmpty ? "" : " " + notes.joined(separator: "; ") + ".")
+    }
 
     private static let baseDefinitions: [[String: Any]] = [
         tool("screenshot", "Capture the user's current screen. Coordinates in every other tool use this image's pixel space."),
@@ -55,11 +74,11 @@ enum Tools {
         tool("scroll", "Scroll at a point. Positive dy scrolls down, positive dx scrolls right (in lines).", xy.merging([
             "dx": prop("integer", "horizontal lines"), "dy": prop("integer", "vertical lines"),
         ]) { a, _ in a }, required: ["x", "y"]),
-        tool("type_text", "Type text into the focused field.", ["text": prop("string", "Text to type")], required: ["text"]),
+        tool("type_text", "Type text into the focused field. In a terminal, or a chat on a website, a line break sends what is there so far.", ["text": prop("string", "Text to type")], required: ["text"]),
         tool("press_keys", "Press a key or shortcut, e.g. 'return', 'cmd+t', 'cmd+shift+4', 'down'.", ["keys": prop("string", "Key combo")], required: ["keys"]),
         tool("open_app", "Launch or bring an app to the front. Accepts an app name ('Safari'), a bundle id ('com.apple.Notes'), or a file/app path to open ('~/Desktop/report.pdf').", ["name": prop("string", "App name, bundle id, or path")], required: ["name"]),
         tool("open_url", "Open a URL in the default browser.", ["url": prop("string", "http(s) URL")], required: ["url"]),
-        tool("do_steps", "Run several predictable actions in a row and get ONE screenshot at the end, instead of one round trip per action. Use it whenever you already know the next steps (e.g. click a field, type, press return). They start running while you are still writing the list. Stops at the first failing step.", ["steps": ["type": "array", "description": "Ordered steps, each {\"tool\": <action tool name>, \"args\": {...}}. Not for ask_user/confirm_action.", "items": ["type": "object"]], "say": prop("string", "your final reply, when these steps finish the request: the user hears it as soon as they have worked"), "again": prop("boolean", "true if the same words on another day would need exactly these steps, whatever is on the screen then. Not if you wrote or chose something from what you saw"), "look": prop("boolean", "false = skip the final screenshot when you don't need to see the result (default true)")], required: ["steps"]),
+        tool("do_steps", "Act on the Mac: runs one or more actions in a row and returns ONE screenshot at the end. Each step starts while you are still writing the next, and the first one that fails stops the rest. Put everything you already know you will do into one call. Actions (? = optional; x and y are pixels of the latest screenshot; app is a name or bundle id, default the frontmost; browser is safari | chrome | arc | edge | brave, default the frontmost):", ["steps": ["type": "array", "description": "Ordered steps, each {\"tool\": <action>, \"args\": {...}}", "items": ["type": "object"]], "say": prop("string", "your final reply, if these steps finish the request: the user hears it as soon as they have worked, and the request ends there. Empty if you have to go on afterwards"), "again": prop("boolean", "true if the same words on another day would need exactly these steps, whatever is on the screen then. Not if you wrote or chose something from what you saw"), "look": prop("boolean", "false = skip the final screenshot when you don't need to see the result (default true, unless the last step reads something)")], required: ["steps", "say"]),
         tool("wait", "Wait, then return a fresh screenshot. Give `until` whenever you know what to expect: it ends the moment that shows up in the front window and stops a do_steps batch if it doesn't. After a terminal command it also returns the command's output.", ["until": prop("string", "'prompt' = the terminal command just typed has finished; 'answer' = the AI chat just asked has finished answering, and returns what it said; or text to look for, with | between alternatives, e.g. 'ready|localhost:'"), "seconds": prop("number", "longest wait: up to 120 with until, else 0.1–10")], required: ["seconds"]),
         tool("set_status", "Set the short status label under your icon, e.g. 'Writing an email'. Keep it under 5 words.", ["label": prop("string", "")], required: ["label"]),
         tool("show_text", "Show text under the bar in place of your reply. For plans/checklists use one '☐ item' / '☑ item' per line and show it again to update.", [
@@ -97,7 +116,7 @@ enum Tools {
         ], required: ["surface", "title"]),
         tool("agent_results", "Get what the background agents have produced.", ["wait_seconds": prop("number", "wait up to this long for running agents, 0–300 (default 0)"), "ids": ["type": "array", "items": ["type": "integer"], "description": "Only these job numbers"], "first": prop("boolean", "Return as soon as any selected job finishes, then continue with its result")]),
         tool("ask_sentient", "Hand a task to the user's Sentient OS app by typing it into its Sidekick.", ["task": prop("string", "")], required: ["task"]),
-        tool("confirm_action", "REQUIRED before sending any message/email/post, submitting payments or purchases, or permanently deleting anything. Pauses for a few seconds so the user can review and cancel. Returns 'approved' or 'cancelled'.", ["description": prop("string", "What you are about to do, e.g. 'Send email to Alex'")], required: ["description"]),
+        tool("confirm_action", "REQUIRED before sending any message/email/post, submitting payments or purchases, or permanently deleting anything. Pauses for a few seconds so the user can review and cancel. Returns 'approved' or 'cancelled'.", ["description": prop("string", "What you are about to do, e.g. 'Send email to Alex'"), "steps": ["type": "array", "description": "What to do once it is approved, as in do_steps", "items": ["type": "object"]], "say": prop("string", "as in do_steps")], required: ["description", "steps", "say"]),
     ]
 
     static func call(_ name: String, _ args: [String: Any]) async -> ToolResult {
@@ -105,16 +124,28 @@ enum Tools {
         ReactionLog.shared.using(name, args)
         let end = Performance.span("Tool")
         defer { end() }
-        let result = await attempt(name, args)
+        var result = await attempt(name, args)
+        if name == "confirm_action" {
+            Agent.shared.wasConfirmed = true
+            if result.text == approved, let steps = args["steps"] as? [Any], !steps.isEmpty {
+                result = await attempt("do_steps", args)
+                result.text = approved + ". " + result.text
+            }
+        }
         if result.isError { ReactionLog.shared.toolFailed() }
         return result
     }
 
+    private static let approved = "approved"
+
     private static func attempt(_ name: String, _ args: [String: Any]) async -> ToolResult {
         do {
             var result = try await dispatch(name, args)
-            if name == "start_agents", !result.isError { result.text += Agent.shared.tell(args["say"]) }
-            if name == "annotate", args["done"] as? Bool == true, !result.isError { result.text += Agent.shared.tell(args["text"]) }
+            // Neither leaves anything to look at: the jobs run, the drawing is there.
+            if !result.isError, let say = name == "start_agents" ? args["say"] : name == "annotate" && args["done"] as? Bool == true ? args["text"] : nil {
+                let told = Agent.shared.tell(say)
+                result.text += Agent.shared.finish() ?? told
+            }
             return result
         } catch is CancellationError {
             return ToolResult(text: "Interrupted by the user. Discard pending actions and ask before continuing.", isError: true, interrupted: true)
@@ -141,6 +172,9 @@ enum Tools {
             cameToFront = false
             lastTyped?.isLeft = true
             session.dismiss { _ in true }   // the screen is about to change under them
+        }
+        if name == "type_text", let text = a["text"] as? String, text.dropLast().contains("\n"), chatApps.contains(await frontApp()) {
+            return try await typeMessage(text)
         }
         if name != "do_steps", name != "wait", let standIn {
             let app = name == "type_text" ? await frontApp() : nil
@@ -269,11 +303,26 @@ enum Tools {
             return try await actionResult("Typed the task into Sentient's Sidekick and pressed Return.")
         case "confirm_action":
             let ok = await session.confirm(try string(a, "description"), seconds: AppSettings.shared.confirmSeconds)
-            return ToolResult(text: ok ? "approved" : "cancelled — the user stopped this action. Do not perform it; ask what they want instead.")
+            return ToolResult(text: ok ? approved : "cancelled — the user stopped this action. Do not perform it; ask what they want instead.")
         default:
             return try await PowerTools.dispatch(name, a)
         }
         return try await actionResult("Done.")
+    }
+
+    private static let chatApps = ChatSurface.allCases.reduce(into: Set(["com.tinyspeck.slackmacgap"])) { $0.formUnion($1.bundleIDs) }
+
+    /// Return sends in a chat, so a line break inside a message is typed as Shift+Return. Otherwise its first line would go out alone.
+    private static func typeMessage(_ text: String) async throws -> ToolResult {
+        let control = ComputerControl.shared, app = await frontApp(), isSent = text.hasSuffix("\n")
+        for (i, line) in (isSent ? text.dropLast() : text[...]).split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            if i > 0 { if let standIn { _ = await standIn("press_keys", ["keys": "shift+return"]) } else { try control.press("shift+return") } }
+            if line.isEmpty { continue }
+            if let standIn { _ = await standIn("type_text", ["text": String(line)]) } else { try await control.type(String(line)) }
+        }
+        lastTyped = (text, app, false)
+        if isSent { return try await dispatch("press_keys", ["keys": "return"]) }
+        return try await standIn == nil ? actionResult("Done.") : ToolResult(text: "Done.")
     }
 
     /// Tests put a pretend Mac here, so nothing touches the real one.
@@ -315,6 +364,12 @@ enum Tools {
         return try await screenshotResult(text, skipIfUnchanged: true)
     }
 
+    /// These return what Claude asked for as text, so a picture on top would only cost time and tokens.
+    private static let readingTools: Set<String> = ["browser_read", "browser_tabs", "list_apps", "list_windows", "ui_tree"]
+
+    /// Without this Claude, having left `say` empty once, leaves it empty on the last steps too, and needs another call just for the reply.
+    private static let goOn = "\nIf your next steps finish the request, give your reply along with them as say."
+
     private static func doSteps(_ a: [String: Any]) async throws -> ToolResult {
         guard let steps = a["steps"] as? [[String: Any]], !steps.isEmpty else { throw ToolError.failed("steps must be a non-empty array") }
         let run = Agent.shared.takeHeadStart() ?? StepRun()
@@ -326,13 +381,17 @@ enum Tools {
             let shot = try? await screenshotResult("")
             return ToolResult(text: "Stopped at step \(run.log.count).\n\(log)\n\(shot?.text ?? "")", imageBase64: shot?.imageBase64, isError: true)
         }
-        let told = Agent.shared.tell(a["say"], steps: a["again"] as? Bool == true ? steps : nil)
-        if a["look"] as? Bool == false { return ToolResult(text: log + "\n(No screenshot, as requested.)" + told) }
+        let told = Agent.shared.tell(a["say"], steps: a["again"] as? Bool == true ? steps : nil), next = told.isEmpty && !Agent.shared.isChecking ? goOn : told
+        let look = a["look"] as? Bool ?? !readingTools.contains(steps.last?["tool"] as? String ?? "")
+        if !look { return ToolResult(text: log + (Agent.shared.finish() ?? "\n(No screenshot, as requested.)" + next)) }
         let speed = AppSettings.shared.actionSpeed
         if !run.lastStepSettled || speed != .fast {
             try await Task.sleep(for: .seconds(speed.settleDelay))
         }
-        return try await screenshotResult(log + told + "\n", skipIfUnchanged: true)
+        let result = try await screenshotResult(log + next + "\n", skipIfUnchanged: true)
+        // Steps that left no trace on the screen may have missed, so then Claude does look.
+        guard result.imageBase64 != nil, let finished = Agent.shared.finish() else { return result }
+        return ToolResult(text: log + finished)
     }
 
     // MARK: Waiting

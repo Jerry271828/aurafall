@@ -14,10 +14,10 @@ final class Agent {
     private var turnStart = Date()
     /// Tokens the last model call read (prompt + history); every later step re-reads all of it.
     private(set) var contextTokens = 0
-    /// Past this, the next task starts in a fresh Claude, as every step reads the whole history again. It takes about 17 requests to get here.
+    /// Past this, the next task starts in a fresh Claude, as every step reads the whole history again.
     static let contextRecycleTokens = 60_000
     /// Closing the bar is a free moment to restart, so there a smaller history is enough reason.
-    private static let idleRecycleTokens = 40_000
+    private static let idleRecycleTokens = 25_000
     static let historyKey = "recentTurns"
     static let historyLimit = 16
 
@@ -41,23 +41,23 @@ final class Agent {
       run a command: open_app Terminal, type_text "npm test", press_keys return, wait {until:"prompt", seconds:90}. The output comes back as text
       start a server and see it: open_app Terminal, type_text "npm run dev", press_keys return, wait {until:"ready|localhost:", seconds:30}, browser_navigate; \
     with say "Your server is running and open in Chrome." and again true
-      several commands: type and wait for each in the same batch; ctrl+c stops a server
+      several commands: type and wait for each in the same batch; ctrl+c stops a server; gh repo view --web opens the repo's page
       Cursor or VS Code: cmd+p, type_text a file name, press_keys return; cmd+l for the AI chat, type_text, press_keys return
       ask ChatGPT or Claude in its app: open_app ChatGPT, press_keys cmd+n, type_text the question with everything it needs, press_keys return, with say; \
     only if a later step needs the answer: wait {until:"answer", seconds:90}. On its site browser_navigate first; a ?q= link isn't sent by itself
       Claude Code in the terminal: to start it, type_text 'cd ~/code/app && claude "the task"'; if it is already open there, type_text the task, press_keys return. \
     Escape interrupts it, /clear starts afresh. Its permission questions are the user's to answer: press return only if they said yes
-      Slack: cmd+k, type_text the channel or person, press_keys return, type_text the message; confirm_action; press_keys return
+      Slack: cmd+k, type_text the channel or person, press_keys return, type_text the message; then confirm_action with the step press_keys return
       write something: open_app, press_keys cmd+n, type_text with ALL the text including line breaks
       fill a form: click the first field, type_text, press_keys tab, type_text, press_keys tab, type_text
       gather facts: browser_navigate, browser_read, browser_navigate, browser_read (look:false; the text comes back)
       arithmetic in Calculator: open_app, type_text "12*30="
     Also don't take a screenshot you don't need (action tools already return one); go straight to URLs, app names, \
     menu_select, ui_press and shortcuts instead of looking around. Start writing the steps at once instead of planning them first, and keep replies brief.
-    - When a do_steps or start_agents call should finish the request, give it `say`: your final reply, written as if it all worked. \
-    The user gets it the moment the steps have worked, while you check the result. If a command in it can fail, wait for its success text \
-    (after git push: until "-> |up-to-date"), not for the prompt. Give it also when the reply is about something you have already read; \
-    leave it out only if these steps still have to find it out, such as test results.
+    - When a do_steps or start_agents call should finish the request, even with a single click, give it `say`: your final reply, written as if it all worked. \
+    The user gets it the moment the steps have worked, and the request ends there; if a step fails or nothing changes on the screen, you get to look after all. \
+    If a command in it can fail, wait for its success text (after git push: until "-> |up-to-date"), not for the prompt. Give it also when the reply is about something \
+    you have already read. Leave it empty only if these steps still have to find it out, such as test results.
     - Along with say, set again to true when the same request tomorrow would need exactly these steps, whatever is on the screen by then \
     (opening and arranging apps, files and pages, starting a server or running a fixed command). Aurafall then repeats them at once when asked. \
     Leave it out if you wrote or chose anything from what you saw.
@@ -81,7 +81,7 @@ final class Agent {
     for each in a do_steps with look false, and the short version as say.
     - If you need information only the user has (e.g. what an email should say), call ask_user.
     - ALWAYS call confirm_action right before: sending a message/email/post/comment, submitting a \
-    purchase or payment, or permanently deleting files/data. If it returns cancelled, don't do it.
+    purchase or payment, or permanently deleting files/data. Give it the steps that do it: they run the moment it is approved, and never otherwise. If it returns cancelled, don't do it.
     - If an action reports the user is using the mouse/keyboard, stop and let them drive; they come first.
     - If the user asks to change reply colors, call set_reply_style; for bigger text pass size to show_text.
     - When the user states a lasting preference, or you learn a project's folder, dev command or deploy page, save it with remember \
@@ -133,7 +133,7 @@ final class Agent {
         dropCheck()
         turnStart = Date()
         requestFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        (request, callsInTurn, routine) = (text, 0, nil)
+        (request, callsInTurn, routine, given, isFinished, wasConfirmed) = (text, 0, nil, nil, false, false)
         Tools.lastTyped?.isLeft = true   // from now on it only counts if its window is in front
         // Mid-turn, a new capture could remap the coordinates Claude is already using, so only look when idle.
         let look = !turnActive
@@ -199,6 +199,8 @@ final class Agent {
 
     /// The reply the user already has, while Claude still checks the result of the steps it came with.
     private var told: String?
+    /// The last reply given that way in this request, also once Claude has found something to put right.
+    private var given: String?
     var isChecking: Bool { told != nil }
     /// Things Claude may do during that check without it meaning that something went wrong.
     private static let checks: Set<String> = ["remember", "screenshot", "wait", "ui_tree", "browser_read", "browser_tabs", "list_windows"]
@@ -209,7 +211,8 @@ final class Agent {
     /// Gives the user the reply Claude wrote along with steps that have now worked. Returns what to tell Claude about it.
     func tell(_ say: Any?, steps: [[String: Any]]? = nil) -> String {
         guard turnActive, early == nil, let say = say as? String, !say.isEmpty else { return "" }
-        told = say
+        if Self.isOK(say), told != nil || keepReply() { return "" }
+        (told, given) = (say, say)
         routine = steps.flatMap { Routine(request: request, steps: $0, say: say) }
         Self.record("Aurafall: \(say)")
         Session.shared.log("\(AppName.current): \(say)")
@@ -217,6 +220,27 @@ final class Agent {
         Session.shared.phase = .idle
         Speaker.shared.say(say)
         return "\nThe user has just been told: \"\(say)\" Look at the result. If that was right, your whole reply must be the word ok, as anything else is read aloud. If not, put it right or tell them what went wrong."
+    }
+
+    /// The request is over with the reply just given: `MCPServer` ends Claude's turn, which saves the model call that would only say "ok".
+    private(set) var isFinished = false
+    /// The user approved something in this request, such as sending a message. Whether that worked is always checked.
+    var wasConfirmed = false
+    /// Returns nil if Claude has to go on, because nothing was told, the result must be checked, it called more than this tool or the user has added something meanwhile.
+    func finish() -> String? {
+        guard let told, routine == nil, !wasConfirmed, !joinedTurn, toolsInReply <= 1 else { return nil }
+        isFinished = true
+        Tools.lastImageHash = nil   // Claude doesn't get the picture taken after its last step
+        return "\nThe user has been told: \"\(told)\" This request is finished."
+    }
+
+    /// Claude has put something right and says only "ok" again, so the reply the user already has stands.
+    private func keepReply() -> Bool {
+        guard let given else { return false }
+        (told, routine) = (given, nil)
+        Session.shared.reply = given
+        Session.shared.phase = .idle
+        return true
     }
 
     /// The user has moved on, so the check of the last request no longer matters.
@@ -496,7 +520,7 @@ final class Agent {
     private func forgetTurn() {
         early?.calls.forEach { $0.resume(returning: false) }
         early = nil
-        told = nil
+        (told, given, isFinished) = (nil, nil, false)
         turn += 1
         contextTokens = 0
         countedCost = 0
@@ -531,8 +555,8 @@ final class Agent {
         let guest = Tools.standIn != nil && MCPServer.shared.guestTools != nil
         var prompt = guest ? """
         You are \(AppName.current). Use screenshot pixels. Act on the supplied frame immediately.
-        Each action returns a new frame. Batch only predictable steps with do_steps.
-        Recheck the result and stop. Retain needed values across views. Ask before unsafe actions.
+        do_steps returns a new frame. Batch only predictable steps. When they finish the task, give your short reply as say.
+        Retain needed values across views. Ask before unsafe actions.
         """ : AppName.put(in: Self.systemPrompt)
         if !settings.customInstructions.isEmpty {
             prompt += "\n\nThe user's saved preferences (always follow):\n\(settings.customInstructions)"
@@ -557,6 +581,7 @@ final class Agent {
             "--setting-sources", "project",       // skip user hooks/plugins; auth still comes from the login
             "--no-session-persistence",
             "--disable-slash-commands",
+            "--settings", try MCPServer.shared.turnEnd(),
             "--system-prompt", prompt,          // replaces Claude Code's coding prompt: ~3k fewer tokens per request
         ]
         p.currentDirectoryURL = Self.workDir
@@ -565,7 +590,7 @@ final class Agent {
         let patience = settings.provider == .claude ? ["CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000", "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": "30000", "API_TIMEOUT_MS": "30000"] : [:]
         p.environment = try settings.claudeEnvironment().merging([
             "MCP_TOOL_TIMEOUT": "900000", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "900000",   // ask_user / confirm_action wait on the human
-        ]) { $1 }.merging(patience) { $1 }
+        ]) { $1 }.merging(patience) { $1 }.merging(Self.withoutProjectRules) { $1 }
 
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
         p.standardInput = inPipe; p.standardOutput = outPipe; p.standardError = errPipe
@@ -589,6 +614,10 @@ final class Agent {
             if data.isEmpty { h.readabilityHandler = nil } else { Task { @MainActor in use(data) } }
         }
     }
+
+    /// For every Claude that isn't coding in a project. Otherwise a CLAUDE.md in the user's home folder, with rules for writing code, would
+    /// come along with each request, and Claude Code would have a title written for a session nobody will ever pick from a list.
+    static let withoutProjectRules = ["CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1"]
 
     /// Apps opened from Finder get a bare PATH; the CLIs need the usual install folders.
     static var cliEnvironment: [String: String] {
@@ -678,7 +707,7 @@ final class Agent {
             let content = (e["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
             for block in content {
                 if block["type"] as? String == "text", let t = block["text"] as? String, !t.isEmpty {
-                    if told != nil, Self.isOK(t) { continue }
+                    if told != nil && isFinished || Self.isOK(t) && (told != nil || keepReply()) { continue }
                     told = nil
                     session.reply = t
                     session.log("\(AppName.current): \(t)")
@@ -687,7 +716,8 @@ final class Agent {
                     let short = name.replacingOccurrences(of: "mcp__aurafall__", with: "")
                     session.log("→ \(short)")
                     if short != "remember", short != ReactionLog.toolName { callsInTurn += 1 }
-                    if told != nil, !Self.checks.contains(short) { told = nil; session.phase = .thinking }   // Claude is putting something right
+                    let steps = (block["input"] as? [String: Any])?["steps"] as? [[String: Any]] ?? []
+                    if told != nil, !Self.checks.isSuperset(of: short == "do_steps" ? steps.map { $0["tool"] as? String ?? "" } : [short]) { told = nil; session.phase = .thinking }   // Claude is putting something right
                     if session.phase == .thinking { session.phase = .acting(Self.label(for: short)) }
                 }
             }

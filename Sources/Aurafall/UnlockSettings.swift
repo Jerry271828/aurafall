@@ -10,31 +10,34 @@ struct UnlockSettings: View {
     @State private var news: (text: String, isGood: Bool)?
 
     var body: some View {
-        Section("Unlock with my voice") {
+        Section {
             if unlock.isOn, unlock.knowsVoice || !voice.isOn {
                 HStack {
                     Label("Password saved", systemImage: "lock.open")
                     Spacer()
                     if isBusy { ProgressView().controlSize(.small) }
-                    Button("Try it") { run { await unlock.tryOut() } done: { "It works: your Mac was locked and unlocked again." } }
+                    Button("Try it") { run { await unlock.tryOut() } done: { "It works." } }
                     Button("Remove", role: .destructive) { run { try await unlock.save(""); return nil } done: { "Removed." } }
                 }
                 .disabled(isBusy)
             } else if voice.isOn {
-                if unlock.isOn { Text(Unlock.newVoice).font(.caption).foregroundStyle(Brand.ember) }
                 HStack {
                     SecureField("Password of this Mac", text: $password, prompt: Text("Type it here")).onSubmit(save)
                     Button("Save", action: save).disabled(password.isEmpty)
                 }
                 .disabled(isBusy)
-            } else { Text("Choose Only me above and record your voice first.").font(.caption).foregroundStyle(.secondary) }
+            } else { Text("Choose Only me and record your voice first.").foregroundStyle(.secondary) }
             if let news { Text(news.text).font(.caption).foregroundStyle(news.isGood ? AnyShapeStyle(.green) : AnyShapeStyle(.red)) }
-            if unlock.isOn, !voice.isOn { Text("Choose Only me or People I add above. Until then nothing unlocks this Mac.").font(.caption).foregroundStyle(Brand.ember) }
-            if unlock.isOn || voice.isOn {
-                Text("Say “Hey \(settings.wakeName), unlock my Mac” in one breath, into your paired phone or at the Mac\(settings.wakeByName ? "" : " (that needs Listen for its name in General)"). **Try it** locks the screen and unlocks it a few seconds later, so have your password at hand the first time.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("A good recording or an AI copy of your voice can unlock it too. The password stays in this Mac's Keychain, is only typed on the lock screen, and never goes to an AI. After a restart you have to sign in yourself once.")
-                    .font(.caption).foregroundStyle(.secondary)
+        } header: { Text("Unlock with my voice") } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if unlock.isOn, voice.isOn, !unlock.knowsVoice { Hint("Your voice was recorded again, so type the password once more.", icon: "exclamationmark.circle") }
+                if unlock.isOn, !voice.isOn { Hint("Nothing unlocks this Mac until you choose Only me or People I add.", icon: "exclamationmark.circle") }
+                if unlock.isOn || voice.isOn {
+                    Hint("Say “Hey \(settings.wakeName), unlock my Mac” \(settings.wakeByName ? "here or " : "")into your paired phone.",
+                         more: "Say it in one breath. At the Mac it also needs Listen for its name, in General. **Try it** locks the screen and unlocks it a few seconds later, so have your password at hand the first time. After a restart you have to sign in yourself once.")
+                    Hint("A good recording or an AI copy of your voice can unlock it too.",
+                         more: "The password stays in this Mac's Keychain, is only typed on the lock screen, and never goes to an AI.", icon: "exclamationmark.triangle")
+                }
             }
         }
     }

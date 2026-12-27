@@ -181,13 +181,18 @@ private func fakeInfo(_ n: FakeNode, _ layer: String?) -> UIElementInfo {
 
 @MainActor @Test func toolListIncludesPowerTools() async throws {
     let list = try await MCPServer.result(for: "tools/list", params: [:]).get()
-    let names = Set((list["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String } ?? [])
+    let tools = try #require(list["tools"] as? [[String: Any]]), names = Set(tools.compactMap { $0["name"] as? String })
+    let steps = try #require(tools.first { $0["name"] as? String == "do_steps" }?["description"] as? String)
+    func isAction(_ name: String) -> Bool { steps.contains("\n\(name)(") }
     let expected = ["list_apps", "quit_app", "hide_app", "activate_app", "open_app", "list_windows", "window_action",
                     "click_dock_item", "show_desktop", "mission_control", "switch_space", "spotlight", "menu_select",
                     "ui_tree", "ui_press", "ui_set_value", "browser_tabs", "browser_navigate", "browser_switch_tab",
                     "browser_close_tab", "browser_back", "browser_forward", "browser_reload", "browser_read", "browser_run_js"]
-    #expect(expected.allSatisfy(names.contains))
-    #expect(PowerTools.mutating.isSubset(of: names))
+    #expect(expected.allSatisfy(isAction) && PowerTools.mutating.allSatisfy(isAction))
+    // Each tool is listed once: as a line for do_steps, or by itself if it can't run in a batch.
+    for name in Tools.definitions.compactMap({ $0["name"] as? String }) { #expect(isAction(name) != names.contains(name), "\(name)") }
+    #expect(steps.contains("\nclick(x, y, button?, clicks?) Move the cursor to a point and click. button: left (default) or right; clicks: 1 (default)"))
+    #expect(StepRun.notInBatches.subtracting([ReactionLog.toolName]).isSubset(of: names))
     #expect(JSONSerialization.isValidJSONObject(list))
 }
 
@@ -569,6 +574,111 @@ func e2eEarlyStartWaitsForTheUser() async throws {
         _ = await ask("In Notes, write hi")
         claude(["type": "tool_use", "id": "b", "name": "mcp__aurafall__press_keys"])   // putting something right
         #expect(session.isWorking && !agent.isChecking)
+        claude(["type": "text", "text": "ok"])   // and it is right now, so the reply stands
+        agent.handle(["type": "result"])
+        #expect(session.reply == "I wrote it." && session.phase == .idle && !agent.isChecking)
+
+        _ = await ask("In Notes, write hi")
+        func steps(_ tool: String) -> [String: Any] { ["type": "tool_use", "id": "b", "name": "mcp__aurafall__do_steps", "input": ["steps": [["tool": tool]], "say": "ok"]] }
+        claude(steps("browser_read"))
+        #expect(agent.isChecking)   // only looking
+        #expect(await !Tools.call("do_steps", ["steps": [["tool": "browser_read"]], "say": ""]).text.contains("give your reply"))
+        claude(steps("press_keys"))
+        #expect(!agent.isChecking)
+        _ = await Tools.call("do_steps", ["steps": [["tool": "press_keys", "args": ["keys": "cmd+n"]]], "say": "ok"])
+        #expect(session.reply == "I wrote it." && agent.isFinished)
+        agent.interrupt()
+
+        // The turn ends with that reply, unless something is still open.
+        func finish(_ tool: String, _ args: [String: Any], while busy: Bool = false) async -> ToolResult {
+            agent.interrupt(); session.phase = .thinking; session.reply = nil
+            agent.send("Write hi")
+            if busy { agent.send("and bye") }
+            return await Tools.call(tool, args)
+        }
+        /// What Claude Code is told when it asks, as set up in its settings, whether to go on.
+        func goesOn(token: String = MCPServer.shared.token) async throws -> Bool? {
+            var ask = URLRequest(url: try #require(URL(string: "http://127.0.0.1:\(MCPServer.shared.port)/turn-end")))
+            (ask.httpMethod, ask.httpBody) = ("POST", Data(#"{"hook_event_name":"PostToolUse"}"#.utf8))
+            ask.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (data, reply) = try await URLSession.shared.data(for: ask)
+            guard (reply as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])["continue"] as? Bool ?? true
+        }
+        if MCPServer.shared.port == 0 { try MCPServer.shared.start() }
+        #expect(try MCPServer.shared.turnEnd().contains(":\(MCPServer.shared.port)\\/turn-end"))
+        let write: [[String: Any]] = [["tool": "type_text", "args": ["text": "hi"]]]
+        #expect(await finish("do_steps", ["steps": write, "say": ""]).text.contains("give your reply along with them"))
+        #expect(try await goesOn() == true)
+        let done = await finish("do_steps", ["steps": write, "say": "I wrote it."])
+        #expect(try await goesOn() == false)
+        #expect(try await goesOn(token: "wrong") == nil)
+        #expect(agent.isFinished && done.imageBase64 == nil && done.text.hasSuffix("This request is finished.") && session.reply == "I wrote it.")
+        claude(["type": "text", "text": "Anything else?"])
+        agent.handle(["type": "result"])
+        #expect(session.reply == "I wrote it." && !agent.isChecking)
+        _ = await finish("annotate", ["x": 1, "y": 1, "text": "Here.", "done": true])
+        #expect(agent.isFinished && session.reply == "Here.")
+        _ = await finish("do_steps", ["steps": write, "say": "I wrote it.", "look": false])
+        #expect(agent.isFinished)
+        for args in [["steps": write, "say": ""], ["steps": write, "say": "I wrote it.", "again": true], ["steps": [["tool": "no_such_tool"]], "say": "I wrote it."]] as [[String: Any]] {
+            _ = await finish("do_steps", args)
+            #expect(!agent.isFinished, "\(args)")
+        }
+        _ = await finish("do_steps", ["steps": write, "say": "I wrote it."], while: true)
+        #expect(!agent.isFinished)   // the user added something, which Claude still has to do
+        agent.interrupt(); session.phase = .thinking
+        agent.send("Write hi and start Codex")
+        for i in 0...1 { agent.handle(["type": "stream_event", "event": ["type": "content_block_start", "index": i, "content_block": ["type": "tool_use", "id": "t\(i)", "name": "mcp__aurafall__start_agents"]]]) }
+        _ = await Tools.call("do_steps", ["steps": write, "say": "I wrote it."])
+        #expect(!agent.isFinished)   // the other call may fail
+        agent.handle(["type": "stream_event", "event": ["type": "message_start"]])
+        agent.interrupt()
+        agent.send("Send hi")
+        _ = await Tools.call("confirm_action", ["description": "Send hi"])
+        let sent = await Tools.call("do_steps", ["steps": write, "say": "I sent it."])
+        #expect(!agent.isFinished && agent.isChecking && session.reply == "I sent it." && sent.imageBase64 != nil)
+        // What was asked about happens the moment it is approved, and not at all otherwise.
+        for answer in ["approved", "cancelled — the user stopped this action."] {
+            mac = PretendMac()
+            Tools.standIn = { name, args in name == "confirm_action" ? ToolResult(text: answer) : await mac.run(name, args) }
+            let result = await finish("confirm_action", ["description": "Write hi", "steps": [["tool": "press_keys", "args": ["keys": "cmd+n"]]] + write, "say": "I wrote it."])
+            let isApproved = answer == "approved"
+            #expect(result.text.hasPrefix(answer) && mac.actions.isEmpty != isApproved && !agent.isFinished)   // Claude always checks
+            #expect(session.reply == (isApproved ? "I wrote it." : nil) && (result.imageBase64 != nil) == isApproved)
+        }
+        Tools.standIn = { name, args in name == "screenshot" ? ToolResult(text: "Screen pixels unchanged.") : await mac.run(name, args) }
+        let missed = await finish("do_steps", ["steps": write, "say": "I wrote it."])
+        #expect(!agent.isFinished && missed.text.contains("Look at the result"))
+    }
+
+    /// Return sends in a chat, so a message with several lines must not go out in pieces.
+    @MainActor @Test func messagesStayWhole() async throws {
+        let mac = PretendMac()
+        Tools.standIn = { await mac.run($0, $1) }
+        defer { (Tools.standIn, Tools.lastTyped) = (nil, nil) }
+        func type(_ text: String, in app: String) async {
+            _ = await Tools.call("do_steps", ["look": false, "steps": [["tool": "open_app", "args": ["name": app]], ["tool": "type_text", "args": ["text": text]]]])
+        }
+        await type("What is this?\n\nExpected 15", in: "ChatGPT")
+        #expect(mac.chats["ChatGPT"]?.asked.isEmpty == true && mac.chats["ChatGPT"]?.draft == "What is this?\n\nExpected 15")
+        await type("\nReceived 5\n", in: "ChatGPT")
+        #expect(mac.chats["ChatGPT"]?.asked.map(\.text) == ["What is this?\n\nExpected 15\nReceived 5"])
+        await type("a\nb", in: "Notes")
+        #expect(mac.notes == ["a\nb"] && !mac.actions.suffix(1).contains { $0.name == "press_keys" })
+    }
+
+    /// What Claude reads comes back as text, so no picture is taken on top.
+    @MainActor @Test func readingNeedsNoPicture() async throws {
+        let mac = PretendMac()
+        Tools.standIn = { await mac.run($0, $1) }
+        defer { Tools.standIn = nil }
+        func pictures(_ extra: [String: Any] = [:], _ tools: String...) async -> Bool {
+            await Tools.call("do_steps", extra.merging(["steps": tools.map { ["tool": $0] }]) { $1 }).imageBase64 != nil
+        }
+        #expect(await !pictures([:], "browser_reload", "browser_read"))
+        #expect(await pictures([:], "browser_read", "browser_reload"))
+        #expect(await pictures(["look": true], "browser_read"))
     }
 
     /// A pipe whose other end has gone must not keep calling back; that once kept a CPU core busy after every restart of Claude.

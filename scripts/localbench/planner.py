@@ -1,5 +1,6 @@
 """CLI screenshot baselines. A queued action always consumes a benchmark step."""
 
+import base64
 import io
 import json
 from pathlib import Path
@@ -16,6 +17,13 @@ Batch predictable steps. Stop the batch when a new view or unknown information i
 Tools: click(x,y,clicks=1), type_text(text), press_keys(keys) e.g. ctrl+a, scroll(x,y,dy),
 screenshot(), done(). Preserve exact punctuation. Use done after verifying completion.
 Each request contains one screenshot and recent plans only. Keep relevant visible values in note before navigating."""
+
+
+def jpeg(png):
+    with Image.open(io.BytesIO(png)) as img:
+        buf = io.BytesIO()
+        img.convert("RGB").save(buf, format="JPEG", quality=85)
+        return img.size, buf.getvalue()
 
 
 class Planner(Claude):
@@ -112,21 +120,18 @@ class Planner(Claude):
         if self.queue:
             return "queued", self.queue.pop(0)
         self.calls += 1
-        with Image.open(io.BytesIO(obs["screenshot"])) as img:
-            size = img.size
-            if self.vendor in ("codex", "gemini"):
-                buf = io.BytesIO()
-                img.convert("RGB").save(buf, format="JPEG", quality=85)
-                request = self.gpt if self.vendor == "codex" else self.gemini
-                raw = request(
-                    instruction
-                    + f"\nScreen {size}\nRecent plans:\n"
-                    + "\n".join(self.history[-12:]),
-                    buf.getvalue(),
-                )
-                self.history.append(raw[:1500])
-            else:
-                raw = self.request(instruction, obs)
+        size, picture = jpeg(obs["screenshot"])
+        if self.vendor in ("codex", "gemini"):
+            request = self.gpt if self.vendor == "codex" else self.gemini
+            raw = request(
+                instruction
+                + f"\nScreen {size}\nRecent plans:\n"
+                + "\n".join(self.history[-12:]),
+                picture,
+            )
+            self.history.append(raw[:1500])
+        else:
+            raw = self.request(instruction, obs)
         try:
             plan = json.loads(raw.removeprefix("```json").removesuffix("```"))
             steps = plan["actions"]
@@ -140,3 +145,65 @@ class Planner(Claude):
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             self.history.append("Invalid plan. Return a JSON object with actions.")
             return raw, ["WAIT"]
+
+
+class WarmPlanner(Planner):
+    """The same planner in one Claude session that is already running, so its start isn't timed. The session keeps its own history."""
+
+    def __init__(self, model):
+        super().__init__("claude", model)
+        self.proc = None
+        self.asked = False
+        self.free = 0
+
+    def start(self):
+        self.work = tempfile.TemporaryDirectory()
+        self.proc = subprocess.Popen(
+            self.command(),
+            cwd=self.work.name,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.ask([dict(type="text", text="Starting up; not a request. Reply ok")])
+        self.startup, self.tokens, self.free = self.tokens, 0, self.cost
+
+    def ask(self, content):
+        message = dict(type="user", message=dict(role="user", content=content))
+        self.proc.stdin.write(json.dumps(message) + "\n")
+        self.proc.stdin.flush()
+        for line in self.proc.stdout:
+            event = json.loads(line)
+            if event["type"] == "result":
+                reply = self.count(event)
+                self.cost = event["total_cost_usd"] - self.free  # a running total for the session
+                return reply
+        raise RuntimeError("Claude CLI ended")
+
+    def request(self, instruction, obs):
+        if not self.proc:
+            self.start()
+        size, picture = jpeg(obs["screenshot"])
+        text = f"Current screen, {size}"
+        if not self.asked:
+            text = instruction + "\n" + text
+        if obs.get("user_response"):
+            text = "User: " + obs["user_response"] + "\n" + text
+        self.asked = True
+        source = dict(
+            type="base64",
+            media_type="image/jpeg",
+            data=base64.b64encode(picture).decode(),
+        )
+        return self.ask(
+            [dict(type="text", text=text), dict(type="image", source=source)]
+        )
+
+    def close(self):
+        if self.proc:
+            self.proc.stdin.close()
+            self.proc.terminate()
+            self.proc.wait(timeout=20)
+            self.proc.stdout.close()
+            self.work.cleanup()
+            self.proc = None

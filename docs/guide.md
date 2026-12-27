@@ -34,7 +34,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 |---|---|
 | Show or hide the bar | <kbd>⌃</kbd> <kbd>Space</kbd> |
 | Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic |
-| Talk without touching it | Say "Hi Jarvis" to bring it up and "bye Jarvis" to put it away. Off at first; switch it on and pick a name in **Settings › General › Wake by name** |
+| Talk without touching it | Say "Hi Jarvis" to bring it up and "bye Jarvis" to put it away. Off at first; switch it on and pick a name in **Settings › General › Voice** |
 | Leave it running while you're out | Right-click the Dock icon and pick **Leave it running**, then close the lid. Limits, and a test for your own MacBook, are in **Settings › Away**. To have Aurafall back after a restart, switch on **Start Aurafall at login** in General |
 | Hear shorter or fuller answers | Say "too long" or "next time just say done" after a reply, or pick what you'd like to hear in 30 examples in **Settings › Teach** |
 | Stop everything | Say or type "stop", or press <kbd>Esc</kbd> <kbd>Esc</kbd> |

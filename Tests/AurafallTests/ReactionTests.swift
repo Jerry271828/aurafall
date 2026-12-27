@@ -400,7 +400,7 @@ extension SharedAgentTests {
             scene.claudeReplies("Reply.")
         }
         #expect(log.entries.isEmpty && log.requests == 0 && !FileManager.default.fileExists(atPath: log.file.path))
-        #expect(try await (MCPServer.result(for: "tools/list", params: [:]).get()["tools"] as? [[String: Any]])?.count == Tools.definitions.count)
+        #expect(try await (MCPServer.result(for: "tools/list", params: [:]).get()["tools"] as? [[String: Any]])?.count == Tools.listed().count)
     }
 
     @MainActor @Test func whatWasLearnedIsPutPlainly() {
