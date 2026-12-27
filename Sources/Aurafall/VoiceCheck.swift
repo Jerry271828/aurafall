@@ -108,7 +108,7 @@ final class VoiceCheck: ObservableObject {
         if let key = keys[sample] { return VoiceFilter.Stream(filter, key) }
         do {
             let key = try await Task.detached { try filter.key(for: Self.sound(of: sample)) }.value
-            keys[sample] = key
+            if profiles.contains(where: { $0.sample == sample }) { keys[sample] = key }
             return VoiceFilter.Stream(filter, key)
         } catch {
             NSLog("Aurafall voice check: \(error)")
@@ -223,8 +223,11 @@ final class VoiceCheck: ObservableObject {
         if let known = names.first(where: { $0 != guest && likeness(voice, to: $0) >= Self.same }) {
             throw ToolError.failed("That sounds like \(known ?? "you"), whose voice is recorded already. Two people need two voices.")
         }
-        let new = Profile(microphone: microphone, voice: average([voice, average(noisy)]), guest: guest, sample: try await bestSample(of: speech.flatMap(\.self)).map(Self.data))
+        let best = try await bestSample(of: speech.flatMap(\.self))
+        let new = Profile(microphone: microphone, voice: average([voice, average(noisy)]), guest: guest, sample: best?.sample)
         try save(profiles.filter { ($0.microphone, $0.guest) != (microphone, guest) } + [new])
+        // Enrollment already ran the filter on this exact sample.
+        if let best { keys[best.sample] = best.key }
     }
 
     /// Who is only known from quiet rooms isn't recognized well anywhere else. The noise is as strong in every octave (Paul Kellet's filter) and 5 dB quieter than the voice.
@@ -240,17 +243,19 @@ final class VoiceCheck: ObservableObject {
     }
 
     /// The three seconds by which the filter recognizes the rest best: by some of them, it takes the same person for somebody else.
-    private func bestSample(of speech: [Float]) async throws -> [Float]? {
+    private func bestSample(of speech: [Float]) async throws -> (sample: Data, key: VoiceFilter.Key)? {
         guard let filter else { return nil }
         let length = VoiceFilter.sampleLength, levels = AudioTap.levels(speech), loud = Self.loud(levels: levels)
-        var best: (sample: [Float], left: Int)?
+        var best: (sample: Data, key: VoiceFilter.Key, left: Int)?
         for start in stride(from: 0, through: max(0, speech.count - length), by: length) {
-            let sample = Self.sound(of: Self.data(of: Array(speech[start..<min(speech.count, start + length)])))
-            let heard = try await VoiceFilter.Stream(filter, Task.detached { try filter.key(for: sample) }.value).hear(speech)
+            let clip = speech[start..<min(speech.count, start + length)]
+            let data = Self.data(of: Array(clip) + [Float](repeating: 0, count: length - clip.count))
+            let key = try await Task.detached { try filter.key(for: Self.sound(of: data)) }.value
+            let heard = try await VoiceFilter.Stream(filter, key).hear(speech)
             let left = zip(levels, AudioTap.levels(heard)).filter { $0 > loud && $1 > $0 / 3 }.count
-            if left > best?.left ?? -1 { best = (sample, left) }
+            if left > best?.left ?? -1 { best = (data, key, left) }
         }
-        return best?.sample
+        return best.map { ($0.sample, $0.key) }
     }
 
     func forget(_ profile: Profile) throws { try save(profiles.filter { $0 != profile }) }
@@ -265,5 +270,6 @@ final class VoiceCheck: ObservableObject {
             try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         }
         profiles = new
+        keys = keys.filter { sample, _ in new.contains { $0.sample == sample } }
     }
 }
