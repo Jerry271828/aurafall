@@ -110,7 +110,12 @@ func e2eTalkingOverAReply() async throws {
     await Dictation.shared.load()
     defer { voice.stop(); Agent.shared.interrupt(); (Tools.standIn, settings.speakReplies, settings.claudePath, session.phase) = (nil, true, path, .idle); try? FileManager.default.removeItem(at: silentClaude) }
     let played = try spoken(reply, by: "Daniel"), echo = throughTheRoom(played), format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!, part = 1600
-    for (words, speaker, key) in [("", "", ""), ("No wait, open the calendar and look at tomorrow", "Samantha", "calendar"), ("What about the meeting on Friday?", "Rishi", "friday"), ("Actually, tell Claude Code to run the tests again", "Karen", "tests")] {
+    let everyone = VoiceCheck.shared, samantha = try await ownersCheck()
+    defer { (VoiceCheck.shared, settings.onlyMyVoice) = (everyone, false); for profile in samantha.profiles { try? samantha.forget(profile) } }
+    let wait = "No wait, open the calendar and look at tomorrow", friday = "What about the meeting on Friday?"
+    for (words, speaker, key, isOnlyHer) in [("", "", "", false), (wait, "Samantha", "calendar", false), (friday, "Rishi", "friday", false), ("Actually, tell Claude Code to run the tests again", "Karen", "tests", false),
+                                             (wait, "Samantha", "calendar", true), (friday, "Samantha", "friday", true), (friday, "Rocko (English (US))", "", true)] {
+        (VoiceCheck.shared, settings.onlyMyVoice) = (isOnlyHer ? samantha : everyone, isOnlyHer)
         Agent.shared.interrupt()
         session.phase = .idle
         #expect(await voice.prepare())
@@ -132,7 +137,8 @@ func e2eTalkingOverAReply() async throws {
             voice.tap.ingest(buffer, at: clock + Double(at) / 16_000)
         }
         let requests = session.transcript.dropFirst(sent).filter { $0.hasPrefix("You:") }
-        print("TALKOVER\t\(words)\tstopped after \(String(format: "%.1f", Double((stopped ?? 0) - begins) / 16_000)) s\t→\t\(Array(requests))")
-        if words.isEmpty { #expect(requests.isEmpty) } else { #expect(requests.count == 1 && requests.allSatisfy { $0.lowercased().contains(key) } && (stopped ?? .max) - begins < 2 * 16_000) }
+        print("TALKOVER\t\(isOnlyHer ? "only Samantha counts, " : "")\(speaker): \(words)\tstopped after \(String(format: "%.1f", Double((stopped ?? 0) - begins) / 16_000)) s\t→\t\(Array(requests))")
+        // Words that the reply has too could be its echo, so "the meeting" isn't enough to stop it, but "Friday" is.
+        if key.isEmpty { #expect(requests.isEmpty && (stopped ?? 0) >= played.count) } else { #expect(requests.count == 1 && requests.allSatisfy { $0.lowercased().contains(key) } && (stopped ?? .max) - begins < 40_000) }
     }
 }

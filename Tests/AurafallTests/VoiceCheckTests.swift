@@ -88,7 +88,7 @@ private func seconds(_ stretches: [Range<Int>]) -> [Double] { stretches.map { Do
 private let owner = "Samantha", others = ["Grandpa (English (US))", "Fred", "Junior"], stranger = "Albert"
 
 /// One that has learned the owner's voice.
-@MainActor private func ownersCheck() async throws -> VoiceCheck {
+@MainActor func ownersCheck() async throws -> VoiceCheck {
     await record(VoiceCheckSettings.sentences.map { (owner, 175, $0) })
     let check = VoiceCheck(folder: emptyFolder())
     try await check.learn(VoiceCheckSettings.sentences.map { try spoken($0, by: owner) }, microphone: "Mac")
