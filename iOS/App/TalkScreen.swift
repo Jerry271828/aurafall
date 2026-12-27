@@ -60,7 +60,7 @@ struct TalkScreen: View {
 private struct Welcome: View {
     var body: some View {
         ContentUnavailableView {
-            Label { Text("What should your Mac do?") } icon: { Image(.mark).resizable().scaledToFit().frame(width: 72).foregroundStyle(.coral.gradient) }
+            Label { Text("What should your Mac do?") } icon: { GlassMark(width: 120) }
         } description: { Text("Hold the button while you talk, or tap it and just talk.") }
         .allowsHitTesting(false)
     }
