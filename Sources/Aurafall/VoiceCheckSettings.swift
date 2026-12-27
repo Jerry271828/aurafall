@@ -87,7 +87,7 @@ struct VoiceCheckSettings: View {
     }
 
     private func row(for guest: String?) -> some View {
-        let known = check.profiles.filter { $0.guest == guest }, name = guest ?? "You"
+        let known = check.profiles.filter { $0.guest == guest }, name = guest ?? "You", microphones = known.filter(\.isMicrophoneKnown).map(\.microphone)
         return LabeledContent {
             Button(known.isEmpty ? "Record" : "Record again", systemImage: "mic") { record(guest) }
             if !known.isEmpty {
@@ -97,7 +97,7 @@ struct VoiceCheckSettings: View {
         } label: {
             Text(name)
             if !known.isEmpty {
-                Text(known.map(\.microphone).joined(separator: ", "))
+                Text(microphones.isEmpty ? "Recorded" : microphones.joined(separator: ", "))
                 if known.allSatisfy({ $0.sample == nil }) { Text("Record again for noisy rooms.").foregroundStyle(Brand.ember) }
             }
         }

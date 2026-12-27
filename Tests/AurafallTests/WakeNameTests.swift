@@ -47,6 +47,7 @@ import Testing
     let engine = AVAudioEngine()
     try engine.inputNode.auAudioUnit.setDeviceID(own)
     #expect(engine.inputNode.auAudioUnit.deviceID == own)
+    #expect(Microphone.name(of: own)?.isEmpty == false && Microphone.name(of: nil) == AVCaptureDevice.default(for: .audio)?.localizedName)
 }
 
 /// "Hi Jarvis" to "bye" without a button, through the live pipeline, by several speakers. Without Claude. Opt-in: AURAFALL_E2E=1 swift test --filter e2eWakeByName

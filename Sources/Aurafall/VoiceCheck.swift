@@ -35,6 +35,8 @@ final class VoiceCheck: ObservableObject {
         var guest: String?
         /// Three seconds of them for `VoiceFilter`, 16 bits a sample. Voices recorded before there was one don't have it.
         var sample: Data?
+        /// Earlier versions saved a name that macOS makes up at every launch. It stays in the file: `fingerprint` includes it, so without it unlocking would need the password again.
+        var isMicrophoneKnown: Bool { !microphone.hasPrefix("CADefaultDeviceAggregate") }
     }
 
     @Published private(set) var state = State.idle
@@ -225,7 +227,7 @@ final class VoiceCheck: ObservableObject {
         }
         let best = try await bestSample(of: speech.flatMap(\.self))
         let new = Profile(microphone: microphone, voice: average([voice, average(noisy)]), guest: guest, sample: best?.sample)
-        try save(profiles.filter { ($0.microphone, $0.guest) != (microphone, guest) } + [new])
+        try save(profiles.filter { $0.guest != guest || $0.microphone != microphone && $0.isMicrophoneKnown } + [new])
         // Enrollment already ran the filter on this exact sample.
         if let best { keys[best.sample] = best.key }
     }

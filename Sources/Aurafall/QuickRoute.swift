@@ -179,8 +179,9 @@ enum QuickRoute: Equatable {
     static func chatApp(in text: String, appNamed: (String) -> String?) -> String? {
         let s = core(text)
         guard !matches(#"\b(?:this|these|those|here|page|screen)\b"#, s) else { return nil }   // Claude may have to read more of it
-        return (capture(#"^ask\s+(chat\s?gpt)\s+\S+\s+\S"#, s)
-            ?? capture(#"^(?:tell|message|ask|let|write|send|post|reply)\b.*?\s(?:on|in)\s+(slack|discord|whatsapp|telegram|messages|teams)\b"#, s)).flatMap(appNamed)
+        // Not "ask ChatGPT in Chrome…", nor "write an email about the party on Slack".
+        return (capture(#"^ask\s+(chat\s?gpt)\s+(?!(?:in|on|with|using|via|through|from)\b)\S+\s+\S"#, s)
+            ?? capture(#"^(?:tell|message|ask|let|write|send|post|reply)\b(?:(?!\b(?:about|e-?mails?|notes?)\b).)*?\s(?:on|in)\s+(slack|discord|whatsapp|telegram|messages|teams)\b"#, s)).flatMap(appNamed)
     }
 
     /// "Check on Vercel whether…": it begins by looking something up elsewhere, so where that is can be opened before the rest is said.

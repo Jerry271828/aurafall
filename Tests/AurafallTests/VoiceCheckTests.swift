@@ -202,10 +202,11 @@ extension SharedAgentTests {
         var ear = OwnWords(), (text, who) = await ear.words(in: mixed(own, theirs.map { $0 / 2 }))
         #expect(who == .owner && ear.isCut && Voice.sameWords(text ?? "", request), "\(text ?? "nothing")")
 
-        // The same person can't be somebody else too.
+        // Recorded again, a voice also replaces what an earlier version saved under a made-up name. The same person can't be somebody else too.
+        try check.save(check.profiles + [.init(microphone: "CADefaultDeviceAggregate-24691-0", voice: check.profiles[0].voice, guest: "Sam")])
         try await check.learn(VoiceCheckSettings.sentences.map { try spoken($0, by: guest) }, microphone: "Mac", guest: "Sam")
         await #expect(throws: ToolError.self) { try await check.learn(VoiceCheckSettings.sentences.map { try spoken($0, by: guest) }, microphone: "Mac", guest: "Alex") }
-        #expect(check.guests == ["Sam"])
+        #expect(check.guests == ["Sam"] && check.profiles.map(\.microphone) == ["Mac", "Mac"])
         #expect(await OwnWords().pick(from: theirs).who == .someoneElse)   // known, but only the owner counts
         AppSettings.shared.alsoGuests = true
         #expect(await OwnWords().pick(from: theirs).who == .guest("Sam") && check.listensTo == "Listening to you and Sam")

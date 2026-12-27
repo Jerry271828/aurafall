@@ -141,10 +141,13 @@ enum Microphone {
         return builtIn()
     }
 
-    /// What the user knows it as.
-    static func name(of device: AudioDeviceID) -> String? {
-        var address = AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyName, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        var name: Unmanaged<CFString>?, size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+    /// What the user knows the microphone in use as. `chosen`: by Aurafall; nil is the Mac's standard one. For that the engine has a device of its own,
+    /// called "CADefaultDeviceAggregate-24691-0" and something else after every launch. AVCaptureDevice would take half a second when first asked.
+    static func name(of chosen: AudioDeviceID?) -> String? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var device = chosen ?? kAudioObjectUnknown, name: Unmanaged<CFString>?, size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        if chosen == nil { AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) }
+        (address.mSelector, size) = (kAudioObjectPropertyName, UInt32(MemoryLayout<Unmanaged<CFString>?>.size))
         return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &name) == noErr ? name?.takeRetainedValue() as String? : nil
     }
 

@@ -45,11 +45,13 @@ import Testing
 }
 
 @MainActor @Test func appNamesNeedAClearMatch() {
-    let names = ["Google Chrome", "Activity Monitor", "System Settings", "Mail", "Slack", "Foo Notes", "Bar Notes"]
-    #expect(AppControl.bestName("chrome", among: names) == "Google Chrome")
-    #expect(AppControl.bestName("mail", among: names) == "Mail")
-    #expect(AppControl.bestName("a", among: names) == nil)
-    #expect(AppControl.bestName("notes", among: names) == nil)
+    let names = ["Google Chrome", "Microsoft Word", "Visual Studio Code", "System Settings", "Mail", "Foo Notes", "GitHub Desktop", "Screen Time", "System Information"]
+    for (said, app) in ["chrome": "Google Chrome", "word": "Microsoft Word", "code": "Visual Studio Code", "settings": "System Settings", "mail": "Mail", "screen time": "Screen Time"] {
+        #expect(AppControl.bestName(said, among: names) == app)
+    }
+    // "Show me the desktop" is about something else than GitHub Desktop.
+    for said in ["a", "", "notes", "desktop", "time", "information"] { #expect(AppControl.bestName(said, among: names) == nil, "\(said)") }
+    #expect(AppControl.installedName("control center") == nil && AppControl.installedName("finder") == "Finder")
 }
 
 /// Real Aurafall → real Claude and Codex, side by side. Opt-in: AURAFALL_E2E=1 swift test --filter e2eAgents
