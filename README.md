@@ -47,7 +47,7 @@ Move the mouse or type to take over. Say "stop" or press <kbd>Esc</kbd> <kbd>Esc
 
 - **Controls your Mac:** apps, windows, menus, the Dock and browser tabs.
 - **Listens and talks back,** with speech handled on your Mac.
-- **Works from your phone,** in English or Chinese.
+- **Works from your phone,** in English or Chinese, with an [iPhone](iOS/README.md) and an [Android](Android/Jarvis/README.md) app.
 - **Runs coding agents side by side:** up to four Claude Code or Codex jobs.
 - **Shows you where to click,** with an arrow on your screen.
 - **Skips the AI for simple commands,** so "scroll down" or "open Cursor and Terminal" is instant.

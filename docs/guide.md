@@ -166,4 +166,5 @@ AURAFALL_E2E=1 swift test --filter e2eVibeCoding   # 15 developer chains: real C
 bunx playwright@1.65.2 install --only-shell chromium   # once, for the next one; needs Bun (https://bun.sh)
 AURAFALL_E2E=1 swift test --filter e2ePhoneApp     # the phone app in a headless browser with a fed microphone, no Claude
 AURAFALL_E2E=1 swift test --filter e2eAndroidApp   # the Android app's network code with the Mac's real server, no Claude
+AURAFALL_E2E=1 swift test --filter e2eIOSApp       # iPhone simulator against the same server
 ```
