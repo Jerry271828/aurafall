@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import OSLog
 
 /// Whose voice unlocks the Mac. In any doubt the answer is no: the owner can say it again, or type the password.
 extension VoiceCheck {
@@ -40,10 +41,14 @@ extension VoiceCheck {
 }
 
 extension Voice {
+    /// What came of talking to a locked Mac, never the words: nothing on the screen says so. Read it in Console.
+    static let unlockLog = Logger(subsystem: "local.aurafall.app", category: "unlock")
+
     /// All that a locked Mac does for a voice. `said` is the sound of `request`.
     func unlock(_ request: String, _ said: [Float]) async {
         let session = Session.shared, stopsBefore = session.stops, isSure = await session.unlocker.mayUnlock(said)
         guard !Task.isCancelled, session.stops == stopsBefore else { return }
+        Self.unlockLog.notice("Sure it was the owner: \(isSure, privacy: .public)")
         session.submit(isSure ? request : "unlock my Mac", byOwner: isSure)   // from anyone else not even what else they want is done
     }
 

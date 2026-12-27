@@ -88,7 +88,13 @@ final class VoiceCheck: ObservableObject {
     /// Where somebody speaks, with pauses of 0.2 s or more between: silence says nothing about who it is.
     nonisolated static func stretches(in samples: [Float]) -> [Range<Int>] {
         let levels = AudioTap.levels(samples), loud = max(0.002, (levels.max() ?? 0) * 0.1), margin = 5
-        let voiced = levels.indices.filter { i in levels[max(0, i - margin)...min(levels.count - 1, i + margin)].contains { $0 > loud } }
+        let hum = levels.isEmpty ? 0 : levels.sorted()[levels.count / 5], detector = 2 * hum > loud ? SpeechDetector() : nil
+        // A loud fan isn't somebody speaking. What doesn't stand out from it has to sound like a voice.
+        let isSpeech = levels.indices.map { i in
+            let isVoice = detector?.hear(samples[i * AudioTap.frame..<(i + 1) * AudioTap.frame]) == true || detector?.hearsVoice == true
+            return levels[i] > loud && (levels[i] > 2 * hum || isVoice)
+        }
+        let voiced = levels.indices.filter { i in isSpeech[max(0, i - margin)...min(levels.count - 1, i + margin)].contains(true) }
         return IndexSet(voiced).rangeView.map { $0.lowerBound * AudioTap.frame..<$0.upperBound * AudioTap.frame }
     }
 

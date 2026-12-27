@@ -88,6 +88,7 @@ final class Session: ObservableObject {
         ReactionLog.shared.heard(text, from: phone)
         if obeyStop(text) { return }
         if Voice.isGoodbye(text) { return leave() }
+        defer { if Voice.endsInGoodbye(text) { leave() } }   // "open Notes, bye Jarvis"
         if learnTaste(text) { return }
         if let told = ReactionLog.shared.takeAnswer() { return settle(text, told) }
         Speaker.shared.stop()
