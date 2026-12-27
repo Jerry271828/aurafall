@@ -110,7 +110,8 @@ enum AwayCalls {
         if result != 0 { NSLog("Aurafall: locking the screen returned \(result)") }
     }
 
-    static func isLocked() -> Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true }
+    /// Only when it is certain, or away mode would leave a Mac unlocked.
+    static func isLocked() -> Bool { UnlockHardware.isLocked() == true }
 
     // MARK: Screens
 

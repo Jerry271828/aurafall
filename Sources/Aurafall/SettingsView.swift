@@ -28,8 +28,11 @@ struct GeneralSettings: View {
                 ForEach(ShortcutPreset.allCases) { Text($0.rawValue).tag($0.rawValue) }
             }
             .onChange(of: settings.shortcutRaw) { _, _ in Hotkey.shared.register(settings.shortcut) }
-            Picker("Model", selection: $settings.speedTierRaw) {
-                ForEach(SpeedTier.allCases) { Text("\($0.rawValue) (\($0.model))").tag($0.rawValue) }
+            ServiceSettings()
+            if settings.provider == .claude {
+                Picker("Model", selection: $settings.speedTierRaw) {
+                    ForEach(SpeedTier.allCases) { Text("\($0.rawValue) (\($0.model))").tag($0.rawValue) }
+                }
             }
             Picker("Action speed", selection: $settings.actionSpeedRaw) {
                 ForEach(ActionSpeed.allCases) { Text($0.rawValue).tag($0.rawValue) }
@@ -70,12 +73,59 @@ struct GeneralSettings: View {
             }
             Section("Claude Code") {
                 TextField("claude CLI path", text: $settings.claudePath, prompt: Text(ClaudeLocator.find() ?? "/path/to/claude"))
-                Text("\(AppName.current) runs your local Claude Code and uses your Claude account's usage.")
+                Text("\(AppName.current) runs your local Claude Code, on your Claude account unless you chose another AI service above.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if AppName.isRenamed { Text("Based on Aurafall by Eunchan (Daniel) Hwang, MIT License").font(.caption).foregroundStyle(.secondary) }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Which AI answers, and the key for it if it isn't Claude.
+struct ServiceSettings: View {
+    @EnvironmentObject var settings: AppSettings
+    @State private var key = ""
+    @State private var hasKey = false
+    @State private var problem: String?
+
+    var body: some View {
+        Picker("AI", selection: $settings.providerRaw) {
+            ForEach(Provider.allCases) { Text($0.rawValue).tag($0.rawValue) }
+        }
+        .onChange(of: settings.providerRaw) { refresh(); Agent.shared.restartWhenIdle() }
+        .onAppear(perform: refresh)
+        if settings.provider == .other {
+            TextField("Address", text: $settings.serviceAddress, prompt: Text(verbatim: "http://localhost:11434"))
+                .onChange(of: settings.serviceAddress) { refresh() }
+            TextField("Model", text: $settings.serviceModel, prompt: Text(verbatim: "qwen3.5"))
+        }
+        if settings.provider != .claude {
+            HStack {
+                SecureField("API key", text: $key, prompt: Text(hasKey ? "Saved" : settings.service?.isLocal == true ? "Not needed" : "Paste it here")).onSubmit(save)
+                Button(key.isEmpty && hasKey ? "Remove" : "Save", action: save).disabled(settings.service == nil || key.isEmpty && !hasKey)
+            }
+            if let page = settings.provider.preset.flatMap({ URL(string: $0.keyPage) }) { Link("Get a key", destination: page).font(.caption) }
+            Text(problem ?? note).font(.caption).foregroundStyle(problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+        }
+    }
+
+    private var note: String {
+        guard let service = settings.service else { return "Needs a model that can see pictures, and an address that takes the same requests as Anthropic: https, or http on this Mac." }
+        if service.isLocal { return "Pictures of your screen go to \(service.model) on this Mac." }
+        return "Pictures of your screen and what you ask go to \(service.url.host() ?? ""), and they bill you, not Claude. The key is kept in your Keychain."
+    }
+
+    private func refresh() { (key, problem, hasKey) = ("", nil, settings.service?.key != nil) }
+
+    private func save() {
+        guard let service = settings.service, !key.isEmpty || hasKey else { return }
+        do {
+            try service.save(key: key)
+            refresh()
+            Agent.shared.interrupt()   // it still has the old key
+            Agent.shared.prewarm()
+        } catch { problem = "Couldn't save the key: \((error as? ToolError)?.message ?? error.localizedDescription)" }
     }
 }
 
@@ -154,7 +204,8 @@ struct UsageView: View {
                 LabeledContent("Tokens", value: settings.usageWeekTokens.formatted())
                 LabeledContent("Equivalent API cost", value: settings.usageWeekCost.formatted(.currency(code: "USD")))
             }
-            Text("Usage counts against your Claude plan's limits, shared with Claude Code. Check remaining limits with /usage in Claude Code.")
+            Text(settings.provider == .claude ? "Usage counts against your Claude plan's limits, shared with Claude Code. Check remaining limits with /usage in Claude Code."
+                 : "The cost is for Claude only. What \(settings.provider == .other ? "your AI service" : settings.provider.rawValue) charges is on its own website.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .formStyle(.grouped)

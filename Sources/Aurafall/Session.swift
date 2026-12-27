@@ -75,8 +75,8 @@ final class Session: ObservableObject {
     }
 
     /// `phone` asked for it, so that is where the answer goes; nil is the user at the Mac.
-    /// `alsoHeard`: what a second speech recognizer made of it.
-    func submit(_ text: String, from phone: UUID? = nil, alsoHeard: String? = nil) {
+    /// `alsoHeard`: what a second speech recognizer made of it. `byOwner`: it was their voice for sure, which is what unlocking takes.
+    func submit(_ text: String, from phone: UUID? = nil, alsoHeard: String? = nil, byOwner: Bool = false) {
         if confirmNeedsYes, PhoneLink.shared.settlesConfirm(text) { return }   // said at the Mac, about what a phone asked for
         (phoneAsked, headStartJoined) = (phone != nil || isPhoneWork, .distantPast)
         PhoneLink.shared.origin = phone
@@ -89,6 +89,7 @@ final class Session: ObservableObject {
         lastRequest = Date()
         ComputerControl.shared.requestWasSent()
         if isOpen { BarController.shared.releaseFocus() }   // typed or spoken, what follows must reach the user's app
+        if let rest = Unlock.rest(of: text), unlocker.isLocked || isFree { return unlock(text, then: rest, from: phone, byOwner: byOwner) }
         if let c = askContinuation {
             askContinuation = nil
             phase = .thinking
@@ -114,6 +115,27 @@ final class Session: ObservableObject {
         phase = .thinking
         Agent.shared.send(text, alsoHeard: alsoHeard)
     }
+
+    /// Unlocks the Mac, then does what else was asked for. Never through Claude, so nothing it reads can make it do that.
+    /// Work under way goes on: it may be what the Mac has to be unlocked for.
+    private func unlock(_ text: String, then rest: String, from phone: UUID?, byOwner: Bool) {
+        let asked = lastRequest, stopsBefore = stops, label = Phase.acting("Unlocking"), wasFree = isFree
+        ReactionLog.shared.chose("shortcut")
+        Agent.shared.cancelEarly()
+        if wasFree { (reply, phase) = (nil, label) }
+        Task {
+            guard stops == stopsBefore else { return }
+            // Anyone else never gets as far as `unlock`, which looks again whether the Mac is locked: it may be by then.
+            let problem = byOwner ? await unlocker.unlock() : !unlocker.isLocked ? nil : unlocker.refusal
+            guard lastRequest == asked, stops == stopsBefore, !wasFree || phase == label else { return }   // on to something else, or stopped
+            if wasFree { phase = .idle }
+            if problem == nil, !rest.isEmpty { return submit(rest, from: phone) }
+            finish(text, problem ?? Unlock.done)
+        }
+    }
+    var unlocker = Unlock.shared   // tests use a pretend Mac
+    /// How often "stop" was said, so that it also counts for what is only about to begin.
+    private(set) var stops = 0
 
     /// A phone's request is part of the work under way, so whoever asks for something meanwhile, every confirmation takes a yes until all of it is over.
     private var phoneAsked = false
@@ -142,7 +164,7 @@ final class Session: ObservableObject {
     }
 
     /// Whether this can be done without Claude.
-    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || quickRoutes(text) != nil || (isFree && Routine.find(text) != nil && !ReactionLog.shared.knowsBetter(text)) }
+    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || quickRoutes(text) != nil || (isFree && Routine.find(text) != nil && !ReactionLog.shared.knowsBetter(text)) }
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {
@@ -241,6 +263,7 @@ final class Session: ObservableObject {
     /// Never leaves "stop" to Claude, which would take it for the next request.
     private func obeyStop(_ text: String) -> Bool {
         guard asksToStop(text) else { return false }
+        stops += 1
         Agent.shared.cancelEarly()
         if isBusy { AgentJobs.shared.cancelAll(); stop() } else { Speaker.shared.stop() }
         return true
@@ -287,6 +310,8 @@ final class Session: ObservableObject {
 
     /// Stops everything immediately: agent, pending prompts, overlays.
     func stop() {
+        stops += 1
+        unlocker.stop()
         if isWorking { AgentJobs.shared.cancelAll() }   // stopping mid-task means everything; just closing the bar doesn't
         Agent.shared.stop()
         Voice.shared.stop()

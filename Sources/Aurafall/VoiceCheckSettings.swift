@@ -18,7 +18,7 @@ struct VoiceCheckSettings: View {
                 Toggle("Only my voice", isOn: $settings.onlyMyVoice)
                     .onChange(of: settings.onlyMyVoice) { if settings.onlyMyVoice { Task { await check.load() } } else { listening?.cancel() } }
                 note("\(AppName.current) ignores other people in the room and leaves out what they say while you talk. “Stop” still works for everyone.")
-                note("This isn't a lock. It keeps others from using \(AppName.current) by accident, but someone who sounds like you, a recording or an AI copy of your voice can get through.")
+                note("This isn't a lock. It keeps others from using \(AppName.current) by accident, but someone who sounds like you, a recording or an AI copy of your voice can get through. Unlocking your Mac takes a much closer match.")
                 if settings.onlyMyVoice { status }
             }
             if settings.onlyMyVoice, check.state == .ready {
@@ -27,6 +27,7 @@ struct VoiceCheckSettings: View {
                     if let result { Label(result.text, systemImage: result.icon).fixedSize(horizontal: false, vertical: true) }
                 }
             }
+            UnlockSettings()
         }
         .formStyle(.grouped)
         .onAppear { if settings.onlyMyVoice { Task { await check.load() } } }

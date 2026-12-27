@@ -13,17 +13,20 @@ enum ChineseVoice {
         .max { rank($0) < rank($1) }
     private static func rank(_ voice: AVSpeechSynthesisVoice) -> Int { voice.quality.rawValue + (voice.identifier.contains("Tingting") ? 10 : 0) }
 
-    private static let patience: Duration = .seconds(30)
+    private static let patience: Duration = .seconds(30), lastPartsTake: Duration = .milliseconds(200)
 
     @MainActor static func render(_ text: String, _ voice: AVSpeechSynthesisVoice) async throws -> [Float] {
         let synthesizer = AVSpeechSynthesizer(), utterance = AVSpeechUtterance(string: text), (parts, part) = AsyncStream.makeStream(of: AVAudioPCMBuffer?.self)
         utterance.voice = voice
+        // Some versions of macOS (27.3) never send the empty buffer, and only tell the delegate.
+        let end = SpeechEnd { Task { try? await Task.sleep(for: lastPartsTake); part.yield(nil); part.finish() } }
+        synthesizer.delegate = end
         synthesizer.write(utterance) { buffer in
             guard let buffer = buffer as? AVAudioPCMBuffer, buffer.frameLength > 0 else { part.yield(nil); return part.finish() }   // an empty one is the last
             part.yield(buffer)
         }
         let limit = Task { try await Task.sleep(for: patience); part.finish() }
-        defer { limit.cancel(); synthesizer.stopSpeaking(at: .immediate) }
+        defer { limit.cancel(); synthesizer.stopSpeaking(at: .immediate); withExtendedLifetime(end) {} }   // the synthesizer doesn't keep its delegate
         var samples: [Float] = [], voiceRate = 0.0, isWhole = false
         for await buffer in parts {
             guard let buffer else { isWhole = true; break }
@@ -37,4 +40,10 @@ enum ChineseVoice {
               let channel = out.floatChannelData else { throw ToolError.failed("the Mac's Chinese voice said nothing") }
         return Array(UnsafeBufferPointer(start: channel[0], count: Int(out.frameLength)))
     }
+}
+
+private final class SpeechEnd: NSObject, AVSpeechSynthesizerDelegate {
+    private let tell: () -> Void
+    init(_ tell: @escaping () -> Void) { self.tell = tell }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { tell() }
 }

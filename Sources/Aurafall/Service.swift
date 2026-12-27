@@ -1,0 +1,79 @@
+import Foundation
+
+/// Who answers. It is always Claude Code that runs; the others take the same requests as Anthropic, at their own address.
+enum Provider: String, CaseIterable, Identifiable {
+    case claude = "Claude", deepseek = "DeepSeek", kimi = "Kimi", other = "Other"
+    var id: String { rawValue }
+
+    /// Only models that take pictures inside tool results, which is how they get to see the screen.
+    var preset: (address: String, model: String, keyPage: String)? {
+        switch self {
+        case .deepseek: ("https://api.deepseek.com/anthropic", "deepseek-flash", "https://platform.deepseek.com/api_keys")
+        case .kimi: ("https://api.moonshot.ai/anthropic", "kimi-k3.1-pro", "https://platform.kimi.ai")
+        case .claude, .other: nil
+        }
+    }
+}
+
+/// An AI service used instead of Claude.
+struct Service: Equatable {
+    let url: URL, model: String
+
+    /// The key and pictures of the screen go there, so it has to be encrypted or on this Mac.
+    init?(address: String, model: String) {
+        let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)), let host = url.host(), !host.isEmpty, !model.isEmpty,
+              url.scheme == "https" || (url.scheme == "http" && Self.isThisMac(host)) else { return nil }
+        (self.url, self.model) = (url, model)
+    }
+
+    var isLocal: Bool { Self.isThisMac(url.host() ?? "") }
+    private static func isThisMac(_ host: String) -> Bool { ["localhost", "127.0.0.1", "::1"].contains(host) }
+
+    /// What Claude Code needs to use this service. Nothing of the user's Claude or Anthropic sign-in may go along:
+    /// a key is always set, even for a service that needs none, as Claude Code would otherwise send its own.
+    func environment(from base: [String: String], key: String?) -> [String: String] {
+        base.filter { !$0.key.hasPrefix("ANTHROPIC_") && !$0.key.hasPrefix("CLAUDE_CODE_USE_") && $0.key != "CLAUDE_CODE_OAUTH_TOKEN" }.merging([
+            "ANTHROPIC_BASE_URL": url.absoluteString,
+            "ANTHROPIC_AUTH_TOKEN": key ?? "none",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": model, "ANTHROPIC_DEFAULT_OPUS_MODEL": model, "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
+        ]) { $1 }
+    }
+
+    // MARK: The key, in the Keychain
+
+    /// One for each address, so a key never goes to a service it isn't for.
+    private var keychain: Keychain { Keychain("service", account: url.host() ?? "") }
+
+    var key: String? {
+        do { return try keychain.read(mayAsk: UnlockHardware.isLocked() == false) } catch {
+            NSLog("Aurafall: couldn't read the key for \(url.host() ?? ""): \(error)")
+            return nil
+        }
+    }
+
+    /// An empty key removes the one there is.
+    func save(key: String) throws { try keychain.save(key.trimmingCharacters(in: .whitespacesAndNewlines)) }
+}
+
+extension AppSettings {
+    var provider: Provider { Provider(rawValue: providerRaw) ?? .claude }
+
+    /// Nil for Claude, and while the address or model of another service is missing or not allowed.
+    var service: Service? {
+        if provider == .claude { return nil }
+        return Service(address: provider.preset?.address ?? serviceAddress, model: provider.preset?.model ?? serviceModel)
+    }
+
+    /// The environment for every `claude` Aurafall starts. Never falls back to Claude when another service was chosen.
+    func claudeEnvironment() throws -> [String: String] {
+        guard provider != .claude else { return Agent.cliEnvironment }
+        guard let service else { throw ToolError.failed(Self.serviceIncomplete) }
+        let key = service.key
+        guard key != nil || service.isLocal else { throw ToolError.failed(Self.serviceIncomplete) }
+        return service.environment(from: Agent.cliEnvironment, key: key)
+    }
+
+    nonisolated static let serviceIncomplete = "The AI service you chose isn't set up yet. Add its key in Settings › General on your Mac."
+    nonisolated static let serviceUnreachable = "I can't reach the AI service you chose. Check your internet connection, then ask again."
+}

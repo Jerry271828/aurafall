@@ -137,11 +137,11 @@ final class AwayWatchdog {
     /// Prints the process ID of another child, then that of every watchdog it has to start.
     private static func rehearseIfAsked(_ arguments: [String]) {
         guard let at = arguments.firstIndex(of: "--away-rehearsal"), arguments.count > at + 2 else { return }
-        guard let other = try? Process.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["60"]) else { exit(1) }
+        guard let other = try? Process.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["300"]) else { exit(1) }   // a busy Mac can need minutes
         print(other.processIdentifier)
         let watchdog = AwayWatchdog(arguments: Array(arguments[(at + 1)...(at + 2)]))
         var known: pid_t = 0
-        for _ in 0..<600 {
+        for _ in 0..<3000 {
             guard watchdog.tell(.gone(0.5)), let now = watchdog.process?.processIdentifier else { exit(1) }
             if now != known { print(now); fflush(stdout); known = now }
             usleep(100_000)

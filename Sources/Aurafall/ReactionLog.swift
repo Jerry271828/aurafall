@@ -126,7 +126,7 @@ final class ReactionLog: ObservableObject {
             note(Reaction(kind: .again, sure: 0.6), text, from: phone)
         }
         current = (Entry(time: now(), lang: Language.of(text, expecting: PhoneLink.shared.language), from: phone == nil ? "mac" : "phone", request: Reaction.redacted(text),
-                         front: NSWorkspace.shared.frontmostApplication?.localizedName, model: AppSettings.shared.speedTier.model), text, phone, false, false)
+                         front: NSWorkspace.shared.frontmostApplication?.localizedName, model: AppSettings.shared.service?.model ?? AppSettings.shared.speedTier.model), text, phone, false, false)
     }
 
     private static func isShortAnswer(_ text: String) -> Bool {

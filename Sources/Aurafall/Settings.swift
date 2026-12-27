@@ -35,6 +35,9 @@ final class AppSettings: ObservableObject {
     @AppStorage("mouseSpeed", store: .app) var mouseSpeed: Double = 0.85          // 0 = slow, 1 = instant
     @AppStorage("actionSpeed", store: .app) var actionSpeedRaw = ActionSpeed.fast.rawValue
     @AppStorage("speedTier", store: .app) var speedTierRaw = SpeedTier.standard.rawValue
+    @AppStorage("provider", store: .app) var providerRaw = Provider.claude.rawValue
+    @AppStorage("serviceAddress", store: .app) var serviceAddress = ""            // for `Provider.other`; its key is in the Keychain
+    @AppStorage("serviceModel", store: .app) var serviceModel = ""
     @AppStorage("customInstructions", store: .app) var customInstructions = ""
     @AppStorage("confirmSeconds", store: .app) var confirmSeconds: Double = 4
     @AppStorage("replyBackground", store: .app) var replyBackgroundHex = ""      // empty = glass

@@ -23,6 +23,8 @@ enum HeardNames {
         (#"\bpool(?=\s+requests?\b)"#, "pull"),
         (#"(\b(?:open(?:\s+up)?|launch)\s+)nodes(?=\s*(?:$|[.,;:?!])|\s+(?:and|then|app)\b)"#, "$1Notes"),
         (#"\blocal\s+host\b"#, "localhost"),
+        (#"\b(unlock\s+my\s+)ma(?:g|p|t|te|th|tch)(?=\s*(?:$|[.,;:?!])|\s+(?:and|then|please|now|again|for\s+me)\b)"#, "$1Mac"),
+        (#"^((?:(?:hey|hi|hello|okay)\W+\w+\W+)?)unlike(?=\s+my\s+Mac[\s.!?]*$)"#, "$1unlock"),
     ].map { (try! NSRegularExpression(pattern: $0, options: .caseInsensitive), $1) }
 
     static func correct(_ heard: String) -> String {

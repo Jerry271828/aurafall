@@ -97,8 +97,9 @@ func record(_ clips: [(voice: String, rate: Int, words: String)]) async {
         ("Go back to clone code and say yes", "Go back to Claude Code and say yes"), ("Tell clock code to run it", "Tell Claude Code to run it"), ("OpenChat GPT", "Open ChatGPT"),
         ("paste it into claws.", "paste it into Claude."), ("paste it into claw", "paste it into Claude"), ("Tell close code to run it", "Tell Claude Code to run it"), ("the last deploy on vessel worked", "the last deploy on Vercel worked"),
         ("Open nodes.", "Open Notes."), ("open nodes and write milk", "open Notes and write milk"), ("Open Supobase", "Open Supabase"), ("Show my open Pool Requests", "Show my open pull Requests"),
+        ("Hey Jarvis, unlock my mag.", "Hey Jarvis, unlock my Mac."), ("Unlock my match.", "Unlock my Mac."), ("unlock my map and open Notes", "unlock my Mac and open Notes"), ("Hey Jarvis, unlike my Mac.", "Hey Jarvis, unlock my Mac."), ("Unlike my mate.", "Unlike my mate."),
     ] { #expect(HeardNames.correct(heard) == meant) }
-    for plain in ["Back it up to the cloud", "Open the cloud console", "Open cloud storage settings", "Open Google Cloud", "Install the video codecs", "Close code", "Find a universal charger",
+    for plain in ["Unlock my map collection", "Unlock the match", "Make it blue, unlike my Mac.", "Unlike my Mac, yours is fast", "I like my Mac.", "Back it up to the cloud", "Open the cloud console", "Open cloud storage settings", "Open Google Cloud", "Install the video codecs", "Close code", "Find a universal charger",
                   "Get up at seven", "Is the store closed", "Rename it to cloud sync", "Open closed issues", "Ask Claude to look at the clouds", "Use code to do it", "Open clock", "Open the clock app", "Write clean code", "Look at the client code", "Close code and open Notes", "Clone code from GitHub", "Track the vessel", "Ask Cloe to review it", "Tell Clover about it", "Open Cloudflare", "Open the nodes panel", "Restart both nodes", "Open the pool"] {
         #expect(HeardNames.correct(plain) == plain)
     }
