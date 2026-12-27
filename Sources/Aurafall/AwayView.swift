@@ -1,58 +1,120 @@
 import ServiceManagement
 import SwiftUI
 
-struct AwaySettings: View {
+/// How the time that is left is written.
+enum AwakeTime {
+    /// 1:42:10, for something that counts down.
+    static func clock(_ left: TimeInterval) -> String {
+        let seconds = Int(left.rounded(.up))
+        return seconds >= 3600 ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60) : String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+    /// 1 h 43 min, for a menu that doesn't.
+    static func short(_ left: TimeInterval) -> String {
+        let minutes = max(1, Int((left / 60).rounded(.up)))
+        return [minutes >= 60 ? "\(minutes / 60) h" : nil, minutes % 60 > 0 ? "\(minutes % 60) min" : nil].compactMap { $0 }.joined(separator: " ")
+    }
+}
+
+/// The time that is left, counting down.
+private struct Countdown: View {
+    @ObservedObject var away: Away
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            Text(away.timeLeft.map { "\(AwakeTime.clock($0)) left" } ?? "No time limit").monospacedDigit()
+        }
+    }
+}
+
+struct StayAwakeSettings: View {
     @EnvironmentObject var settings: AppSettings
     @ObservedObject var away = Away.shared
     @ObservedObject var check = AwayCheck.shared
     @State private var problem: String?
+    @State private var isCustom = false
+
+    static let times = [30, 60, 120, 240, 480, 0]
 
     var body: some View {
         Form {
             Section {
-                Toggle("Leave it running while I'm away", isOn: Binding(get: { away.isOn }, set: { $0 ? turnOn() : away.end() }))
-                    .disabled(check.isRunning)
-                Text("With the lid closed, your Mac stays awake and unlocked behind a black screen, so \(AppName.current) can keep working for your phone. It can't use your apps on a locked Mac, and yours locks as soon as someone opens the lid or touches it.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if away.phase == .here { AwayHint(away: away) }
-                if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+                Text("Your Mac and its screen stay on, so nothing stops and it doesn't lock by itself.").foregroundStyle(.secondary)
+                Group {
+                    Picker("For", selection: Binding(get: { isCustom || !Self.times.contains(settings.awakeMinutes) ? -1 : settings.awakeMinutes }, set: { choose($0) })) {
+                        ForEach(Self.times, id: \.self) { Text($0 == 0 ? "No limit" : StayAwakeRequest.spoken($0, inChinese: false)).tag($0) }
+                        Text("Custom").tag(-1)
+                    }
+                    if isCustom || !Self.times.contains(settings.awakeMinutes) {
+                        LabeledContent("Custom time") {
+                            HStack(spacing: 4) {
+                                TextField("Hours", value: part(\.hours), format: .number).frame(width: 44).labelsHidden().accessibilityLabel("Hours")
+                                Text("h")
+                                TextField("Minutes", value: part(\.minutes), format: .number).frame(width: 44).labelsHidden().accessibilityLabel("Minutes")
+                                Text("min")
+                            }
+                            .multilineTextAlignment(.trailing)
+                        }
+                    }
+                    Toggle(isOn: $settings.awakeWithLidClosed) {
+                        Text("Keep running when I close the lid")
+                        Text("It locks when someone opens the lid. Don't put it in a bag like this, as it can overheat.")
+                    }
+                    Toggle(isOn: $settings.awakeBlackScreen) {
+                        Text("Black screen when I leave")
+                        Text("After \(Int(Away.walkedOff / 60)) minutes without a touch, or when you click Leave now. Then it locks as soon as someone touches it.")
+                    }
+                }
+                .disabled(away.isOn)
+                HStack {
+                    if away.isOn {
+                        Countdown(away: away).font(.title3.weight(.semibold))
+                        Spacer()
+                        if away.timeLeft != nil { Button("+30 min") { away.extend(minutes: 30) } }
+                        if away.plan.blackScreen { Button("Leave now") { away.leave() }.help("The screen goes black now. After that, any touch locks your Mac.") }
+                        Button("Stop") { away.end() }.buttonStyle(.borderedProminent)
+                    } else {
+                        Spacer()
+                        Button("Start") { turnOn() }.buttonStyle(.borderedProminent).disabled(check.isRunning)
+                    }
+                }
+                .controlSize(.large)
+                if let problem, !away.isOn { Text(problem).font(.caption).foregroundStyle(.red) }
                 if let ended = away.ended, !away.isOn {
                     Text("Last ended \(ended.at.formatted(date: .abbreviated, time: .shortened)) because \(ended.why.text).").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Section("Ends by itself") {
-                Picker("After", selection: $settings.awayHours) {
-                    ForEach([1.0, 2, 4, 8, 12, 24], id: \.self) { Text($0 == 1 ? "1 hour" : "\(Int($0)) hours").tag($0) }
-                }
+            Section("Stops early") {
                 Picker("Without a charger, when the battery is at", selection: $settings.awayBattery) {
                     ForEach([10, 20, 30, 50], id: \.self) { Text("\($0)%").tag($0) }
                 }
-                Label("Don't put your Mac in a bag while this is on. It keeps running and can overheat. If it gets too hot, away mode ends and your Mac goes to sleep.", systemImage: "exclamationmark.triangle")
+                Text("Also when your Mac gets too hot, which happens sooner with the lid closed, and when you quit \(AppName.current).").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Say it") {
+                Text("“Keep my Mac awake for two hours”, “with the lid closed”, “let my Mac sleep”. It works from your phone too. For work that goes on while you're out, say “turn on away mode”: that is both switches together.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            .disabled(away.isOn)
-            Section("Try it") { AwayCheckView(check: check, isOn: away.isOn) }
+            Section("Try it with the lid closed") { AwayCheckView(check: check, isOn: away.isOn) }
         }
         .formStyle(.grouped)
     }
 
-    private func turnOn() {
-        do { try away.start(); problem = nil } catch { problem = (error as? ToolError)?.message ?? error.localizedDescription }
+    private func choose(_ minutes: Int) {
+        isCustom = minutes == -1
+        if !isCustom { settings.awakeMinutes = minutes } else if settings.awakeMinutes == 0 { settings.awakeMinutes = 90 }
     }
-}
 
-/// What to do next, once away mode is on.
-private struct AwayHint: View {
-    let away: Away
+    private struct Parts { var hours, minutes: Int }
+    private func part(_ path: WritableKeyPath<Parts, Int>) -> Binding<Int> {
+        func parts() -> Parts { Parts(hours: settings.awakeMinutes / 60, minutes: settings.awakeMinutes % 60) }
+        return Binding(get: { parts()[keyPath: path] }, set: { new in
+            var changed = parts()
+            changed[keyPath: path] = max(0, new)
+            settings.awakeMinutes = min(StayAwakeRequest.longest, max(1, changed.hours * 60 + changed.minutes))
+        })
+    }
 
-    var body: some View {
-        HStack {
-            Text("On. Nothing changes until you close the lid, or don't touch your Mac for \(Int(Away.walkedOff / 60)) minutes.")
-                .font(.caption).foregroundStyle(.secondary)
-            Spacer()
-            Button("I'm leaving now") { away.leave() }
-                .help("The screen goes black now. After that, any touch locks your Mac.")
-        }
+    private func turnOn() {
+        do { try away.start(.chosen); problem = nil } catch { problem = (error as? ToolError)?.message ?? error.localizedDescription }
     }
 }
 
@@ -115,7 +177,7 @@ struct LoginItem: View {
     }
 }
 
-/// The small sign in the bar: away mode is on, or it ended while nobody was looking.
+/// The small sign in the bar: it stays awake for so long, or that ended while nobody was looking.
 struct AwaySign: View {
     @ObservedObject var away = Away.shared
     @State private var seen: Away.Ended?
@@ -123,16 +185,18 @@ struct AwaySign: View {
     var body: some View {
         if away.isOn {
             HStack(spacing: 6) {
-                Image(systemName: "figure.walk").foregroundStyle(Brand.coral)
-                Text("Away mode: close the lid to go").lineLimit(1)
-                Button("Leave now") { away.leave() }.help("The screen goes black now. After that, any touch locks your Mac.")
+                Image(systemName: "cup.and.saucer.fill").foregroundStyle(Brand.coral)
+                Text("Awake").lineLimit(1)
+                Countdown(away: away).lineLimit(1)
+                if away.timeLeft != nil { Button("+30") { away.extend(minutes: 30) }.help("30 minutes more").accessibilityLabel("30 minutes more") }
+                if away.plan.blackScreen { Button("Leave now") { away.leave() }.help("The screen goes black now. After that, any touch locks your Mac.") }
                 Button { away.end() } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
-                    .help("Turn off away mode").accessibilityLabel("Turn off away mode")
+                    .help("Let your Mac sleep as usual").accessibilityLabel("Stop staying awake")
             }
             .modifier(AwayChip())
         } else if let ended = away.ended, ended != seen, ended.why.isNews {
             HStack(spacing: 6) {
-                Text("Away mode ended at \(ended.at.formatted(date: .omitted, time: .shortened)) because \(ended.why.text).\(ended.locked ? " Your Mac was locked then, so \(AppName.current) couldn't use your apps." : "")")
+                Text("Stay awake ended at \(ended.at.formatted(date: .omitted, time: .shortened)) because \(ended.why.text).\(ended.locked ? " Your Mac was locked then, so \(AppName.current) couldn't use your apps." : "")")
                 Button { seen = ended } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }.help("Clear").accessibilityLabel("Clear")
             }
             .modifier(AwayChip())
@@ -155,5 +219,5 @@ private struct AwayChip: ViewModifier {
 
 extension Away.Reason {
     /// Endings the user didn't cause themselves.
-    var isNews: Bool { switch self { case .turnedOff, .opened, .touched, .locked: false; default: true } }
+    var isNews: Bool { switch self { case .turnedOff, .opened, .closed, .touched, .locked: false; default: true } }
 }

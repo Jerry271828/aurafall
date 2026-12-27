@@ -95,6 +95,9 @@ enum Tools {
             "surface": prop("string", "chatgpt-desktop, claude-desktop or harness-desktop"),
             "title": prop("string", "a short task label in the user's language with no private details"),
         ], required: ["surface", "title"]),
+        tool("stay_awake", "Keep the Mac and its screen on for a while, instead of a caffeinate command. It can't keep it running with the lid closed: for that the user says \"keep my Mac awake with the lid closed\" themselves.", [
+            "minutes": prop("number", "for how long from now; 0 lets the Mac sleep as usual again"),
+        ], required: ["minutes"]),
         tool("agent_results", "Get what the background agents have produced.", ["wait_seconds": prop("number", "wait up to this long for running agents, 0–300 (default 0)"), "ids": ["type": "array", "items": ["type": "integer"], "description": "Only these job numbers"], "first": prop("boolean", "Return as soon as any selected job finishes, then continue with its result")]),
         tool("ask_sentient", "Hand a task to the user's Sentient OS app by typing it into its Sidekick.", ["task": prop("string", "")], required: ["task"]),
         tool("confirm_action", "REQUIRED before sending any message/email/post, submitting payments or purchases, or permanently deleting anything. Pauses for a few seconds so the user can review and cancel. Returns 'approved' or 'cancelled'.", ["description": prop("string", "What you are about to do, e.g. 'Send email to Alex'")], required: ["description"]),
@@ -252,6 +255,13 @@ enum Tools {
             let phone = PhoneLink.shared.origin
             try await ChatWatch.shared.arm(surface, title: string(a, "title"), phone: phone, language: PhoneLink.shared.language)
             return ToolResult(text: "Tracking armed. Send the message once. Only a response the app can verify will be announced as finished.")
+        case "stay_awake":
+            guard let minutes = double(a["minutes"]), minutes >= 0, minutes <= Double(StayAwakeRequest.longest) else { throw ToolError.invalid("minutes has to be from 0 to \(StayAwakeRequest.longest)") }
+            let away = Away.shared, isChinese = PhoneLink.shared.language.isChinese
+            if minutes < 1 { return ToolResult(text: try StayAwakeRequest(kind: .off, inChinese: isChinese).carryOut()) }
+            // What the user chose for one that is on stays. Otherwise neither the lid nor a black screen: only the user can leave their Mac on with nobody there.
+            try away.start(Away.Plan(minutes: Int(minutes), withLidClosed: away.isOn && away.plan.withLidClosed, blackScreen: away.isOn && away.plan.blackScreen))
+            return ToolResult(text: StayAwakeRequest.describe(away, inChinese: isChinese))
         case "agent_results":
             session.phase = .acting("Waiting for agents")
             return ToolResult(text: await AgentJobs.shared.results(waitingUpTo: min(300, max(0, double(a["wait_seconds"]) ?? 0)), ids: (a["ids"] as? [Int]).map { Set($0) }, first: a["first"] as? Bool == true))

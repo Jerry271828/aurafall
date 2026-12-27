@@ -87,7 +87,7 @@ final class AwayWatchdog {
         let last = lastWord(silence: silence)
         close(STDIN_FILENO)   // an app that only hung now finds out that it needs a new watchdog
         var mac = AwayHardware.real
-        mac.holdAwake = { _ in AwayCalls.letSleepWhenClosed() }   // whatever is written down: the note may not have been saved before a crash
+        mac.hold = { _ in AwayCalls.letSleepWhenClosed() }   // whatever is written down: the note may not have been saved before a crash
         makeSafe(after: last, mac, heldSince: { AwayCalls.heldSince }, wait: Thread.sleep(forTimeInterval:))
         exit(0)
     }
@@ -124,7 +124,7 @@ final class AwayWatchdog {
         for _ in 0..<releaseTries {
             if ![0, session].contains(heldSince()) { return }   // away mode is on again
             if let level = owed, mac.setBrightness(level) { owed = nil }
-            if mac.holdAwake(false) {
+            if mac.hold(.off) {
                 if isClosed() { mac.sleepMac() }
                 if owed == nil { return }
             }

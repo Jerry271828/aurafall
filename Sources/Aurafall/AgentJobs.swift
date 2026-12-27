@@ -142,7 +142,7 @@ final class AgentJobs: ObservableObject {
     private var nextID = 1
     private var monitor: Task<Void, Never>?
     private var completed: [(alert: AgentAlert, phone: UUID?)] = []
-    private static let checkInterval: Duration = .seconds(10)
+    private static let checkInterval: Duration = .seconds(5)
 
     var running: [AgentJob] { jobs.filter { $0.state == .running } }
 

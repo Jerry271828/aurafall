@@ -41,6 +41,6 @@ extension SharedAgentTests {
         let prompt = AppName.put(in: Agent.systemPrompt)
         #expect(prompt.hasPrefix("You are Jarvis, a computer-use assistant") && !prompt.contains("Aurafall"))
         // A sentence that already has the new name is still translated.
-        #expect(Language.zh.own("Away mode is on. Close the lid when you go. Your Mac stays unlocked for Jarvis until someone touches it.").hasPrefix("离开模式已开启"))
+        #expect(Language.zh.own("Your Mac is locked, so Jarvis can't use your apps. Sign in on it first, then try again.").hasPrefix("Mac 已锁定，Jarvis"))
     }
 }

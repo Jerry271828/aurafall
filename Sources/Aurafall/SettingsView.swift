@@ -11,7 +11,7 @@ struct SettingsView: View {
             TeachingSettings().tabItem { Label("Teach", systemImage: "graduationcap") }
             AppearanceSettings().tabItem { Label("Appearance", systemImage: "paintpalette") }
             PhoneSettings().tabItem { Label("Phone", systemImage: "iphone") }
-            AwaySettings().tabItem { Label("Away", systemImage: "figure.walk") }
+            StayAwakeSettings().tabItem { Label("Stay awake", systemImage: "cup.and.saucer") }
             PermissionsView().padding().tabItem { Label("Permissions", systemImage: "lock.shield") }
             UsageView().tabItem { Label("Usage", systemImage: "chart.bar") }
         }

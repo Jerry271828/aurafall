@@ -481,7 +481,7 @@ final class PhoneLink: ObservableObject {
         if !isMine, question != nil || waiting != nil { label = "Waiting for an answer at the Mac" }
         let own = phones.language(of: phone), shown = question ?? waiting?["what"] as? String ?? text.map(own.own)
         func mine(_ value: Any?) -> Any { isMine ? value ?? NSNull() : NSNull() }
-        var state: [String: Any] = ["phase": phase, "label": own.own(label), "lang": mine(shown.map { Language.of($0, expecting: own).rawValue }), "heard": mine(heard), "reply": mine(text.map(own.own)), "question": mine(question), "confirm": mine(waiting), "speech": mine(reply?.speech), "away": Away.shared.isOn, "auto": true]
+        var state: [String: Any] = ["phase": phase, "label": own.own(label), "lang": mine(shown.map { Language.of($0, expecting: own).rawValue }), "heard": mine(heard), "reply": mine(text.map(own.own)), "question": mine(question), "confirm": mine(waiting), "speech": mine(reply?.speech), "away": Away.shared.isAway, "auto": true]
         if let alerts = agentAlerts[phone], !alerts.isEmpty {
             state["agentAlerts"] = alerts.map { $0.json(AgentJobs.shared.ongoing(for: phone)) }
             state["agentAlertsReady"] = session.canAnnounceAgentAlert

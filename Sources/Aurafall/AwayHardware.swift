@@ -1,9 +1,10 @@
 import AppKit
 import IOKit.ps
 import IOKit.pwr_mgt
+import notify
 import SwiftUI
 
-/// Everything away mode asks of the Mac, so tests can play the Mac.
+/// Everything staying awake asks of the Mac, so tests can play the Mac.
 struct AwayHardware {
     var lidClosed: () -> Bool
     /// A charger and a real external display: macOS itself keeps running with the lid closed.
@@ -11,14 +12,14 @@ struct AwayHardware {
     var hasScreen: () -> Bool
     var isLocked: () -> Bool
     var power: () -> (percent: Int?, charger: Bool)
-    var heat: () -> ProcessInfo.ThermalState
+    var heat: () -> Away.Heat
     /// Why locking or noticing a touch can't work here, or nil.
     var cannotLock: () -> String?
-    /// Starts telling about events, with or without touches and ticks; returns what went wrong, or nil.
-    var listen: (_ all: Bool, @escaping (Away.Event) -> Void) -> String?
+    /// Starts telling about events; returns what went wrong, or nil.
+    var listen: (Away.Attention, @escaping (Away.Event) -> Void) -> String?
     var stopListening: () -> Void
     /// False if macOS refused, or if letting go has to wait because the Mac is docked.
-    var holdAwake: (Bool) -> Bool
+    var hold: (Away.Hold) -> Bool
     /// Tells the watchdog how things stand; nil sends it home.
     var watchdog: (AwayWatchdog.Word?) -> Bool
     var brightness: () -> Float?
@@ -40,12 +41,12 @@ extension AwayHardware {
         let senses = AwaySenses(), covers = AwayCovers(), watchdog = AwayWatchdog(), hold = AwakeHold(), standIn = StandInScreen()
         return AwayHardware(
             lidClosed: AwayCalls.lidClosed, docked: AwayCalls.docked, hasScreen: AwayCalls.hasScreen, isLocked: AwayCalls.isLocked,
-            power: AwayCalls.power, heat: { ProcessInfo.processInfo.thermalState },
+            power: AwayCalls.power, heat: AwayCalls.heat,
             cannotLock: {
-                if !Permissions.accessibility { return "Away mode needs Accessibility, so it notices when someone touches your Mac. Allow it in Settings › Permissions." }
-                return AwayCalls.lockScreen == nil ? "This version of macOS doesn't let \(AppName.current) lock the screen, so away mode isn't safe here." : nil
+                if !Permissions.accessibility { return "\(AppName.current) needs Accessibility for this, so it notices when someone touches your Mac. Allow it in Settings › Permissions." }
+                return AwayCalls.lockScreen == nil ? "This version of macOS doesn't let \(AppName.current) lock the screen, so staying on with the lid closed or a black screen isn't safe here." : nil
             },
-            listen: senses.start, stopListening: senses.stop, holdAwake: hold.set, watchdog: watchdog.tell,
+            listen: senses.start, stopListening: senses.stop, hold: hold.set, watchdog: watchdog.tell,
             brightness: AwayCalls.brightness, setBrightness: AwayCalls.setBrightness, cover: covers.show, standInScreen: standIn.set,
             lock: AwayCalls.lock, sleepDisplay: AwayCalls.sleepDisplay, sleepMac: AwayCalls.sleepMac,
             handOver: { Voice.shared.stop(); PhoneLink.shared.takeOver() }, stopWork: { if !Session.shared.isFree || Agent.shared.isAtWork { Session.shared.stop() } },
@@ -99,6 +100,32 @@ enum AwayCalls {
         let battery = sources.lazy.compactMap { IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any] }
             .first { $0[kIOPSTypeKey] as? String == kIOPSInternalBatteryType }
         return (battery?[kIOPSCurrentCapacityKey] as? Int, charger)
+    }
+
+    // MARK: Heat
+
+    private static let pressure: Int32? = {
+        var token: Int32 = 0
+        return notify_register_check("com.apple.system.thermalpressurelevel", &token) == NOTIFY_STATUS_OK ? token : nil
+    }()
+
+    static func heat() -> Away.Heat {
+        var level: UInt64 = 0
+        let isKnown = pressure.map { notify_get_state($0, &level) == NOTIFY_STATUS_OK && level <= 4 } ?? false
+        let blurred = switch ProcessInfo.processInfo.thermalState { case .nominal: 0; case .fair: 1; case .serious: 3; case .critical: 4; @unknown default: 0 }
+        return Away.Heat(level: max(isKnown ? Int(level) : 0, blurred), battery: batteryHeat())
+    }
+
+    /// Which part of the battery says it, and where in it, depends on the version of macOS. In hundredths of a degree.
+    private static func batteryHeat() -> Double? {
+        for name in ["AppleSmartBattery", "AppleSmartBatteryPack"] {
+            let battery = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(name))
+            guard battery != 0 else { continue }
+            defer { IOObjectRelease(battery) }
+            func read(_ key: String) -> Any? { IORegistryEntryCreateCFProperty(battery, key as CFString, nil, 0)?.takeRetainedValue() }
+            if let hundredths = read("Temperature") as? Int ?? (read("BatteryData") as? [String: Any])?["Temperature"] as? Int, (100...10_000).contains(hundredths) { return Double(hundredths) / 100 }
+        }
+        return nil
     }
 
     // MARK: Lock
@@ -167,12 +194,14 @@ enum AwayCalls {
 final class AwakeHold {
     private var activity: NSObjectProtocol?
 
-    func set(_ on: Bool) -> Bool {
-        if on {
+    func set(_ hold: Away.Hold) -> Bool {
+        if hold != .off {
             if activity == nil {
-                activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled, .idleDisplaySleepDisabled], reason: "\(AppName.current) away mode")
-                AwayCalls.heldSince = Date().timeIntervalSince1970
+                activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled, .idleDisplaySleepDisabled], reason: "\(AppName.current) stay awake")
             }
+            // macOS takes back the rest by itself when the app ends, but not the lid switch, so only that is written down.
+            if hold == .lidOpen { return AwayCalls.heldSince == 0 || AwayCalls.letSleepWhenClosed() || AwayCalls.docked() }
+            if AwayCalls.heldSince == 0 { AwayCalls.heldSince = Date().timeIntervalSince1970 }
             return AwayCalls.setAwakeWhenClosed(true)
         }
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
@@ -191,20 +220,20 @@ final class AwaySenses {
     private static let tickEvery: TimeInterval = 1   // while displays change, macOS can clear the lid switch without any event
     private static let lidMessage: UInt32 = 0xE003_4100   // kIOPMMessageClamshellStateChange, a macro Swift can't import
 
-    func start(all: Bool, _ tell: @escaping (Away.Event) -> Void) -> String? {
+    func start(_ attention: Away.Attention, _ tell: @escaping (Away.Event) -> Void) -> String? {
         stop()
         self.tell = tell
         let me = Unmanaged.passUnretained(self).toOpaque()   // `Away.shared` keeps this object for as long as the app runs
-        guard listenToLid(me) else { return "Couldn't watch the lid, so away mode isn't safe here." }
-        guard let power = IOPSNotificationCreateRunLoopSource({ AwaySenses.from($0).tell?(.power) }, me)?.takeRetainedValue() else { return "Couldn't watch the charger, so away mode isn't safe here." }
+        guard listenToLid(me) else { return "Couldn't watch the lid, so this isn't safe here." }
+        guard let power = IOPSNotificationCreateRunLoopSource({ AwaySenses.from($0).tell?(.power) }, me)?.takeRetainedValue() else { return "Couldn't watch the charger, so this isn't safe here." }
         add(power)
         let workspace = NSWorkspace.shared.notificationCenter
         observe(NotificationCenter.default, NSApplication.didChangeScreenParametersNotification, .displays)
         observe(DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsLocked"), .locked)
         observe(workspace, NSWorkspace.willSleepNotification, .slept)
         observe(workspace, NSWorkspace.didWakeNotification, .slept)
-        guard all else { return nil }
-        guard listenToTouches(me) else { return "Couldn't watch for touches. Allow \(AppName.current) under Accessibility in System Settings, then try again." }
+        if attention == .little { return nil }
+        guard attention == .time || listenToTouches(me) else { return "Couldn't watch for touches. Allow \(AppName.current) under Accessibility in System Settings, then try again." }
         let timer = Timer(timeInterval: Self.tickEvery, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tell?(.tick) } }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer

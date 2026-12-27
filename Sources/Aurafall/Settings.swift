@@ -66,7 +66,10 @@ final class AppSettings: ObservableObject {
     @AppStorage("memory", store: .app) var memory = ""                            // notes the agent saved via `remember`
     @AppStorage("barAnchor", store: .app) var barAnchor = "center"               // left | center | right (top of screen)
     @AppStorage("shortcut", store: .app) var shortcutRaw = ShortcutPreset.controlSpace.rawValue
-    @AppStorage("awayHours", store: .app) var awayHours: Double = 12
+    @AppStorage("awayHours", store: .app) var awayHours: Double = 12          // for "turn on away mode"
+    @AppStorage("awakeMinutes", store: .app) var awakeMinutes = 120             // 0: no limit
+    @AppStorage("awakeWithLidClosed", store: .app) var awakeWithLidClosed = false
+    @AppStorage("awakeBlackScreen", store: .app) var awakeBlackScreen = false
     @AppStorage("awayBattery", store: .app) var awayBattery = 20
     @AppStorage("usageWeekStart", store: .app) var usageWeekStart: Double = 0
     @AppStorage("usageWeekSeconds", store: .app) var usageWeekSeconds: Double = 0
