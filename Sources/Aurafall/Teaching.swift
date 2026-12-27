@@ -200,8 +200,8 @@ final class Teaching: ObservableObject {
         try p.run()
         let limit = Task { try await Task.sleep(for: .seconds(120)); if p.isRunning { p.terminate() } }
         defer { limit.cancel() }
-        let (reply, detail) = try await withTaskCancellationHandler {
-            try await AgentJobs.collect(p, Data(prompt.utf8), input, output, errors)
+        let (reply, detail) = await withTaskCancellationHandler {
+            await AgentJobs.collect(p, Data(prompt.utf8), input, output, errors)
         } onCancel: {
             if p.isRunning { p.terminate() }
         }

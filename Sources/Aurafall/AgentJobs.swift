@@ -162,12 +162,8 @@ final class AgentJobs: ObservableObject {
         monitorIfNeeded()
         let task = Data(job.task.utf8)
         Task {
-            do {
-                let (out, detail) = try await Self.collect(p, task, input, output, errors)
-                finish(id, ok: p.terminationStatus == 0, output: out, errors: detail)
-            } catch {
-                finish(id, ok: false, output: "", errors: error.localizedDescription)
-            }
+            let (out, detail) = await Self.collect(p, task, input, output, errors)
+            finish(id, ok: p.terminationStatus == 0, output: out, errors: detail)
         }
         timeouts[id] = Task {
             try? await Task.sleep(for: Self.timeout)
@@ -178,22 +174,16 @@ final class AgentJobs: ObservableObject {
     }
 
     /// Drain both pipes while writing the prompt. A child can fill either before reading stdin.
-    nonisolated static func collect(_ process: Process, _ prompt: Data, _ input: Pipe, _ output: Pipe, _ errors: Pipe) async throws -> (String, String) {
+    nonisolated static func collect(_ process: Process, _ prompt: Data, _ input: Pipe, _ output: Pipe, _ errors: Pipe) async -> (String, String) {
         async let stdout = readAll(output)
         async let stderr = readAll(errors)
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             DispatchQueue.global().async {
-                let writer = input.fileHandleForWriting
-                do {
-                    try writer.write(contentsOf: prompt)
-                    try writer.close()
-                    process.waitUntilExit()
-                    done.resume()
-                } catch {
-                    try? writer.close()
-                    if process.isRunning { process.terminate() }
-                    done.resume(throwing: error)
-                }
+                // An agent that has stopped already takes no prompt. What it printed says why it stopped.
+                try? input.fileHandleForWriting.write(contentsOf: prompt)
+                try? input.fileHandleForWriting.close()
+                process.waitUntilExit()
+                done.resume()
             }
         }
         return await (stdout, stderr)
