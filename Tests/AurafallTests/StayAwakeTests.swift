@@ -39,7 +39,7 @@ import Testing
 /// Draws the settings page into a file, to look at. Opt-in: AURAFALL_DRAW=/tmp swift test --filter drawsStayAwake
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_DRAW"] != nil)) func drawsStayAwake() throws {
     let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["AURAFALL_DRAW"]!)
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 720), styleMask: [.titled], backing: .buffered, defer: false)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = NSHostingView(rootView: StayAwakeSettings().environmentObject(AppSettings.shared).tint(Brand.coral))
     window.layoutIfNeeded()

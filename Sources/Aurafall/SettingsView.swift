@@ -6,16 +6,18 @@ import SwiftUI
 struct SettingsView: View {
     var body: some View {
         TabView {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
-            VoiceCheckSettings().tabItem { Label("My voice", systemImage: "person.wave.2") }
-            TeachingSettings().tabItem { Label("Teach", systemImage: "graduationcap") }
-            AppearanceSettings().tabItem { Label("Appearance", systemImage: "paintpalette") }
-            PhoneSettings().tabItem { Label("Phone", systemImage: "iphone") }
-            StayAwakeSettings().tabItem { Label("Stay awake", systemImage: "cup.and.saucer") }
-            PermissionsView().padding().tabItem { Label("Permissions", systemImage: "lock.shield") }
-            UsageView().tabItem { Label("Usage", systemImage: "chart.bar") }
+            Tab("General", systemImage: "gearshape") { GeneralSettings() }
+            Tab("My voice", systemImage: "person.wave.2") { VoiceCheckSettings() }
+            Tab("Teach", systemImage: "graduationcap") { TeachingSettings() }
+            Tab("Appearance", systemImage: "paintpalette") { AppearanceSettings() }
+            Tab("Phone", systemImage: "iphone") { PhoneSettings() }
+            Tab("Stay awake", systemImage: "cup.and.saucer") { StayAwakeSettings() }
+            Tab("Permissions", systemImage: "lock.shield") { ScrollView { PermissionsView().padding(20) }.settingsPage("Permissions") }
+            Tab("Usage", systemImage: "chart.bar") { UsageView() }
         }
-        .frame(width: 520, height: 460)
+        .tabViewStyle(.sidebarAdaptable)
+        .frame(width: 680, height: 480)
+        .containerBackground(.thinMaterial, for: .window)
     }
 }
 
@@ -24,64 +26,69 @@ struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            Picker("Shortcut", selection: $settings.shortcutRaw) {
-                ForEach(ShortcutPreset.allCases) { Text($0.rawValue).tag($0.rawValue) }
+            Section {
+                Picker("Shortcut", selection: $settings.shortcutRaw) {
+                    ForEach(ShortcutPreset.allCases) { Text($0.rawValue).tag($0.rawValue) }
+                }
+                .onChange(of: settings.shortcutRaw) { _, _ in Hotkey.shared.register(settings.shortcut) }
+                LoginItem()
             }
-            .onChange(of: settings.shortcutRaw) { _, _ in Hotkey.shared.register(settings.shortcut) }
-            ServiceSettings()
-            if settings.provider == .claude {
-                Picker("Model", selection: $settings.speedTierRaw) {
-                    ForEach(SpeedTier.allCases) { Text("\($0.rawValue) (\($0.model))").tag($0.rawValue) }
+            Section("AI") {
+                ServiceSettings()
+                if settings.provider == .claude {
+                    Picker("Model", selection: $settings.speedTierRaw) {
+                        ForEach(SpeedTier.allCases) { Text("\($0.rawValue) (\($0.model))").tag($0.rawValue) }
+                    }
                 }
             }
-            Picker("Action speed", selection: $settings.actionSpeedRaw) {
-                ForEach(ActionSpeed.allCases) { Text($0.rawValue).tag($0.rawValue) }
+            Section("Control") {
+                Picker("Action speed", selection: $settings.actionSpeedRaw) {
+                    ForEach(ActionSpeed.allCases) { Text($0.rawValue).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+                LabeledContent("Mouse speed") {
+                    HStack { Image(systemName: "tortoise"); Slider(value: $settings.mouseSpeed, in: 0...1); Image(systemName: "hare") }
+                }
+                LabeledContent("Pause before sending or deleting") { Stepper("\(Int(settings.confirmSeconds)) s", value: $settings.confirmSeconds, in: 2...15) }
+                Toggle("Keep a recent screen frame during tasks", isOn: $settings.liveFrames)
+                    .onChange(of: settings.liveFrames) { _, on in if !on { ScreenCapture.shared.stopStream() } }
             }
-            .pickerStyle(.segmented)
-            Toggle("Keep a recent screen frame during tasks", isOn: $settings.liveFrames)
-                .onChange(of: settings.liveFrames) { _, on in if !on { ScreenCapture.shared.stopStream() } }
-            LabeledContent("Mouse speed") {
-                HStack { Image(systemName: "tortoise"); Slider(value: $settings.mouseSpeed, in: 0...1); Image(systemName: "hare") }
-            }
-            LabeledContent("Review pause") {
-                Stepper("\(Int(settings.confirmSeconds)) s before sending or deleting", value: $settings.confirmSeconds, in: 2...15)
-            }
-            Toggle("Send voice requests automatically when I pause", isOn: $settings.voiceAutoSend)
-            LoginItem()
-            Section("Wake by name") {
+            Section {
+                Toggle("Send when I stop talking", isOn: $settings.voiceAutoSend)
                 Toggle("Listen for its name", isOn: $settings.wakeByName)
-                TextField("Name", text: $settings.wakeName, prompt: Text(WakeName.standard)).disabled(!settings.wakeByName)
-                Text("Say “Hi \(settings.wakeName.isEmpty ? WakeName.standard : settings.wakeName)” to open the bar and talk, and “bye” to put it away. The microphone stays on, so macOS shows its orange dot. Until it hears the name, nothing leaves this Mac or is kept.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .onChange(of: settings.wakeByName) { Voice.shared.updateStandby() }
+                if settings.wakeByName { TextField("Name", text: $settings.wakeName, prompt: Text(WakeName.standard)) }
+            } header: { Text("Voice") } footer: {
+                Hint("“Hi \(settings.wakeName.isEmpty ? WakeName.standard : settings.wakeName)” opens the bar, “bye” closes it.",
+                     more: "The microphone stays on, so macOS shows its orange dot. Until it hears the name, nothing leaves this Mac or is kept.")
             }
-            .onChange(of: settings.wakeByName) { Voice.shared.updateStandby() }
-            LiveGuideSettings()
             SpeechSettings()
-            Section("Custom instructions") {
-                TextEditor(text: $settings.customInstructions)
-                    .font(.system(size: 12))
-                    .frame(height: 80)
-                Text("Remembered across sessions, e.g. “Use Google Docs instead of Word.” Applies to the next session.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            LiveGuideSettings()
+            Section {
+                TextEditor(text: $settings.customInstructions).font(.system(size: 12)).scrollContentBackground(.hidden).frame(height: 64).accessibilityLabel("Custom instructions")
+            } header: { Text("Custom instructions") } footer: { Hint("Like “Use Google Docs instead of Word.” Counts from the next session on.") }
             Section("Memory") {
-                Text(settings.memory.isEmpty ? "Nothing remembered yet." : settings.memory)
-                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                if Routine.count > 0 {
-                    Text("Requests it can repeat instantly: \(Routine.count)").font(.caption).foregroundStyle(.secondary)
+                if settings.memory.isEmpty { Text("Nothing remembered yet.").foregroundStyle(.secondary) } else {
+                    DisclosureGroup("What it remembers") { Text(settings.memory).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
                 }
-                Button("Reset \(AppName.current)'s memory", role: .destructive) { settings.memory = ""; Routine.forgetAll() }
-                    .disabled(settings.memory.isEmpty && Routine.count == 0)
-                Button("Forget recent conversation") { Agent.clearHistory(); Agent.shared.interrupt(); Agent.shared.prewarm() }
+                if Routine.count > 0 { LabeledContent("Requests it repeats instantly", value: "\(Routine.count)") }
+                HStack {
+                    Button("Forget recent conversation") { Agent.clearHistory(); Agent.shared.interrupt(); Agent.shared.prewarm() }
+                    Spacer()
+                    Button("Reset memory", role: .destructive) { settings.memory = ""; Routine.forgetAll() }
+                        .disabled(settings.memory.isEmpty && Routine.count == 0)
+                }
             }
-            Section("Claude Code") {
-                TextField("claude CLI path", text: $settings.claudePath, prompt: Text(ClaudeLocator.find() ?? "/path/to/claude"))
-                Text("\(AppName.current) runs your local Claude Code, on your Claude account unless you chose another AI service above.")
-                    .font(.caption).foregroundStyle(.secondary)
+            Section {
+                TextField("Path", text: $settings.claudePath, prompt: Text(ClaudeLocator.find() ?? "/path/to/claude"))
+            } header: { Text("Claude Code") } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Hint("Runs on your own Claude account, unless you chose another AI.")
+                    if AppName.isRenamed { Hint("Based on Aurafall by Eunchan (Daniel) Hwang, MIT License") }
+                }
             }
-            if AppName.isRenamed { Text("Based on Aurafall by Eunchan (Daniel) Hwang, MIT License").font(.caption).foregroundStyle(.secondary) }
         }
-        .formStyle(.grouped)
+        .settingsPage("General")
     }
 }
 
@@ -94,7 +101,7 @@ struct ServiceSettings: View {
     @State private var problem: String?
 
     var body: some View {
-        Picker("AI", selection: $settings.providerRaw) {
+        Picker("Service", selection: $settings.providerRaw) {
             ForEach(Provider.allCases) { Text($0.rawValue).tag($0.rawValue) }
         }
         .onChange(of: settings.providerRaw) { refresh(); Agent.shared.restartWhenIdle() }
@@ -111,7 +118,7 @@ struct ServiceSettings: View {
                 Button(key.isEmpty && hasKey ? "Remove" : "Save", action: save).disabled(!canSave)
             }
             if canMoveKey, key.isEmpty, let service = settings.service, let legacy = service.legacyKey {
-                Text("An older key was saved for \(legacy.account). Move it only if it belongs to \(service.url.absoluteString).").font(.caption)
+                Hint("An older key was saved for \(legacy.account). Move it only if it belongs to \(service.url.absoluteString).")
                 Button("Move saved key to this address") {
                     do {
                         try legacy.move(to: service.keyAccount)
@@ -120,14 +127,14 @@ struct ServiceSettings: View {
                 }
             }
             if let page = settings.provider.preset.flatMap({ URL(string: $0.keyPage) }) { Link("Get a key", destination: page).font(.caption) }
-            Text(problem ?? note).font(.caption).foregroundStyle(problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+            if let problem { Text(problem).font(.caption).foregroundStyle(.red) } else { note }
         }
     }
 
-    private var note: String {
-        guard let service = settings.service else { return "Needs a model that can see pictures, and an Anthropic-compatible HTTPS base URL without credentials, query or fragment. HTTP works on this Mac." }
-        if service.isLocal { return "Pictures of your screen go to \(service.model) on this Mac." }
-        return "Pictures of your screen and what you ask go to \(service.url.host() ?? ""), and they bill you, not Claude. The key is kept in your Keychain."
+    private var note: Hint {
+        guard let service = settings.service else { return Hint("Needs a model that sees pictures.", more: "The address has to be an Anthropic-compatible HTTPS base URL without credentials, query or fragment. HTTP works on this Mac.") }
+        if service.isLocal { return Hint("Pictures of your screen go to \(service.model) on this Mac.") }
+        return Hint("Your requests and pictures of your screen go to \(service.url.host() ?? ""), which bills you.", more: "Claude doesn't bill you for these. The key is kept in your Keychain.")
     }
 
     private func checkKeys() {
@@ -175,14 +182,13 @@ struct SpeechSettings: View {
                 ForEach(voices, id: \.identifier) { Text(Speaker.label($0)).tag($0.identifier) }
             }
             .disabled(!settings.speakReplies)
-            Button("Hear a sample") { Speaker.shared.say("I replied to Sam and moved the meeting to three thirty.", here: true) }
+            Button("Play a sample") { Speaker.shared.say("I replied to Sam and moved the meeting to three thirty.", here: true) }
                 .disabled(!settings.speakReplies)
             if natural.state == .loading {
-                Text("Getting the natural voice ready. The first time downloads about 150 MB; until then replies use the Mac's voice.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Hint("Getting the natural voice (150 MB, once). Until then it's the Mac's voice.")
             } else if natural.state == .failed {
                 HStack {
-                    Text("Couldn't get the natural voice, so replies use the Mac's voice.").font(.caption).foregroundStyle(.secondary)
+                    Hint("Couldn't get the natural voice, so it's the Mac's voice.")
                     Button("Try again") { Speaker.shared.warmUp() }
                 }
             }
@@ -199,14 +205,15 @@ struct AppearanceSettings: View {
 
     var body: some View {
         Form {
-            row("Reply background", $settings.replyBackgroundHex)
-            row("Reply text", $settings.replyTextHex)
-            Section("Preview") {
-                ReplyCard(text: "Click the blue Share button in the top right.").padding(.vertical, 8)
+            Section("Replies") {
+                row("Background", $settings.replyBackgroundHex)
+                row("Text", $settings.replyTextHex)
             }
-            Text("You can also just ask: “make your text yellow on black.”").font(.caption).foregroundStyle(.secondary)
+            Section {
+                ReplyCard(text: "Click the blue Share button in the top right.").padding(.vertical, 8)
+            } header: { Text("Preview") } footer: { Hint("Or just ask: “make your text yellow on black.”") }
         }
-        .formStyle(.grouped)
+        .settingsPage("Appearance")
     }
 
     private func row(_ title: String, _ value: Binding<String>) -> some View {
@@ -231,16 +238,17 @@ struct UsageView: View {
     @EnvironmentObject var settings: AppSettings
     var body: some View {
         Form {
-            Section("This week") {
+            Section {
                 LabeledContent("Active time", value: Duration.seconds(settings.usageWeekSeconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .abbreviated)))
                 LabeledContent("Tokens", value: settings.usageWeekTokens.formatted())
                 LabeledContent("Equivalent API cost", value: settings.usageWeekCost.formatted(.currency(code: "USD")))
+            } header: { Text("This week") } footer: {
+                if settings.provider == .claude { Hint("Counts toward your Claude plan. Type /usage in Claude Code to see what's left.") } else {
+                    Hint("Claude only. What \(settings.provider == .other ? "your AI service" : settings.provider.rawValue) charges is on its website.")
+                }
             }
-            Text(settings.provider == .claude ? "Usage counts against your Claude plan's limits, shared with Claude Code. Check remaining limits with /usage in Claude Code."
-                 : "The cost is for Claude only. What \(settings.provider == .other ? "your AI service" : settings.provider.rawValue) charges is on its own website.")
-                .font(.caption).foregroundStyle(.secondary)
         }
-        .formStyle(.grouped)
+        .settingsPage("Usage")
     }
 }
 
@@ -251,15 +259,15 @@ struct PermissionsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            row("Screen Recording", "So \(AppName.current) can see your screen.", Permissions.screen,
+            row("Screen Recording", "To see your screen.", Permissions.screen,
                 request: { PermissionGuide.shared.start(.screen) }, pane: nil)
             row(Permissions.perAppControl ? "System & App Protection Override" : "Accessibility",
-                Permissions.someAppsOnly ? "On for some apps only, so \(AppName.current) can't use the rest." : "So \(AppName.current) can click and type for you.",
+                Permissions.someAppsOnly ? "On for some apps only. It can't use the rest." : "To click and type for you.",
                 Permissions.accessibility,
                 request: { PermissionGuide.shared.start(.accessibility) }, pane: nil)
-            row("Microphone & Speech (optional)", "Only needed for voice.", Permissions.voice,
+            row("Microphone & Speech (optional)", "To talk to it.", Permissions.voice,
                 request: { Task { _ = await Voice.requestAuthorization() } }, pane: "Privacy_Microphone")
-            row("Claude Code", "Your local `claude` CLI, signed in.", ClaudeLocator.find() != nil,
+            row("Claude Code", "Installed and signed in.", ClaudeLocator.find() != nil,
                 request: nil, pane: nil)
         }
         .id(tick)

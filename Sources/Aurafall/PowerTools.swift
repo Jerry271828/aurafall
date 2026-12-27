@@ -3,8 +3,8 @@ import AppKit
 /// Power-user tools: apps, windows, Dock, Spaces, menus, AX elements, and browsers.
 @MainActor
 enum PowerTools {
-    private static let appArg = prop("string", "App name or bundle id; default is the frontmost app")
-    private static let browserArg = prop("string", "safari | chrome | arc | edge | brave; default is the frontmost or first running browser")
+    private static let appArg = prop("string", "")   // both are explained once, in do_steps
+    private static let browserArg = prop("string", "")
     private static let tabArgs: [String: [String: Any]] = [
         "tab": prop("integer", "1-based tab number from browser_tabs"),
         "window": prop("integer", "1-based window number from browser_tabs, default 1 (front)"),

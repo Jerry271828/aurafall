@@ -181,6 +181,9 @@ def test_combine(tmp_path):
     spec, rows = combined([a, b])
     assert summary(spec, rows)["agents"]["a"]["passed"] == 1
     assert summary(spec, rows)["agents"]["b"]["missed"] == ["t"]
+    assert summary(spec, rows)["agents"]["a"]["cost"] is None
+    rows["t"]["a"]["cost"] = 0.25
+    assert summary(spec, rows)["agents"]["a"]["cost"] == 0.25
     with pytest.raises(ValueError):
         combined([a, a])
     (b / "config.json").write_text(json.dumps(dict(agents=["b"], tasks=["t"], seed=42)))

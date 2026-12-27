@@ -25,22 +25,28 @@ struct VoiceCheckSettings: View {
                     Text("People I add").tag(Who.people)
                 }
                 .pickerStyle(.segmented)
-                switch who.wrappedValue {
-                case .everyone: note("Anyone in the room can ask for something.")
-                case .me: note("Leaves out what other people say, even while you talk. “Stop” still works for everyone.")
-                case .people: note("Also listens to the people you add, and knows who says what. Everyone else is left out, but “stop” still works for them.")
-                }
                 if settings.onlyMyVoice { status }
+            } footer: {
+                switch who.wrappedValue {
+                case .everyone: Hint("Anyone in the room can ask.")
+                case .me: Hint("Ignores everyone else, except “stop”.", more: "What other people say is left out even while you talk.")
+                case .people: Hint("Knows who says what. Ignores everyone else, except “stop”.")
+                }
             }
             if settings.onlyMyVoice, check.state == .ready {
-                Section("Voices") {
+                Section {
                     if listening != nil { hearing } else { voices }
                     if let result { Label(result.text, systemImage: result.icon).fixedSize(horizontal: false, vertical: true) }
+                } header: { Text("Voices") } footer: {
+                    if listening == nil {
+                        Hint("Read aloud for 20 seconds, once per microphone.",
+                             more: "The voice stays on this Mac, with three seconds of its sound. A recording, an AI copy or a very similar voice can still get through.")
+                    }
                 }
             }
             UnlockSettings()
         }
-        .formStyle(.grouped)
+        .settingsPage("My voice")
         .onAppear { if settings.onlyMyVoice { Task { await check.load() } } }
         .onDisappear { listening?.cancel() }
     }
@@ -53,19 +59,16 @@ struct VoiceCheckSettings: View {
         }
     }
 
-    private func note(_ text: String) -> some View { Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-
     @ViewBuilder private var status: some View {
         switch check.state {
-        case .ready: if !check.isOn { note("Record your voice to start. Until then \(AppName.current) listens to everyone.") }
+        case .ready: if !check.isOn { Hint("Record your voice first. Until then it listens to everyone.", icon: "exclamationmark.circle") }
         case .failed:
             HStack {
-                note("Couldn't get ready, so \(AppName.current) listens to everyone.")
-                Spacer()
+                Hint("Couldn't get ready, so it listens to everyone.", icon: "exclamationmark.circle")
                 Button("Try again") { Task { await check.load() } }
             }
         case .idle, .loading:
-            HStack { ProgressView().controlSize(.small); note("Getting ready…") }
+            HStack { ProgressView().controlSize(.small); Hint("Getting ready…") }
         }
     }
 
@@ -77,19 +80,16 @@ struct VoiceCheckSettings: View {
             ForEach(check.guests, id: \.self) { row(for: $0) }
             HStack {
                 TextField("Add a person", text: $newName, prompt: Text("Name")).onSubmit(addPerson)
-                Button("Record", action: addPerson).disabled(VoiceCheck.name(from: newName) == nil)
+                Button("Record", systemImage: "mic", action: addPerson).disabled(VoiceCheck.name(from: newName) == nil)
             }
         }
-        HStack {
-            note("Takes about 20 seconds of reading aloud, once for each microphone you use. The voice stays on this Mac, with three seconds of its sound. A recording, an AI copy or a very similar voice can still get through.")
-            if check.isOn { Spacer(); Button("Try it") { listen(tryIt) } }
-        }
+        if check.isOn { LabeledContent("Does it know you?") { Button("Try it") { listen(tryIt) } } }
     }
 
     private func row(for guest: String?) -> some View {
         let known = check.profiles.filter { $0.guest == guest }, name = guest ?? "You"
         return LabeledContent {
-            Button(known.isEmpty ? "Record" : "Record again") { record(guest) }
+            Button(known.isEmpty ? "Record" : "Record again", systemImage: "mic") { record(guest) }
             if !known.isEmpty {
                 Button("Delete", systemImage: "trash", role: .destructive) { delete(guest) }
                     .labelStyle(.iconOnly).help("Delete this voice").accessibilityLabel("Delete the voice of \(name)")
@@ -98,7 +98,7 @@ struct VoiceCheckSettings: View {
             Text(name)
             if !known.isEmpty {
                 Text(known.map(\.microphone).joined(separator: ", "))
-                if known.allSatisfy({ $0.sample == nil }) { Text("Record again, so \(guest ?? "you") can be heard while others talk.").foregroundStyle(Brand.ember) }
+                if known.allSatisfy({ $0.sample == nil }) { Text("Record again for noisy rooms.").foregroundStyle(Brand.ember) }
             }
         }
     }
@@ -113,11 +113,11 @@ struct VoiceCheckSettings: View {
         switch step {
         case .reading, .learning:
             ProgressView(value: Double(reading.read), total: Double(reading.total)) {
-                Text(step == .learning ? "Getting to know the voice…" : "Read these aloud, with a short pause after each.").font(.caption)
+                Text(step == .learning ? "Getting to know the voice…" : "Read aloud. Pause after each.").font(.caption)
             }
             .animation(.default, value: reading.read)
             ReadAlongView(reading: reading)
-        case .trying: Text("Say anything for a few seconds, then pause.")
+        case .trying: Text("Say anything, then pause.")
         case nil: Text("Getting ready…")
         }
         HStack {
@@ -146,7 +146,7 @@ struct VoiceCheckSettings: View {
         case .owner: ("That's you.", "checkmark.circle")
         case .guest(let name): ("That's \(name).", "checkmark.circle")
         case .several(let people): ("That's \(people.map { $0 ?? "you" }.formatted(.list(type: .and))).", "checkmark.circle")
-        case .unsure, .someoneElse: ("That didn't sound like \(settings.alsoGuests && !check.guests.isEmpty ? "anyone I know" : "you"). If it should, record that voice again with this microphone.", "person.fill.xmark")
+        case .unsure, .someoneElse: ("That didn't sound like \(settings.alsoGuests && !check.guests.isEmpty ? "anyone I know" : "you"). If it was, record again.", "person.fill.xmark")
         case .off: ("Something went wrong. Please try again.", "exclamationmark.triangle")
         }
     }

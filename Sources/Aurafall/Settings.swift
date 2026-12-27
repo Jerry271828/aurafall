@@ -25,7 +25,7 @@ enum SpeedTier: String, CaseIterable, Identifiable {
 extension UserDefaults {
     /// Everything the app remembers. Each test run has its own: those running at the same time would change each other's.
     static let app = Bundle.main.bundleIdentifier != nil ? standard
-        : UserDefaults(suiteName: NSTemporaryDirectory() + "aurafall-\(ProcessInfo.processInfo.processIdentifier)")!
+        : UserDefaults(suiteName: NSTemporaryDirectory() + "aurafall-\(UUID())")!   // process numbers come round again, and with them the settings of an old run
 }
 
 @MainActor

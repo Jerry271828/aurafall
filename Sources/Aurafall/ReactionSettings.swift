@@ -8,10 +8,8 @@ struct ReactionSettings: View {
     @State private var isDeleting = false
 
     var body: some View {
-        Section("Your feedback") {
+        Section {
             Toggle("Learn from my reactions", isOn: $settings.logReactions).onChange(of: settings.logReactions) { log.applySetting() }
-            Text("Say what you think after a reply: “perfect”, “that's too much”, “no, I meant Chrome”, “不对”. \(AppName.current) remembers what follows from it for next time. What it learned goes to Claude with your requests. It never changes what \(AppName.current) asks you first. Feedback is encrypted and stays on this Mac for \(Int(ReactionLog.daysKept)) days, what was learned until you undo it. Requests without feedback are only counted.")
-                .font(.caption).foregroundStyle(.secondary)
             if let problem = log.problem { Text(problem).foregroundStyle(.red) }
             if let troubles = log.troubles { LabeledContent("Corrected, stopped or repeated", value: "\(troubles) of 100 requests") }
             if !log.entries.isEmpty || !log.lessons.isEmpty || log.problem != nil {
@@ -20,6 +18,9 @@ struct ReactionSettings: View {
                         Button("Forget", role: .destructive) { log.deleteAll(); log.applySetting() }
                     }
             }
+        } header: { Text("Your feedback") } footer: {
+            Hint("Say “perfect”, “too much” or “no, I meant Chrome” after a reply.",
+                 more: "\(AppName.current) remembers what follows from it, and what it learned goes to Claude with your requests. It never changes what \(AppName.current) asks you first. Feedback is encrypted and stays on this Mac for \(Int(ReactionLog.daysKept)) days, what was learned until you undo it. Requests without feedback are only counted.")
         }
         if settings.logReactions { lengthSection }
         let known = log.lessons.filter { !$0.isOff }
@@ -43,18 +44,19 @@ struct ReactionSettings: View {
     }
 
     private var lengthSection: some View {
-        Section("How long replies are") {
-            Toggle("Try other lengths and learn from what I say", isOn: $settings.learnReplyLength)
-            Text("About 1 in 10 replies is shorter or fuller than usual. “Too long”, “too short” and “perfect” teach it what you like; two clear words are enough to change it. If you tell it how long replies should be, it does that and tries nothing. It never changes what is done or when it asks first.")
-                .font(.caption).foregroundStyle(.secondary)
+        Section {
+            Toggle("Try other lengths", isOn: $settings.learnReplyLength)
             if settings.learnReplyLength, ReplyLength.shared.isTold {
-                Text("You have told it how long replies should be, so it follows that.").foregroundStyle(.secondary)
+                Hint("You have told it how long replies should be, so it follows that.")
             } else if settings.learnReplyLength {
                 ForEach(ReplyLength.Situation.allCases, id: \.self) { situation in
                     LabeledContent(situation == .task ? "After doing something" : "Answers to questions", value: Self.describe(situation))
                 }
                 Button("Start again") { ReplyLength.shared.startAgain() }.help("Forget what it learned about length. Your feedback stays in the list below")
             }
+        } header: { Text("How long replies are") } footer: {
+            Hint("Say “too long”, “too short” or “perfect”, and it learns what you like.",
+                 more: "About 1 in 10 replies is shorter or fuller than usual. Two clear words are enough to change it. If you tell it how long replies should be, it does that and tries nothing. It never changes what is done or when it asks first.")
         }
     }
 

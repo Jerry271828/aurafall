@@ -125,11 +125,9 @@ struct ChineseSettings: View {
     @EnvironmentObject var settings: AppSettings
 
     var body: some View {
-        Section("Chinese") {
+        Section {
             ChineseSetting(title: "Understand Chinese", isOn: $settings.understandChinese, speech: .shared)
-            Text("Your Mac can recognize Mandarin automatically when you press Talk on your phone. macOS downloads Apple’s Mandarin speech model the first time.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
+        } footer: { Hint("Recognizes Mandarin when you press Talk on your phone.", more: "macOS downloads Apple's Mandarin speech model the first time.") }
     }
 }
 

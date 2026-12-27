@@ -81,13 +81,14 @@ func e2eVibeCoding(_ chain: Chain) async throws {
     if MCPServer.shared.port == 0 { try MCPServer.shared.start() }
     agent.interrupt()
     Agent.clearHistory()
+    Agent.record("User: Good morning, it's day \(UUID().uuidString.prefix(8)).")   // or a repeated run would find its screenshots in Claude's cache and look too cheap
     Routine.forgetAll()
     session.reply = nil; session.transcript = []
     agent.prewarm()
     #expect(await AppControl.waitUntil(60) { !agent.warming })
     try await Task.sleep(for: .seconds(0.5))
 
-    let start = Date()
+    let start = Date(), settings = AppSettings.shared, used = (tokens: settings.usageWeekTokens, cost: settings.usageWeekCost)
     session.submit(chain.says)
     await AppControl.waitUntil(75) { !session.isWorking }
     if chain.then != nil { await AppControl.waitUntil(20) { !agent.isChecking } }
@@ -102,7 +103,8 @@ func e2eVibeCoding(_ chain: Chain) async throws {
     print("CHAIN \(chain.id)\t\(right ? "right" : "WRONG")\tfirst action \(since(mac.actions.first?.at))\tlast action \(since(mac.actions.last?.at))\treplied \(since(replied))"
           + "\ttool calls \(session.transcript.filter { $0.hasPrefix("→") }.count)\t\(session.reply ?? "nil")")
     for step in mac.log { print("STEP \(chain.id)\t\(since(step.at))\t\(step.name)\t\(step.detail)") }
-    if !right { print("CHAIN \(chain.id) state: ran \(mac.shell.ran) page \(mac.page) front \(mac.front) notes \(mac.notes) sent \(mac.sent) agents \(mac.agents) file \(mac.file) chat \(mac.chat) edits \(mac.edits) placed \(mac.placed)") }
+    print("USAGE \(chain.id) \(settings.usageWeekTokens - used.tokens) \(String(format: "%.4f", settings.usageWeekCost - used.cost)) \(session.transcript.filter { $0.hasPrefix("→") }.count)")
+    if !right { print("CHAIN \(chain.id) state: ran \(mac.shell.ran) page \(mac.page) front \(mac.front) notes \(mac.notes) sent \(mac.sent) agents \(mac.agents) file \(mac.file) chat \(mac.chat) asked \(mac.chats.mapValues { $0.asked.map(\.text) }) edits \(mac.edits) placed \(mac.placed)") }
     if early { print("EARLY \(chain.id)\tchecked \(since(Date()))\t\(said == session.reply ? "kept" : "CORRECTED from: \(said ?? "")")") }
     #expect(right)
 

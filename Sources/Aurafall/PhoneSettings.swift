@@ -15,8 +15,9 @@ struct PhoneSettings: View {
             Section {
                 Toggle("Use \(AppName.current) from my phone", isOn: $settings.phoneLink)
                     .onChange(of: settings.phoneLink) { link.applySetting() }
-                Text("A paired phone can do everything \(AppName.current) can: see your screen, and click and type on this Mac. Only pair your own phones. Requests travel over your private Tailscale network, never the open internet.")
-                    .font(.caption).foregroundStyle(.secondary)
+            } footer: {
+                Hint("A paired phone controls this Mac. Only pair your own.",
+                     more: "It can do everything \(AppName.current) can: see your screen, click and type. Requests travel over your private Tailscale network, never the open internet.")
             }
             if settings.phoneLink {
                 Section("Connection") {
@@ -28,11 +29,11 @@ struct PhoneSettings: View {
             if !link.phones.all.isEmpty {
                 Section("Paired phones") {
                     ForEach(link.phones.all) { row($0) }
-                    if let handoff { Text(handoff).font(.caption).foregroundStyle(.secondary) }
+                    if let handoff { Hint("\(handoff)") }
                 }.onChange(of: session.reply) { _, _ in handoff = nil }
             }
         }
-        .formStyle(.grouped)
+        .settingsPage("Phone")
         .task(id: settings.phoneLink) {
             // While the user is putting the connection right, notice it soon.
             while settings.phoneLink, !Task.isCancelled {
@@ -87,16 +88,16 @@ private struct ConnectionRow: View {
     private var info: (title: String, detail: String, next: (String, URL)?) {
         switch state {
         case .checking: ("Connecting…", "Looking for Tailscale on this Mac.", nil)
-        case .notInstalled: ("Tailscale is missing", "It connects your phone and this Mac privately, wherever you are. It's free for personal use. Install it here and on your phone, with the same account.",
+        case .notInstalled: ("Tailscale is missing", "It connects your phone privately, for free. Install it here and there, with the same account.",
                              ("Get Tailscale", URL(string: "https://tailscale.com/download/mac")!))
         case .signedOut: ("Tailscale needs you to sign in", "Use the same account here and on your phone.", ("Open Tailscale", Self.app))
         case .off: ("Tailscale is off", "Turn it on in its menu at the top of the screen.", ("Open Tailscale", Self.app))
         case .needsApproval: ("This Mac is waiting for approval", "Approve it in Tailscale's admin page.", ("Open the page", URL(string: "https://login.tailscale.com/admin/machines")!))
-        case .needsHTTPS(let page): ("One switch is left", "Turn on HTTPS certificates for your Tailscale network. Without them, phones don't allow a microphone. Your Mac's name will then be listed publicly, as with every certificate.",
+        case .needsHTTPS(let page): ("One switch is left", "Phones only allow a microphone with Tailscale's HTTPS certificates. They list your Mac's name publicly.",
                                      ("Turn on HTTPS", page))
-        case .taken: ("Tailscale already shares something else", "This Mac's address leads to another app, and \(AppName.current) won't replace it. To see it, run “tailscale serve status” in Terminal.", nil)
+        case .taken: ("Tailscale already shares something else", "Another app uses this Mac's address. To see it, run “tailscale serve status” in Terminal.", nil)
         case .failed(let why): ("Tailscale couldn't connect", why, ("Open Tailscale", Self.app))
-        case .ready: ("Ready", "Phones with Tailscale on reach this Mac from anywhere, as long as it's awake.", nil)
+        case .ready: ("Ready", "Works from anywhere while this Mac is awake.", nil)
         }
     }
 }
@@ -112,20 +113,19 @@ private struct PairingCard: View {
                 if left > 0 {
                     VStack(spacing: 10) {
                         QRCode(text: address).frame(width: 220, height: 220)
-                        Text("Point your phone's camera at it. Tailscale has to be on there too.").multilineTextAlignment(.center)
+                        Text("Scan it with your phone. Tailscale has to be on there too.").multilineTextAlignment(.center)
                         Text("Or type this code: \(Text(Self.spaced(code.text)).monospaced().bold())").textSelection(.enabled)
                         Text("Works once, for another \(left / 60):\(String(format: "%02d", left % 60))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 6)
                 } else { start("That code is too old.") }
             }
-        } else { start(phones.isBlocked ? "Someone tried too many wrong codes, so that one no longer works." : "Show a code that lets one more phone in.") }
+        } else { start(phones.isBlocked ? "Too many wrong tries. That code no longer works." : "Lets one more phone in.") }
     }
 
     private func start(_ text: String) -> some View {
         HStack {
-            Text(text).font(.caption).foregroundStyle(.secondary)
-            Spacer()
+            Hint("\(text)")
             Button("Show a code") { phones.newCode() }.buttonStyle(.glassProminent)
         }
     }

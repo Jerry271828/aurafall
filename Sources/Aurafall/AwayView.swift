@@ -38,7 +38,6 @@ struct StayAwakeSettings: View {
     var body: some View {
         Form {
             Section {
-                Text("Your Mac and its screen stay on, so nothing stops and it doesn't lock by itself.").foregroundStyle(.secondary)
                 Group {
                     Picker("For", selection: Binding(get: { isCustom || !Self.times.contains(settings.awakeMinutes) ? -1 : settings.awakeMinutes }, set: { choose($0) })) {
                         ForEach(Self.times, id: \.self) { Text($0 == 0 ? "No limit" : StayAwakeRequest.spoken($0, inChinese: false)).tag($0) }
@@ -55,14 +54,10 @@ struct StayAwakeSettings: View {
                             .multilineTextAlignment(.trailing)
                         }
                     }
-                    Toggle(isOn: $settings.awakeWithLidClosed) {
-                        Text("Keep running when I close the lid")
-                        Text("It locks when someone opens the lid. Don't put it in a bag like this, as it can overheat.")
-                    }
-                    Toggle(isOn: $settings.awakeBlackScreen) {
-                        Text("Black screen when I leave")
-                        Text("After \(Int(Away.walkedOff / 60)) minutes without a touch, or when you click Leave now. Then it locks as soon as someone touches it.")
-                    }
+                    Toggle("Keep running when I close the lid", isOn: $settings.awakeWithLidClosed)
+                    if settings.awakeWithLidClosed { Hint("Locks when the lid is opened. Don't put it in a bag, it can overheat.", icon: "exclamationmark.triangle") }
+                    Toggle("Black screen when I leave", isOn: $settings.awakeBlackScreen)
+                    if settings.awakeBlackScreen { Hint("Locks when touched.", more: "The screen goes black after \(Int(Away.walkedOff / 60)) minutes without a touch, or when you click Leave now.") }
                 }
                 .disabled(away.isOn)
                 HStack {
@@ -71,31 +66,31 @@ struct StayAwakeSettings: View {
                         Spacer()
                         if away.timeLeft != nil { Button("+30 min") { away.extend(minutes: 30) } }
                         if away.plan.blackScreen { Button("Leave now") { away.leave() }.help("The screen goes black now. After that, any touch locks your Mac.") }
-                        Button("Stop") { away.end() }.buttonStyle(.borderedProminent)
+                        Button("Stop") { away.end() }.buttonStyle(.glassProminent)
                     } else {
                         Spacer()
-                        Button("Start") { turnOn() }.buttonStyle(.borderedProminent).disabled(check.isRunning)
+                        Button("Start") { turnOn() }.buttonStyle(.glassProminent).disabled(check.isRunning)
                     }
                 }
                 .controlSize(.large)
                 if let problem, !away.isOn { Text(problem).font(.caption).foregroundStyle(.red) }
                 if let ended = away.ended, !away.isOn {
-                    Text("Last ended \(ended.at.formatted(date: .abbreviated, time: .shortened)) because \(ended.why.text).").font(.caption).foregroundStyle(.secondary)
+                    Hint("Last ended \(ended.at.formatted(date: .abbreviated, time: .shortened)) because \(ended.why.text).")
                 }
+            } footer: {
+                Hint("Your Mac and its screen stay on, so it doesn't lock by itself.",
+                     more: "Or say “keep my Mac awake for two hours” or “let my Mac sleep”, also from your phone. “Turn on away mode” is both switches together, so \(AppName.current) can keep working for your phone while you're out.")
             }
-            Section("Stops early") {
-                Picker("Without a charger, when the battery is at", selection: $settings.awayBattery) {
+            Section {
+                Picker("On battery, at", selection: $settings.awayBattery) {
                     ForEach([10, 20, 30, 50], id: \.self) { Text("\($0)%").tag($0) }
                 }
-                Text("Also when your Mac gets too hot, which happens sooner with the lid closed, and when you quit \(AppName.current).").font(.caption).foregroundStyle(.secondary)
+            } header: { Text("Stops early") } footer: {
+                Hint("Also when it gets too hot, or when you quit \(AppName.current).", more: "With the lid closed the heat stays in, so it stops sooner then.")
             }
-            Section("Say it") {
-                Text("“Keep my Mac awake for two hours”, “with the lid closed”, “let my Mac sleep”. It works from your phone too. For work that goes on while you're out, say “turn on away mode”: that is both switches together.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Try it with the lid closed") { AwayCheckView(check: check, isOn: away.isOn) }
+            Section("Test your Mac with the lid closed") { AwayCheckView(check: check, isOn: away.isOn) }
         }
-        .formStyle(.grouped)
+        .settingsPage("Stay awake")
     }
 
     private func choose(_ minutes: Int) {
@@ -140,9 +135,10 @@ struct AwayCheckView: View {
             Text(why)
             button("Try again")
         case .ready:
-            Text("MacBooks differ, so test yours once: close the lid for 30 seconds, open it, sign in, and read here what happened. It takes two screenshots and keeps neither.")
-                .font(.caption).foregroundStyle(.secondary)
-            button("Try it")
+            HStack {
+                Hint("Close the lid for 30 seconds, open it and sign in.", more: "MacBooks differ, so test yours once. What happened is shown here. It takes two screenshots and keeps neither.")
+                button("Try it")
+            }
         }
     }
 
@@ -160,8 +156,7 @@ struct LoginItem: View {
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in status = SMAppService.mainApp.status }
         if status == .requiresApproval {
             HStack {
-                Text("Waiting for your OK: switch on \(AppName.current) in System Settings › General › Login Items.").font(.caption).foregroundStyle(.secondary)
-                Spacer()
+                Hint("Allow it in System Settings › General › Login Items.")
                 Button("Open") { SMAppService.openSystemSettingsLoginItems() }
             }
         }
