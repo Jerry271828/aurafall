@@ -367,6 +367,9 @@ enum Tools {
     /// These return what Claude asked for as text, so a picture on top would only cost time and tokens.
     private static let readingTools: Set<String> = ["browser_read", "browser_tabs", "list_apps", "list_windows", "ui_tree"]
 
+    /// Without this Claude, having left `say` empty once, leaves it empty on the last steps too, and needs another call just for the reply.
+    private static let goOn = "\nIf your next steps finish the request, give your reply along with them as say."
+
     private static func doSteps(_ a: [String: Any]) async throws -> ToolResult {
         guard let steps = a["steps"] as? [[String: Any]], !steps.isEmpty else { throw ToolError.failed("steps must be a non-empty array") }
         let run = Agent.shared.takeHeadStart() ?? StepRun()
@@ -378,14 +381,14 @@ enum Tools {
             let shot = try? await screenshotResult("")
             return ToolResult(text: "Stopped at step \(run.log.count).\n\(log)\n\(shot?.text ?? "")", imageBase64: shot?.imageBase64, isError: true)
         }
-        let told = Agent.shared.tell(a["say"], steps: a["again"] as? Bool == true ? steps : nil)
+        let told = Agent.shared.tell(a["say"], steps: a["again"] as? Bool == true ? steps : nil), next = told.isEmpty && !Agent.shared.isChecking ? goOn : told
         let look = a["look"] as? Bool ?? !readingTools.contains(steps.last?["tool"] as? String ?? "")
-        if !look { return ToolResult(text: log + (told.isEmpty ? "\n(No screenshot, as requested.)" : Agent.shared.finish() ?? told)) }
+        if !look { return ToolResult(text: log + (Agent.shared.finish() ?? "\n(No screenshot, as requested.)" + next)) }
         let speed = AppSettings.shared.actionSpeed
         if !run.lastStepSettled || speed != .fast {
             try await Task.sleep(for: .seconds(speed.settleDelay))
         }
-        let result = try await screenshotResult(log + told + "\n", skipIfUnchanged: true)
+        let result = try await screenshotResult(log + next + "\n", skipIfUnchanged: true)
         // Steps that left no trace on the screen may have missed, so then Claude does look.
         guard result.imageBase64 != nil, let finished = Agent.shared.finish() else { return result }
         return ToolResult(text: log + finished)

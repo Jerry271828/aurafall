@@ -582,6 +582,7 @@ func e2eEarlyStartWaitsForTheUser() async throws {
         func steps(_ tool: String) -> [String: Any] { ["type": "tool_use", "id": "b", "name": "mcp__aurafall__do_steps", "input": ["steps": [["tool": tool]], "say": "ok"]] }
         claude(steps("browser_read"))
         #expect(agent.isChecking)   // only looking
+        #expect(await !Tools.call("do_steps", ["steps": [["tool": "browser_read"]], "say": ""]).text.contains("give your reply"))
         claude(steps("press_keys"))
         #expect(!agent.isChecking)
         _ = await Tools.call("do_steps", ["steps": [["tool": "press_keys", "args": ["keys": "cmd+n"]]], "say": "ok"])
@@ -607,7 +608,7 @@ func e2eEarlyStartWaitsForTheUser() async throws {
         if MCPServer.shared.port == 0 { try MCPServer.shared.start() }
         #expect(try MCPServer.shared.turnEnd().contains(":\(MCPServer.shared.port)\\/turn-end"))
         let write: [[String: Any]] = [["tool": "type_text", "args": ["text": "hi"]]]
-        _ = await finish("do_steps", ["steps": write, "say": ""])
+        #expect(await finish("do_steps", ["steps": write, "say": ""]).text.contains("give your reply along with them"))
         #expect(try await goesOn() == true)
         let done = await finish("do_steps", ["steps": write, "say": "I wrote it."])
         #expect(try await goesOn() == false)
