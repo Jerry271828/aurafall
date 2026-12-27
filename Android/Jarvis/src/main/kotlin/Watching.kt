@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -16,21 +17,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,12 +53,17 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,7 +91,7 @@ data class Zoom(val scale: Float = 1f, val offset: Offset = Offset.Zero) {
 
 /** The Mac's screen as it changes, for as long as this is open and the phone is in use. Nothing of it is stored. */
 @Composable
-fun Watching(ui: Ui, phone: Phone, onBack: () -> Unit, controls: @Composable () -> Unit, confirm: @Composable () -> Unit) {
+fun Watching(ui: Ui, phone: Phone, onTalk: () -> Unit, onBack: () -> Unit) {
     var picture by remember { mutableStateOf<Bitmap?>(null) }
     var why by remember { mutableStateOf<String?>(null) }
     var isOver by remember { mutableStateOf(false) }
@@ -116,30 +127,66 @@ fun Watching(ui: Ui, phone: Phone, onBack: () -> Unit, controls: @Composable () 
         awaitPointerEventScope { while (true) { awaitPointerEvent(PointerEventPass.Initial); if (!isOver) touchedAt++ } }
     }) {
         val shown = picture
-        if (shown != null && !isOver) Screenshot(shown, stringResource(R.string.screen_of, ui.macName.orEmpty())) { showsControls = !showsControls }
+        val glass = rememberGlass()
+        Box(Modifier.fillMaxSize().then(glass.behind).background(Color.Black)) {
+            if (shown != null && !isOver) Screenshot(shown, stringResource(R.string.screen_of, ui.macName.orEmpty())) { showsControls = !showsControls }
+        }
         Column(Modifier.align(Alignment.Center).padding(32.dp).widthIn(max = 420.dp), Arrangement.spacedBy(20.dp), Alignment.CenterHorizontally) {
             val text = why ?: if (shown == null) stringResource(R.string.screen_coming) else null
             if (why == null && shown == null) CircularProgressIndicator(color = Color.White)
             text?.let {
-                Text(it, Modifier.background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(16.dp)).padding(16.dp, 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                Text(it, Modifier.glass(glass, RoundedCornerShape(22.dp), tint = 0.55f).padding(18.dp, 13.dp).semantics { liveRegion = LiveRegionMode.Polite },
                     color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
             }
             if (isOver) Button({ isOver = false; why = null; round++ }) { Text(stringResource(R.string.look_again)) }
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding(), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (showsControls || shown == null) IconButton(onBack, Modifier.background(SHADE, RoundedCornerShape(24.dp))) {
-                    Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back), tint = Color.White)
-                }
+            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (showsControls || shown == null) RoundGlass(glass, 48, R.drawable.ic_back, stringResource(R.string.back), onBack)
             }
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
                 // A question that waits for a yes is always there, whatever is hidden.
-                Box(Modifier.widthIn(max = 520.dp).padding(horizontal = 16.dp)) { confirm() }
-                if (showsControls || ui.isListening) controls()
+                ui.state?.confirm?.let { Question(glass, it, ui.state.lang, phone) }
+                if (showsControls || ui.isListening) Controls(glass, ui, phone, onTalk)
             }
         }
     }
 }
+
+@Composable
+private fun Controls(glass: Glass, ui: Ui, phone: Phone, onTalk: () -> Unit) {
+    val spoken by phone.language.collectAsState()
+    val texts = LocalResources.current
+    Text(ui.notice ?: ui.status { texts.getString(it, BuildConfig.NAME) }, Modifier.widthIn(max = 420.dp).padding(horizontal = 16.dp).glass(glass, RoundedCornerShape(18.dp)).padding(14.dp, 7.dp),
+        color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val choose = stringResource(R.string.language) + ": " + stringResource(spoken.title)
+        val isAuto by phone.isLanguageAuto.collectAsState()
+        if (isAuto) Box(Modifier.size(52.dp)) else Box(Modifier.size(52.dp).glass(glass, CircleShape).clickable(role = Role.Button) { phone.speak(spoken.next) }.semantics { contentDescription = choose }, Alignment.Center) {
+            Text(spoken.short, Modifier.clearAndSetSemantics {}, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, style = MaterialTheme.typography.titleMedium)
+        }
+        TalkButton(ui, phone, 76, onTalk, face = Modifier.glass(glass, CircleShape, color = if (ui.isListening) MaterialTheme.colorScheme.primary else null))
+        Box(Modifier.size(52.dp)) { if (ui.canStop) RoundGlass(glass, 52, R.drawable.ic_stop, stringResource(R.string.stop_everything), phone::stop) }
+    }
+}
+
+/** What waits for a yes. Its buttons are solid, as they have to be read on anything. */
+@Composable
+private fun Question(glass: Glass, confirm: Confirm, lang: Lang, phone: Phone) = Column(
+    Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(horizontal = 16.dp).glass(glass, RoundedCornerShape(28.dp), tint = 0.55f).padding(20.dp), Arrangement.spacedBy(16.dp),
+) {
+    Text(Narrator.question(confirm, lang), Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()), color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button({ phone.decide(confirm, false) }, Modifier.weight(1f).heightIn(min = 54.dp), colors = ButtonDefaults.buttonColors(Color(0xFFF3E7E1), Color(0xFF241A16))) { Text(stringResource(R.string.no), style = MaterialTheme.typography.titleMedium) }
+        Button({ phone.decide(confirm, true) }, Modifier.weight(1f).heightIn(min = 54.dp)) { Text(stringResource(R.string.yes), style = MaterialTheme.typography.titleMedium) }
+    }
+}
+
+@Composable
+private fun RoundGlass(glass: Glass, size: Int, icon: Int, title: String, onClick: () -> Unit) =
+    Box(Modifier.size(size.dp).glass(glass, CircleShape).clickable(onClickLabel = title, role = Role.Button, onClick = onClick), Alignment.Center) {
+        Icon(painterResource(icon), title, Modifier.size((size * 0.46f).dp), tint = Color.White)
+    }
 
 @Composable
 private fun Screenshot(picture: Bitmap, title: String, onTap: () -> Unit) {
@@ -172,10 +219,4 @@ private fun KeepPrivate() {
     }
 }
 
-/** What Claude is doing, on the picture. */
-@Composable
-fun OnPicture(text: String) = Text(text, Modifier.background(SHADE, RoundedCornerShape(16.dp)).padding(12.dp, 6.dp), color = Color.White, maxLines = 2,
-    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-
-private val SHADE = Color.Black.copy(alpha = 0.6f)
 private const val UNTOUCHED_MS = 600_000L

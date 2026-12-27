@@ -9,7 +9,7 @@ enum Sentient {
     /// Sidekick's open panel is far bigger than the idle notch (about 185×34).
     private static let openPanelSize = CGSize(width: 300, height: 100)
 
-    nonisolated static func confirmation(_ task: String, _ language: Language) -> String { (language == .zh ? "请 Sentient 做：" : "ask Sentient: ") + task.prefix(120) }
+    nonisolated static func confirmation(_ task: String, _ language: Language) -> String { (language.isChinese ? "请 Sentient 做：" : "ask Sentient: ") + task.prefix(120) }
 
     static func ask(_ task: String) async throws {
         guard Permissions.accessibility else {

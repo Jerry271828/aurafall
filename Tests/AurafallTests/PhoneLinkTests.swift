@@ -419,7 +419,7 @@ extension SharedAgentTests {
         let mine = try await state(phone.token), theirs = try await state(other.token)
         #expect(mine["phase"] as? String == "idle" && mine["heard"] as? String == "make a haiku" && mine["reply"] as? String == "Here it is.")
         #expect(theirs["reply"] is NSNull && theirs["heard"] is NSNull && theirs["speech"] is NSNull)
-        #expect(Set(mine.keys) == ["seq", "phase", "label", "lang", "heard", "reply", "question", "confirm", "speech", "away"])
+        #expect(Set(mine.keys) == ["seq", "phase", "label", "lang", "heard", "reply", "question", "confirm", "speech", "away", "auto"])
         let id = try #require(mine["speech"] as? String), sound = try await scene.ask("GET", "/v1/speech/\(id)", phone.token)
         #expect(sound.status == 200 && sound.body.prefix(4) == Data("RIFF".utf8) && sound.body.count == 44 + 2 * "Here it is.".count)
         #expect(try await scene.ask("GET", "/v1/speech/\(id)", other.token).status == 404)
@@ -433,10 +433,7 @@ extension SharedAgentTests {
         #expect(try await scene.say("The second one", phone.token).status == 200)
         #expect(await asked.value == "The second one")
 
-        // What a background agent finds later still goes there, after the reply under way.
         scene.claudeReplies("On it.")
-        scene.link.tell(about: AgentJob(id: 1, kind: .claude, task: "tests", folder: nil, state: .done, result: "All tests pass."))
-        #expect(await AppControl.waitUntil(4) { scene.link.state(for: phone.id)["reply"] as? String == "Claude: All tests pass." })
 
         // A request at the Mac takes over.
         scene.session.submit("make a limerick")

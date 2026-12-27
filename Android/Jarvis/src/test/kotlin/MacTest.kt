@@ -47,10 +47,20 @@ class MacTest {
 
     @Test fun `says which language it is in, and the same again when tried again`() = runBlocking {
         serve { if (requests.size < 3) it.close() else it.answer(200, """{"status":"accepted"}""") }
-        for (request in listOf(Request.typed("打开浏览器", Lang.ZH), Request.spoken(ByteArray(320), null, Lang.ZH), Request.typed("open chrome"))) {
+        for (request in listOf(Request.typed("打开浏览器", "zh"), Request.spoken(ByteArray(320), null, "zh"), Request.typed("开 Chrome", Request.AUTO), Request.typed("open chrome"))) {
             untilAnswered(120_000, System::currentTimeMillis, { delay(1) }) { left -> mac.say(request, left) }
         }
-        assertEquals(listOf("zh", "zh", "zh", "zh", "en"), requests.map { it.requestHeaders.getFirst("X-Language") })
+        assertEquals(listOf("zh", "zh", "zh", "zh", "auto", "en"), requests.map { it.requestHeaders.getFirst("X-Language") })
+    }
+
+    @Test fun `acknowledges a spoken agent alert without submitting a voice request`() = runBlocking {
+        serve { it.sendResponseHeaders(204, -1); it.close() }
+        val id = "020da63d-81bb-4dd4-8f67-b8df913e6b86"
+        mac.acknowledgeAgentAlert(id)
+        val request = requests.single()
+        assertEquals("/v1/agent-alert/ack", request.requestURI.path)
+        assertEquals("POST", request.requestMethod)
+        assertEquals("Bearer secret", request.requestHeaders.getFirst("Authorization"))
     }
 
     @Test fun `gives up after two minutes`() = runBlocking {

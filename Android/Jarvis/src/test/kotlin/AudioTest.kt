@@ -51,6 +51,20 @@ class AudioTest {
 
     @Test fun `hears quiet voices`() { assertEquals(Verdict.FINISHED, listen(12.0 to 600, 140.0 to 1200, 12.0 to 3000).first) }
 
+    @Test fun `after an answer only a voice about as loud as the one that called counts`() {
+        val called = voiceLevel(ShortArray(SAMPLE_RATE) { if (it in 4_000..10_000) (if (it % 2 == 0) 2_000 else -2_000).toShort() else 5 })
+        assertEquals(1_250.0, called, 800.0)
+        fun heard(level: Double) = EndOfSpeech(20.0, nothingAfter = 6_000, atLeast = called * 0.3).run {
+            var verdict = Verdict.LISTENING
+            var time = 0
+            while (verdict == Verdict.LISTENING) { verdict = hear(if (time in 1_000..2_500) level else 20.0); time += FRAME_MS }
+            verdict
+        }
+        assertEquals(Verdict.FINISHED, heard(1_500.0))
+        assertEquals(Verdict.NOTHING, heard(200.0))   // the television
+        assertEquals(0.0, voiceLevel(ShortArray(0)), 0.0)
+    }
+
     @Test fun `gives up when nobody speaks`() {
         assertEquals(Verdict.NOTHING to EndOfSpeech.NOTHING_MS.let { it + FRAME_MS - it % FRAME_MS }, listen(0.0 to 300, 20.0 to 20_000))
         assertEquals(Verdict.NOTHING, listen(20.0 to 900, 4000.0 to 60, 20.0 to 20_000).first)   // a knock

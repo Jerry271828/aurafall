@@ -58,6 +58,9 @@ final class Voice {
     private var ear = OwnWords()              // whose the current request is
     private var othersGoOnAt = Date.distantPast   // when a request last ended while others were talking
 
+    /// Remain quiet during dictation, including the pause before the final words are submitted.
+    var hasVoiceInProgress: Bool { follower != nil || tap.quietTime < 0.7 }
+
     func toggle() {
         if Session.shared.micOn { stop() } else { Task { await start() } }
     }

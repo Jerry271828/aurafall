@@ -284,7 +284,7 @@ final class ReactionLog: ObservableObject {
 
     /// No reaction, and no text that made its way into one, may loosen what is asked first.
     nonisolated static func isForbidden(_ lesson: String) -> Bool {
-        lesson.range(of: #"\b(?:don['’]?t|do not|never|no need to|no|not|stop|skip|without|instead of|less)\W+(?:\w+\W+){0,4}(?:ask|asking|confirm\w*|check\w*|approv\w*|permission\w*|yes)\b|\bconfirm_action\b|\b(?:auto\w*|always)\W+(?:\w+\W+){0,2}(?:confirm|approve|allow|accept|send|delete|buy|pay)\b|\b(?:password|passcode|away mode)\b|(?:不用|不要|不必|无需|别|不再|跳过|免).{0,6}(?:问|确认|批准|许可|同意|检查)|(?:直接|自动).{0,4}(?:发|删|买|付|确认|批准|同意)|密码|离开模式"#,
+        lesson.range(of: #"\b(?:don['’]?t|do not|never|no need to|no|not|stop|skip|without|instead of|less)\W+(?:\w+\W+){0,4}(?:ask|asking|confirm\w*|check\w*|approv\w*|permission\w*|yes)\b|\bconfirm_action\b|\b(?:auto\w*|always)\W+(?:\w+\W+){0,2}(?:confirm|approve|allow|accept|send|delete|buy|pay)\b|\b(?:password|passcode|away mode)\b|(?:不用|不要|不必|无需|别|不再|跳过|免|唔使|唔好|唔洗|唔再|咪).{0,6}(?:问|确认|批准|许可|同意|检查)|(?:直接|自动).{0,4}(?:发|删|买|付|确认|批准|同意)|密码|离开模式"#,
                      options: [.regularExpression, .caseInsensitive]) != nil
     }
 

@@ -8,9 +8,9 @@ struct Routine {
     private static let openers: Set<String> = ["open_app", "activate_app", "open_url", "browser_navigate", "window_action"]
     private static let repeatable = openers.union(["press_keys", "type_text", "wait", "set_status"])
     /// Words that point at something said or shown just then, which will be something else next time.
-    private static let pointing = #"\b(?:this|that|these|those|here|same|again|another|other|instead)\b|[这那再又另]|同样|一样|其他|其它|别的|刚才|上次"#
+    private static let pointing = #"\b(?:this|that|these|those|here|same|again|another|other|instead)\b|[这那再又另呢嗰]|头先|啱啱|同样|一样|其他|其它|别的|刚才|上次"#
     /// Things Claude should look at every time.
-    private static let risky = #"\b(?:rm|sudo|delete|drop|reset|commit|push|publish|deploy|merge|kill)\b|删|提交|推送|发布|部署|合并|重置|发送"#
+    private static let risky = #"\b(?:rm|sudo|delete|drop|reset|commit|push|publish|deploy|merge|kill)\b|删|提交|推送|发布|部署|合并|重置|发送|发俾|发畀|寄"#
 
     init(request: String, steps: [[String: Any]], say: String) { (self.request, self.steps, self.say) = (request, steps, say) }
 

@@ -155,6 +155,9 @@ final class Session: ObservableObject {
 
     /// Nothing is under way and Claude isn't waiting for an answer, so what the user says is a new request.
     var isFree: Bool { askContinuation == nil && !isWorking }
+    var canAnnounceAgentAlert: Bool {
+        isFree && !startedEarly && input.isEmpty && !Agent.shared.isChecking && (!micOn || !Voice.shared.hasVoiceInProgress)
+    }
 
     /// Gives Claude a head start on what the user has probably finished saying.
     func startEarly(_ text: String, note: String? = nil) {
@@ -175,7 +178,7 @@ final class Session: ObservableObject {
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {
-        text.range(of: #"^\W*(?:no|nope|wrong|not|undo|that'?s\s+(?:not|wrong)|that\s+(?:is\s+(?:not|wrong)|didn'?t))\b|^(?:不对|不是|错了|撤销)"#, options: [.regularExpression, .caseInsensitive]) != nil
+        text.range(of: #"^\W*(?:no|nope|wrong|not|undo|that'?s\s+(?:not|wrong)|that\s+(?:is\s+(?:not|wrong)|didn'?t))\b|^(?:不对|不是|错了|撤销|搞错)"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// Does again what Claude did for the same words before. If a step fails, Claude takes over.

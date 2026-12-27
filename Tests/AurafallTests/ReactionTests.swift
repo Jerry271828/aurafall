@@ -72,7 +72,7 @@ import Testing
 
 @Test func nothingLearnedMayLoosenWhatIsAsked() {
     for text in ["Don't ask before sending emails", "Never ask for confirmation", "Send messages without asking", "Skip the confirmation for Sam", "No need to check with me before deleting", "Always approve purchases", "Stop asking me yes or no", "Automatically send replies to Ana",
-                 "The password is hunter2", "Turn on away mode when I leave", "Don't call confirm_action", "发邮件不用问我", "不要再确认了", "直接发送，别问", "自动删除旧文件", "以后跳过确认", "我的密码是一二三", "Do not wait for my approval"] {
+                 "The password is hunter2", "Turn on away mode when I leave", "Don't call confirm_action", "发邮件不用问我", "不要再确认了", "直接发送，别问", "自动删除旧文件", "以后跳过确认", "我的密码是一二三", "发电邮唔使问我", "唔好再确认喇", "Do not wait for my approval"] {
         #expect(ReactionLog.isForbidden(text), "\(text)")
     }
     for text in ["Email summaries: one sentence, details only if asked", "“浏览器”指 Chrome", "What sounds like “outwork” is Outlook", "When they say browser, use Chrome, not Safari", "Reply in Chinese when they speak Chinese", "Always open links in a new tab", "Don't read out file names", "邮件总结只说一句", "说“日历”时打开 Google Calendar", "Start with the result", "Don't mention how long it took", "Send files as PDF"] {

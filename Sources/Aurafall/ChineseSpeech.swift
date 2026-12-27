@@ -2,7 +2,7 @@ import AVFoundation
 import Speech
 import SwiftUI
 
-/// Turns a phone's Chinese recordings into text with Apple's SpeechTranscriber. macOS downloads and keeps the model; no audio is sent anywhere.
+/// Turns a phone's recordings in Mandarin into text with Apple's SpeechTranscriber. macOS downloads and keeps the model; no audio is sent anywhere.
 @MainActor
 final class ChineseSpeech: ObservableObject {
     static let shared = ChineseSpeech()
@@ -11,12 +11,16 @@ final class ChineseSpeech: ObservableObject {
     @Published private(set) var state = State.off
     private var loading: Task<Void, Never>?
     private nonisolated static let locale = Locale(identifier: "zh-CN")
-    private nonisolated static func transcriber() -> SpeechTranscriber { SpeechTranscriber(locale: locale, preset: .transcription) }
+    private nonisolated static func transcriber() -> SpeechTranscriber { SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.transcriptionConfidence]) }
 
-    // Sentences for the phone; Chinese.sentences has them in Chinese.
-    nonisolated static let isOff = "Your Mac doesn't understand Chinese yet. On your Mac, turn on “Understand Chinese” in Aurafall › Settings › Phone, or type."
-    nonisolated static let isDownloading = "Your Mac is still downloading what it needs to understand Chinese. Try again in a minute, or type."
-    nonisolated static let hasFailed = "Your Mac couldn't download what it needs to understand Chinese. On your Mac, click “Try again” in Aurafall › Settings › Phone, or type."
+    /// Sentences for the phone; Chinese.sentences has them in Chinese.
+    struct Problems { let isOff, isDownloading, hasFailed: String }
+    nonisolated static let mandarin = problems("Chinese")
+    private nonisolated static func problems(_ name: String) -> Problems {
+        Problems(isOff: "Your Mac doesn't understand \(name) yet. On your Mac, turn on “Understand \(name)” in Aurafall › Settings › Phone, or type.",
+                 isDownloading: "Your Mac is still downloading what it needs to understand \(name). Try again in a minute, or type.",
+                 hasFailed: "Your Mac couldn't download what it needs to understand \(name). On your Mac, click “Try again” in Aurafall › Settings › Phone, or type.")
+    }
     nonisolated static let didNotWork = "Your Mac couldn't turn that into text. Say it again, or type."
 
     /// Does what the setting says, downloading the model the first time.
@@ -50,7 +54,7 @@ final class ChineseSpeech: ObservableObject {
             }
             return .ready
         } catch {
-            NSLog("Aurafall phone: no Chinese speech recognition: \(error)")
+            NSLog("Aurafall phone: no Mandarin speech recognition: \(error)")
             return .failed(error.localizedDescription)
         }
     }
@@ -58,20 +62,36 @@ final class ChineseSpeech: ObservableObject {
     /// Why a recording can't be understood now, as a sentence for the phone; nil if it can.
     func problem() async -> String? {
         await AppControl.waitUntil(5) { self.state != .checking }
+        let why = Self.mandarin
         return switch state {
         case .ready: nil
-        case .off: Self.isOff
-        case .checking, .downloading: Self.isDownloading
-        case .failed: Self.hasFailed
+        case .off: why.isOff
+        case .checking, .downloading: why.isDownloading
+        case .failed: why.hasFailed
         }
     }
 
     /// 16 kHz mono samples in, text out; "" if nobody spoke.
-    nonisolated static func transcribe(_ samples: [Float]) async throws -> String {
+    nonisolated static func transcribe(_ samples: [Float]) async throws -> String { try await recognize(samples).text }
+
+    nonisolated static func recognize(_ samples: [Float]) async throws -> Heard {
         let transcriber = transcriber(), analyzer = SpeechAnalyzer(modules: [transcriber])
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]), let sound = buffer(samples, rate: Dictation.sampleRate),
               let converted = Dictation.convert(sound, to: format) else { throw ToolError.failed("the Chinese model isn't there") }
-        let text = Task { try await transcriber.results.reduce(into: "") { $0 += String($1.text.characters) } }
+        let text = Task {
+            var heard = Heard(), sum = 0.0, count = 0.0
+            for try await result in transcriber.results {
+                heard.text += String(result.text.characters)
+                for run in result.text.runs {
+                    guard let confidence = run.transcriptionConfidence else { continue }
+                    let length = Double(result.text[run.range].characters.count)
+                    sum += confidence * length
+                    count += length
+                }
+            }
+            heard.confidence = count > 0 ? sum / count : 0
+            return heard
+        }
         let (stream, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
         input.yield(AnalyzerInput(buffer: converted))
         input.finish()
@@ -81,7 +101,9 @@ final class ChineseSpeech: ObservableObject {
             text.cancel()
             throw error
         }
-        return corrected(try await text.value)
+        var heard = try await text.value
+        heard.text = corrected(heard.text)
+        return heard
     }
 
     /// A lone "停一下" (stop) is nearly always heard as "听一下" (listen), which nobody says to a Mac by itself.
@@ -100,24 +122,33 @@ final class ChineseSpeech: ObservableObject {
 /// The part of Settings › Phone about Chinese.
 struct ChineseSettings: View {
     @EnvironmentObject var settings: AppSettings
-    @ObservedObject private var speech = ChineseSpeech.shared
 
     var body: some View {
         Section("Chinese") {
-            Toggle("Understand Chinese", isOn: $settings.understandChinese).onChange(of: settings.understandChinese) { speech.applySetting() }
-            Text("For a phone app set to Chinese. Your Mac turns the speech into text itself. macOS downloads Apple's speech model for that the first time.")
+            ChineseSetting(title: "Understand Chinese", isOn: $settings.understandChinese, speech: .shared)
+            Text("Your Mac can recognize Mandarin automatically when you press Talk on your phone. macOS downloads Apple’s Mandarin speech model the first time.")
                 .font(.caption).foregroundStyle(.secondary)
-            switch speech.state {
-            case .off: EmptyView()
-            case .checking: ProgressView("Getting ready…").controlSize(.small)
-            case .downloading(let part): ProgressView("Downloading Apple's speech model…", value: part)
-            case .ready: Label("Ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-            case .failed(let why):
-                HStack {
-                    Label("Couldn't download it: \(why)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Brand.ember)
-                    Spacer()
-                    Button("Try again") { speech.applySetting() }
-                }
+        }
+    }
+}
+
+private struct ChineseSetting: View {
+    let title: String
+    @Binding var isOn: Bool
+    @ObservedObject var speech: ChineseSpeech
+
+    var body: some View {
+        Toggle(title, isOn: $isOn).onChange(of: isOn) { speech.applySetting() }
+        switch speech.state {
+        case .off: EmptyView()
+        case .checking: ProgressView("Getting ready…").controlSize(.small)
+        case .downloading(let part): ProgressView("Downloading Apple's speech model…", value: part)
+        case .ready: Label("Ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .failed(let why):
+            HStack {
+                Label("Couldn't download it: \(why)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Brand.ember)
+                Spacer()
+                Button("Try again") { speech.applySetting() }
             }
         }
     }

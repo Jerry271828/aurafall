@@ -22,7 +22,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 - **Answers as soon as it's done:** Claude writes its reply along with the steps, so you hear it when they finish. It still checks the screen afterwards and corrects itself if something is off.
 - **Repeats without Claude:** ask for the same fixed thing again, like "put Cursor on the left and Chrome on the right", and it runs at once. If a step no longer works, Claude takes over. Commands that commit, push or delete are never repeated this way. Reset it in **Settings › General › Memory**.
 - **Leaves password apps alone:** 1Password, Bitwarden, Apple Passwords and similar are hidden from its screenshots.
-- **Runs agents side by side:** up to four Claude Code or Codex jobs in the background.
+- **Runs agents side by side:** up to four Claude Code or Codex jobs in the background. Jarvis checks for completions every 30 seconds and speaks a short alert on the device that started each job, when it is free. The check leaves your windows where they are.
 - **Works your other AIs:** asks ChatGPT or Claude in their own apps, answers Claude Code in your terminal, and passes answers between them.
 - **Listens:** talk instead of typing. Your speech is turned into text on your Mac, in about a tenth of a second.
 - **Works from your phone:** hold a button, say what you want, and hear the answer there. On Android, the button on your headphones does it too, with the phone locked in your pocket. Off until you [set it up](#from-your-phone).
@@ -82,7 +82,7 @@ Your phone and your Mac find each other through [Tailscale](https://tailscale.co
 
 Hold the button to talk, or tap to start and tap to send. You can also type, stop the Mac, look at its screen, and answer its questions. If the network drops, the phone sends your request again, and your Mac still does it only once. Your Mac has to be awake and unlocked. **Leave it running** sees to that while you're out, and your voice can [unlock it](#unlocking-by-voice).
 
-**Chinese:** phone apps that offer it can also be used in Mandarin. Switch on **Understand Chinese** in **Settings › Phone** once. Your Mac then turns Chinese speech into text itself, with Apple's speech model, and answers in Simplified Chinese.
+**Chinese:** Jarvis can detect Mandarin and English automatically. With **Understand Chinese** enabled in **Settings › Phone**, the Mac uses Apple’s speech model for Mandarin and answers in Simplified Chinese.
 
 **A copy of your own:** `AURAFALL_APP_NAME="Jarvis" AURAFALL_BUNDLE_ID="local.jarvis.app" ./scripts/bundle.sh` builds one under another name. Don't run both at once: they share the shortcut, Esc Esc and the phone connection.
 
