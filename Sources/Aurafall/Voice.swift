@@ -202,6 +202,7 @@ final class Voice {
             var who = mayWake ? await check.verdict(near.samples) : .someoneElse
             if isLocked, mayWake, who == .someoneElse { who = await check.verdict(heard) }   // the last words may be too few to tell
             guard !Task.isCancelled else { return }
+            if isLocked, mayWake { Self.unlockLog.notice("Heard a voice: \(String(describing: who), privacy: .public)") }
             // When others are talking too, the name is easily lost among their words, so then also on its own.
             for (start, samples) in who == .someoneElse ? [] : isPause && near.start > AudioTap.onset ? [(0, heard), near] : [(0, heard)] {
                 let text = await Dictation.shared.transcribe(samples)
@@ -210,6 +211,7 @@ final class Voice {
                 if isLeaving(text, atPause: isPause) { return Session.shared.leave() }
                 guard let rest = Self.name.rest(of: text) else { continue }
                 if Self.isScreenLocked() {   // also if it only just was
+                    Self.unlockLog.notice("Heard its name; asked to unlock: \(Unlock.asks(rest), privacy: .public)")
                     guard isPause, Unlock.asks(rest) else { continue }
                     while tap.lastLoud == voiceEnd, tap.quietTime < Self.unlockPause { try? await Task.sleep(for: .milliseconds(30)) }
                     guard !Task.isCancelled else { return }
@@ -499,6 +501,8 @@ final class AudioTap: @unchecked Sendable {
     private static let quietShare: Float = 0.15, loudnessFade: Float = 0.998
     /// A voice is this loud, even a mumble, and stands out this much. One that doesn't is still followed once there is live text.
     private static let voiceLevel: Float = 0.002, voiceOverBackground: Float = 4, backgroundRise: Float = 1.002
+    /// Talking goes on while it is this much louder than what is always there, or with a loud fan it would never seem to end.
+    private static let talkOverBackground: Float = 2
 
     /// The end of a sentence is often mumbled, so a voice that goes on this much softer still counts as talking, for a second.
     private var detector = SpeechDetector(), softLeft = 0, past: [(level: Float, isVoice: Bool)] = []
@@ -559,7 +563,7 @@ final class AudioTap: @unchecked Sendable {
         samples += resampled
         if isWaiting, samples.count > 2 * Self.waitingSamples { samples = Array(samples.suffix(Self.waitingSamples)) }
         loudness = max(level, loudness * Self.loudnessFade)
-        let isLoud = level > max(loudness * Self.quietShare, nearLevel)
+        let isLoud = level > max(loudness * Self.quietShare, nearLevel, background * Self.talkOverBackground)
         if !isWaiting { past.append((level, detector.hear(resampled))) }
         softLeft = isLoud ? Self.softEnd : softLeft - resampled.count
         if isLoud || detector.hearsVoice && softLeft > 0 && level > loudness * Self.softShare && !isAmongOthers(resampled.count) { lastLoudAt = Date() }
