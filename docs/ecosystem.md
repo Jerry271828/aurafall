@@ -54,7 +54,7 @@ Requests that Tailscale marks as coming from the open internet (Funnel) get 403.
 
 Requests from older phones marked with `X-Name-Ends` return HTTP 410. `bye` means the user is finished. A spoken confirmation marked `X-Locked: 1` cannot approve an action.
 
-Completed background jobs that the phone started appear separately from the conversation in the optional `agentAlerts` list. Each item contains `id`, `text`, and `lang`. Wait for `agentAlertsReady` and for local microphone or playback activity to finish. Fetch audio at `GET /v1/speech/<id>`, with text-to-speech on the phone as a fallback. After playback, send `POST /v1/agent-alert/ack` with the alert's ID as `{"id":"..."}`. The server retains unacknowledged alerts for their original phone, up to 24. The same acknowledgement can be retried.
+Completed background jobs that the phone started appear separately from the conversation in the optional `agentAlerts` list. Each item contains `id`, `text`, and `lang`. Wait for `agentAlertsReady` and for local microphone or playback activity to finish. Fetch audio at `GET /v1/speech/<id>`, with text-to-speech on the phone as a fallback. After playback, send `POST /v1/agent-alert/ack` with the alert's ID as `{"id":"..."}`. The server retains unacknowledged alerts for their original phone, up to 24. The same acknowledgement can be retried. A phone that didn't pair with the platform `android` gets the same sentence as a `reply` instead, once the Mac is free.
 
 
 State is always complete, so a missed event never matters. `seq` only ever rises, and `label` is ready to show ("Ready", "Opening Chrome", "Your Mac is locked"):

@@ -22,7 +22,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 - **Answers as soon as it's done:** Claude writes its reply along with the steps, so you hear it when they finish. It still checks the screen afterwards and corrects itself if something is off.
 - **Repeats without Claude:** ask for the same fixed thing again, like "put Cursor on the left and Chrome on the right", and it runs at once. If a step no longer works, Claude takes over. Commands that commit, push or delete are never repeated this way. Reset it in **Settings › General › Memory**.
 - **Leaves password apps alone:** 1Password, Bitwarden, Apple Passwords and similar are hidden from its screenshots.
-- **Runs agents side by side:** up to four Claude Code or Codex jobs in the background. Jarvis checks for completions every 30 seconds and speaks a short alert on the device that started each job, when it is free. The check leaves your windows where they are.
+- **Runs agents side by side:** up to four Claude Code or Codex jobs in the background. When one ends, you hear so in a sentence on the device that started it, as soon as nobody is talking. Its result is behind its name under the bar.
 - **Works your other AIs:** asks ChatGPT or Claude in their own apps, answers Claude Code in your terminal, and passes answers between them.
 - **Listens:** talk instead of typing. Your speech is turned into text on your Mac, in about a tenth of a second.
 - **Works from your phone:** hold a button, say what you want, and hear the answer there. On Android, the button on your headphones does it too, with the phone locked in your pocket. Off until you [set it up](#from-your-phone).

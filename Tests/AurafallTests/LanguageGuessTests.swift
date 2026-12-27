@@ -39,6 +39,13 @@ extension SharedAgentTests {
         #expect(try await record("yue") == "请写一首诗")
         #expect(PairedPhones().language(of: phone.id) == .zh)
         scene.claudeReplies("Done.")
+        // Somebody else in the room doesn't decide on it.
+        let owner: [Float] = [0.5]
+        link.recognize = { $0 == owner ? Heard() : Heard(text: "写一首诗", confidence: 0.9) }
+        link.words = { (try await $1(owner), .owner) }
+        #expect(try await record() == "write a poem")
+        #expect(PairedPhones().language(of: phone.id) == .en)
+        scene.claudeReplies("Done.")
         link.chineseProblem = { "off" }
         #expect(try await record() == "write a poem")
     }

@@ -417,9 +417,21 @@ final class PhoneLink: ObservableObject {
 
     /// Alerts belong to the phone that started the job, independently of the current conversation.
     func enqueue(_ alert: AgentAlert, for phone: UUID) {
-        guard phones.contains(phone) else { return }
+        guard let paired = phones.all.first(where: { $0.id == phone }) else { return }
+        guard paired.platform == "android" else { return tell(alert, to: phone) }   // shortcut: only that app shows them. Let phones say so themselves once another one does.
         agentAlerts[phone] = Array(((agentAlerts[phone] ?? []) + [alert]).suffix(24))
         agentAlertsChanged()
+    }
+
+    /// Like a reply, once the phone has the one to what it is asking right now. If the user has gone on at the Mac meanwhile, it is told there.
+    private func tell(_ alert: AgentAlert, to phone: UUID) {
+        Task {
+            while origin == phone, !Session.shared.canAnnounceAgentAlert { try? await Task.sleep(for: .milliseconds(150)) }
+            guard phones.contains(phone) else { return }
+            guard origin == phone else { return AgentJobs.shared.queue(alert, for: nil) }
+            Session.shared.reply = alert.text
+            say(alert.text)
+        }
     }
 
     private func acknowledgeAgentAlert(_ id: UUID, for phone: UUID) {

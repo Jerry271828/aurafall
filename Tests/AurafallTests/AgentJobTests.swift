@@ -187,7 +187,7 @@ extension SharedAgentTests {
             try? FileManager.default.removeItem(at: stub)
         }
         scene.settings.claudePath = stub.path
-        let owner = try scene.pair("Starting phone"), other = try scene.pair("Other phone")
+        let owner = try scene.pair("Starting phone", platform: "android"), other = try scene.pair("Other phone", platform: "android")
         let requests = try [
             AgentJobs.validated(["task": "pass", "title": "Check the tests"]),
             AgentJobs.validated(["task": "fail", "title": "Check the build"]),
@@ -228,5 +228,28 @@ extension SharedAgentTests {
         }
         #expect(try await alerts(owner.token).count == 1)
         #expect(try await scene.ask("GET", "/v1/speech/\(id)", owner.token).status == 404)
+    }
+
+    @MainActor @Test func aFinishedJobIsNewsEverywhere() async throws {
+        let scene = try await PhoneScene(voice: true), link = scene.link, session = scene.session
+        defer { scene.end() }
+        Away.isUserGone = { false }
+        let phone = try scene.pair(platform: "ios"), alert = AgentAlert(agent: "Codex", title: "Run the tests", language: .en, outcome: .finished)
+        // The iPhone and web apps don't know alerts, so it comes as a reply, after the one that is under way.
+        #expect(try await scene.say("make a haiku", phone.token).status == 200)
+        link.enqueue(alert, for: phone.id)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(link.state(for: phone.id)["reply"] is NSNull && link.state(for: phone.id)["agentAlerts"] == nil)
+        scene.claudeReplies("Here it is.")
+        #expect(link.state(for: phone.id)["reply"] as? String == "Here it is.")
+        #expect(await AppControl.waitUntil(4) { link.state(for: phone.id)["reply"] as? String == alert.text })
+        #expect(link.state(for: phone.id)["speech"] is String)
+        // They have gone on at the Mac: it is told there, in the bar if replies aren't spoken.
+        link.origin = nil
+        session.reply = nil
+        link.enqueue(alert, for: phone.id)
+        try await Task.sleep(for: .milliseconds(100))
+        AgentJobs.shared.checkCompletions()
+        #expect(session.reply == alert.text)
     }
 }

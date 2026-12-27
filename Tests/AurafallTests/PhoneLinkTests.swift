@@ -212,9 +212,9 @@ struct Answer {
         try? FileManager.default.removeItem(at: silentClaude)
     }
 
-    func pair(_ name: String = "Phone") throws -> (id: UUID, token: String) {
+    func pair(_ name: String = "Phone", platform: String = "web") throws -> (id: UUID, token: String) {
         link.phones.newCode()
-        guard case .paired(let token, let phone) = link.phones.pair(code: link.phones.code!.text, name: name, platform: "web") else { throw POSIXError(.EACCES) }
+        guard case .paired(let token, let phone) = link.phones.pair(code: link.phones.code!.text, name: name, platform: platform) else { throw POSIXError(.EACCES) }
         return (phone.id, token)
     }
 

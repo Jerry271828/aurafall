@@ -218,11 +218,10 @@ final class AgentJobs: ObservableObject {
             if let phone = entry.phone { PhoneLink.shared.enqueue(entry.alert, for: phone) }
         }
         completed.removeAll { $0.phone != nil }
-        guard AppSettings.shared.speakReplies else { completed.removeAll(); return }
         guard let next = completed.first, Session.shared.canAnnounceAgentAlert, !Speaker.shared.isSpeaking,
               !Away.isUserGone(), !Voice.isScreenLocked() else { return }
         completed.removeFirst()
-        Speaker.shared.say(next.alert.text, here: true, language: next.alert.language)
+        if AppSettings.shared.speakReplies { Speaker.shared.say(next.alert.text, here: true, language: next.alert.language) } else { Session.shared.reply = next.alert.text }
     }
 
     func show(_ job: AgentJob) {
