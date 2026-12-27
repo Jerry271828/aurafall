@@ -33,7 +33,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 | To do this | Do this |
 |---|---|
 | Show or hide the bar | <kbd>⌃</kbd> <kbd>Space</kbd> |
-| Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic |
+| Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic. While it listens, the bar glows orange. A soft sound tells you when it starts and stops; **Settings › General › Voice** turns that off |
 | Talk without touching it | Say "Hi Jarvis" to bring it up and "bye Jarvis" to put it away. Off at first; switch it on and pick a name in **Settings › General › Voice** |
 | Keep the Mac awake | Say "keep my Mac awake for two hours", or pick a time in **Settings › Stay awake** and click **Start**. The time that is left counts down in the bar. The screen stays on, so it doesn't lock by itself either |
 | Leave it running while you're out | Say "turn on away mode", then close the lid. That is **Stay awake** with both of its switches on: **Keep running when I close the lid** and **Black screen when I leave**. A test for your own MacBook is in the same place. To have Aurafall back after a restart, switch on **Start Aurafall at login** in General |
