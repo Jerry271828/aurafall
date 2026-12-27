@@ -253,3 +253,28 @@ extension SharedAgentTests {
         #expect(session.reply == alert.text)
     }
 }
+
+@Test func agentDrainsOutputBeforeTheChildReadsItsPrompt() async throws {
+    let process = Process(), input = Pipe(), output = Pipe(), errors = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", "head -c 262144 /dev/zero >&2 && cat"]
+    (process.standardInput, process.standardOutput, process.standardError) = (input, output, errors)
+    try process.run()
+    let limit = Task { try await Task.sleep(for: .seconds(5)); if process.isRunning { process.terminate() } }
+    defer { limit.cancel() }
+    let prompt = String(repeating: "x", count: 262144)
+    let (reply, detail) = await AgentJobs.collect(process, Data(prompt.utf8), input, output, errors)
+    #expect(reply == prompt && detail.utf8.count == 262144)
+}
+
+/// It stops before it has read its task. The app must live on and show what it printed.
+@Test func anAgentThatStopsAtOnceSaysWhy() async throws {
+    signal(SIGPIPE, SIG_IGN)   // as the app does when it starts
+    let process = Process(), input = Pipe(), output = Pipe(), errors = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", "echo Not signed in >&2; exit 1"]
+    (process.standardInput, process.standardOutput, process.standardError) = (input, output, errors)
+    try process.run()
+    let (reply, detail) = await AgentJobs.collect(process, Data(count: 262_144), input, output, errors)
+    #expect(reply.isEmpty && detail == "Not signed in\n" && process.terminationStatus == 1)
+}

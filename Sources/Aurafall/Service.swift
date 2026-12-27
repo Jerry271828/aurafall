@@ -23,12 +23,13 @@ struct Service: Equatable {
     init?(address: String, model: String) {
         let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)), let host = url.host(), !host.isEmpty, !model.isEmpty,
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
               url.scheme == "https" || (url.scheme == "http" && Self.isThisMac(host)) else { return nil }
         (self.url, self.model) = (url, model)
     }
 
     var isLocal: Bool { Self.isThisMac(url.host() ?? "") }
-    private static func isThisMac(_ host: String) -> Bool { ["localhost", "127.0.0.1", "::1"].contains(host) }
+    private static func isThisMac(_ host: String) -> Bool { ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host.lowercased()) }
 
     /// What Claude Code needs to use this service. Nothing of the user's Claude or Anthropic sign-in may go along:
     /// a key is always set, even for a service that needs none, as Claude Code would otherwise send its own.
@@ -43,7 +44,21 @@ struct Service: Equatable {
     // MARK: The key, in the Keychain
 
     /// One for each address, so a key never goes to a service it isn't for.
-    private var keychain: Keychain { Keychain("service", account: url.host() ?? "") }
+    var keyAccount: String {
+        // Only the exact built-in endpoints can reuse their original host-based accounts.
+        if Provider.allCases.contains(where: { $0.preset?.address == url.absoluteString }), let host = url.host() { return host }
+        return url.absoluteString
+    }
+
+    private var keychain: Keychain { Keychain("service", account: keyAccount) }
+    var hasKey: Bool { keychain.exists }
+
+    // Older custom services stored only a host. Never choose a destination for that key implicitly.
+    var legacyKey: Keychain? {
+        guard let host = url.host(), host != keyAccount,
+              !Provider.allCases.contains(where: { $0.preset.flatMap { URL(string: $0.address)?.host() } == host }) else { return nil }
+        return Keychain("service", account: host)
+    }
 
     var key: String? {
         do { return try keychain.read(mayAsk: UnlockHardware.isLocked() == false) } catch {

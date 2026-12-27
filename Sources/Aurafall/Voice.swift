@@ -500,7 +500,7 @@ final class Voice {
         liveText = ""
         let listening = Task {
             let fresh = await makePartials()
-            guard session.micOn else { fresh?.cancel(); return }   // the request was "stop" or "bye"
+            guard !Task.isCancelled, session.micOn else { fresh?.cancel(); return }   // the request was "stop" or "bye"
             partials = fresh
             tap.reset(sink: partials, keepSamples: true)
         }
@@ -510,8 +510,8 @@ final class Voice {
             if text == nil { text = await finished?.finish().map(HeardNames.correct) } else { finished?.cancel() }
         }
         let heard = withoutName(text ?? live).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard session.micOn else { return }
-        if Self.isScreenLocked(), !session.asksToStop(heard) { return stop() }   // locked while they were talking
+        guard session.micOn else { listening.cancel(); return }
+        if Self.isScreenLocked(), !session.asksToStop(heard) { listening.cancel(); return stop() }   // locked while they were talking
         if ear.isOwner || !VoiceCheck.shared.isOn { session.input = "" }   // what others say never got there
         let isHush = hasTalkedOver && session.isFree && Self.onlyAsksForQuiet(heard)
         hasTalkedOver = false
@@ -614,7 +614,7 @@ final class AudioTap: @unchecked Sendable {
     var quietTime: TimeInterval { Date().timeIntervalSince(lastLoud) }
     var lastLoud: Date { lock.withLock { lastLoudAt } }
     func keepEverything() { lock.withLock { isWaiting = false } }
-    func waitForVoice() { lock.withLock { (isWaiting, isAnnounced) = (true, false) } }
+    func waitForVoice() { lock.withLock { (isWaiting, isAnnounced) = (true, false); past = [] } }
 
     init() { DispatchQueue.global().async { SpeechDetector.prepare() } }   // or the first word would wait for it
 
@@ -691,6 +691,7 @@ final class AudioTap: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         let taken = samples
         samples = []
+        past = []
         (isWaiting, isAnnounced) = (true, false)
         return taken
     }
@@ -698,7 +699,7 @@ final class AudioTap: @unchecked Sendable {
     func reset(sink: PartialRecognizer?, keepSamples: Bool = false) {
         lock.lock(); defer { lock.unlock() }
         self.sink = sink
-        if !keepSamples { (samples, isWaiting, isAnnounced, nearLevel) = ([], true, false, 0) }
+        if !keepSamples { (samples, past, isWaiting, isAnnounced, nearLevel) = ([], [], true, false, 0) }
     }
 }
 
@@ -780,15 +781,19 @@ final class SFPartials: PartialRecognizer, @unchecked Sendable {
     private var task: SFSpeechRecognitionTask?
     private let lock = NSLock()
     private var latest: String?
+    private let completion = AsyncStream<Void>.makeStream()
 
     init?(onText: @escaping @Sendable (String) -> Void) {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), recognizer.isAvailable else { return nil }
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition   // audio stays on the Mac
-        task = recognizer.recognitionTask(with: request) { [weak self] result, _ in
-            guard let text = result?.bestTranscription.formattedString else { return }
-            self?.lock.withLock { self?.latest = text }
-            onText(text)
+        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            guard let self else { return }
+            if let text = result?.bestTranscription.formattedString {
+                self.lock.withLock { self.latest = text }
+                onText(text)
+            }
+            if result?.isFinal == true || error != nil { self.completion.continuation.finish() }
         }
     }
 
@@ -796,9 +801,19 @@ final class SFPartials: PartialRecognizer, @unchecked Sendable {
 
     func finish() async -> String? {
         request.endAudio()
+        // A recognizer may never deliver a final callback. End the stream even in that case.
+        let timeout = Task { [completion] in
+            try await Task.sleep(for: .milliseconds(300))
+            completion.continuation.finish()
+        }
+        for await _ in completion.stream {}
+        timeout.cancel()
         task?.cancel()
         return lock.withLock { latest }
     }
 
-    func cancel() { task?.cancel() }
+    func cancel() {
+        completion.continuation.finish()
+        task?.cancel()
+    }
 }

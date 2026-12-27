@@ -35,8 +35,12 @@ enum ChineseVoice {
             sink.finish(throwing: ToolError.failed("Use the phone voice"))
         }
         defer { work.cancel(); timer.cancel(); sink.finish() }
-        for try await samples in results { return samples }
-        throw CancellationError()
+        return try await withTaskCancellationHandler {
+            for try await samples in results { return samples }
+            throw CancellationError()
+        } onCancel: {
+            sink.finish(throwing: CancellationError())
+        }
     }
 
     /// Tingting, which comes with macOS, else the best Mandarin voice installed.
@@ -64,13 +68,17 @@ enum ChineseVoice {
         let limit = Task { try await Task.sleep(for: patience); part.finish() }
         defer { firstBuffer.cancel(); limit.cancel(); synthesizer.stopSpeaking(at: .immediate); withExtendedLifetime(end) {} }   // the synthesizer doesn't keep its delegate
         var samples: [Float] = [], voiceRate = 0.0, isWhole = false
-        for await buffer in parts {
-            firstBuffer.cancel()
-            guard let buffer else { isWhole = true; break }
-            let plain = AVAudioFormat(standardFormatWithSampleRate: buffer.format.sampleRate, channels: 1)!
-            guard let sound = Dictation.convert(buffer, to: plain), let channel = sound.floatChannelData else { continue }
-            voiceRate = plain.sampleRate
-            samples += UnsafeBufferPointer(start: channel[0], count: Int(sound.frameLength))
+        await withTaskCancellationHandler {
+            for await buffer in parts {
+                firstBuffer.cancel()
+                guard let buffer else { isWhole = true; break }
+                let plain = AVAudioFormat(standardFormatWithSampleRate: buffer.format.sampleRate, channels: 1)!
+                guard let sound = Dictation.convert(buffer, to: plain), let channel = sound.floatChannelData else { continue }
+                voiceRate = plain.sampleRate
+                samples += UnsafeBufferPointer(start: channel[0], count: Int(sound.frameLength))
+            }
+        } onCancel: {
+            part.finish()
         }
         try Task.checkCancellation()
         if !isWhole || samples.isEmpty {

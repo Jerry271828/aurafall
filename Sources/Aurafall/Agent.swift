@@ -347,7 +347,7 @@ final class Agent {
     }
 
     /// The app a longer request starts with, opened at once while Claude plans the rest.
-    private var opening: (app: String, problem: Task<String?, Never>, isOver: Bool)?
+    private var opening: (id: UUID, app: String, problem: Task<String?, Never>, isOver: Bool)?
     private static let openingWait: TimeInterval = 0.5
 
     func openFirstApp(of text: String) {
@@ -358,8 +358,9 @@ final class Agent {
     private static func firstApp(in text: String) -> String? { ReactionLog.shared.knowsBetter(text) ? nil : QuickRoute.firstApp(in: text, appNamed: AppControl.installedName) }
 
     func startOpening(_ app: String) {
-        opening = (app, Task {
-            defer { if opening?.app == app { opening?.isOver = true } }
+        let id = UUID()
+        opening = (id, app, Task {
+            defer { if opening?.id == id { opening?.isOver = true } }
             do {
                 if let standIn = Tools.standIn { _ = await standIn("open_app", ["name": app]) } else { try await AppControl.open(app) }
                 return nil
@@ -486,6 +487,7 @@ final class Agent {
         guard let process else { return }
         process.terminationHandler = nil
         if process.isRunning { process.terminate() }
+        try? stdin?.close()
         self.process = nil
         stdin = nil
     }
@@ -526,7 +528,12 @@ final class Agent {
             "headers": ["Authorization": "Bearer \(MCPServer.shared.token)"],
         ]]]
         let mcpJSON = String(data: try JSONSerialization.data(withJSONObject: mcp), encoding: .utf8) ?? "{}"
-        var prompt = AppName.put(in: Self.systemPrompt)
+        let guest = Tools.standIn != nil && MCPServer.shared.guestTools != nil
+        var prompt = guest ? """
+        You are \(AppName.current). Use screenshot pixels. Act on the supplied frame immediately.
+        Each action returns a new frame. Batch only predictable steps with do_steps.
+        Recheck the result and stop. Retain needed values across views. Ask before unsafe actions.
+        """ : AppName.put(in: Self.systemPrompt)
         if !settings.customInstructions.isEmpty {
             prompt += "\n\nThe user's saved preferences (always follow):\n\(settings.customInstructions)"
         }
@@ -563,7 +570,7 @@ final class Agent {
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
         p.standardInput = inPipe; p.standardOutput = outPipe; p.standardError = errPipe
         Self.follow(outPipe) { [weak p] in if let p, p === Agent.shared.process { Agent.shared.consume($0) } }   // not what a replaced Claude still had to say
-        Self.follow(errPipe) { Agent.shared.stderrTail = String((Agent.shared.stderrTail + String(decoding: $0, as: UTF8.self)).suffix(2000)) }
+        Self.follow(errPipe) { [weak p] in if let p, p === Agent.shared.process { Agent.shared.stderrTail = String((Agent.shared.stderrTail + String(decoding: $0, as: UTF8.self)).suffix(2000)) } }
         p.terminationHandler = { proc in
             Task { @MainActor in Agent.shared.didExit(proc) }
         }
@@ -599,11 +606,14 @@ final class Agent {
         guard proc === process else { return }
         process = nil
         stdin = nil
+        let wasActive = turnActive
         forgetTurn()
         if proc.terminationStatus != 0 {
             let detail = stderrTail.split(separator: "\n").last.map(String.init) ?? "exit \(proc.terminationStatus)"
             Session.shared.phase = .error(detail)
             Session.shared.reply = "Claude stopped: \(detail)"
+        } else if wasActive {
+            Session.shared.phase = .idle
         }
     }
 
@@ -686,12 +696,13 @@ final class Agent {
             (turnActive, joinedTurn, isReplying) = (false, false, false)
             headStart = nil
             recordUsage(e, seconds: Date().timeIntervalSince(turnStart))
-            if told != nil {   // checked, and right
+            if told != nil, e["is_error"] as? Bool != true {   // checked, and right
                 told = nil
-                if callsInTurn == 1, e["is_error"] as? Bool != true, let routine { Routine.learn(routine, front: requestFront) }
+                if callsInTurn == 1, let routine { Routine.learn(routine, front: requestFront) }
                 recycleIfLarge()
                 return
             }
+            told = nil
             let isOffline = ["no_response", "connection_failed"].contains(e["api_error"] as? String)
             if isOffline, timesOffline < Self.offlineLimit { return carryOn() }
             if e["is_error"] as? Bool == true {

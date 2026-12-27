@@ -751,3 +751,14 @@ extension SharedAgentTests {
         #expect(picture.status == 200 && picture.head.contains("image/jpeg") && picture.body.prefix(2) == Data([0xFF, 0xD8]))
     }
 }
+
+@MainActor @Test func stoppingDuringStartupDoesNotReopenThePhoneServer() async throws {
+    let server = PhoneServer()
+    defer { server.stop() }
+    let stop = Task { @MainActor in server.stop() }
+    do { try await server.start(port: 0) } catch is CancellationError {}
+    await stop.value
+    #expect(!server.isRunning)
+    try await server.start(port: 0)
+    #expect(server.isRunning && server.port != 0)
+}

@@ -10,6 +10,8 @@ final class MCPServer {
     let token = UUID().uuidString + UUID().uuidString
     private(set) var port: UInt16 = 0
     private var listener: NWListener?
+    // The simulator implements only a subset of Mac tools. Never advertise unavailable actions.
+    var guestTools: Set<String>?
 
     func start() throws {
         let params = NWParameters.tcp
@@ -25,7 +27,10 @@ final class MCPServer {
         }
         listener.start(queue: .global())
         _ = ready.wait(timeout: .now() + 3)
-        guard let p = listener.port?.rawValue, p != 0 else { throw ToolError.failed("MCP server failed to start") }
+        guard let p = listener.port?.rawValue, p != 0 else {
+            listener.cancel()
+            throw ToolError.failed("MCP server failed to start")
+        }
         port = p
         self.listener = listener
     }
@@ -81,6 +86,9 @@ final class MCPServer {
         case "ping":
             return .success([:])
         case "tools/list":
+            if Tools.standIn != nil, let guestTools = shared.guestTools {
+                return .success(["tools": Tools.definitions.filter { guestTools.contains($0["name"] as? String ?? "") }])
+            }
             return .success(["tools": Tools.definitions + ReactionLog.shared.tools])
         case "tools/call":
             guard let name = params["name"] as? String else { return .failure(.invalid("missing tool name")) }

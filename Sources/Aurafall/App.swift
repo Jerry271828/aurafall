@@ -24,6 +24,7 @@ struct AurafallApp: App {
             let ok = MainActor.assumeIsolated { AppIcon.writePNG(to: url) }
             exit(ok ? 0 : 1)
         }
+        signal(SIGPIPE, SIG_IGN)   // or a request sent to a Claude that has just stopped would end the app without a word; the programs it starts don't inherit this
     }
 
     /// Exercise the shipped resources before starting input monitors, accounts or network services.
