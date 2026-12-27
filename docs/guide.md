@@ -150,7 +150,7 @@ Run `scripts/release.sh` for a timestamped Mac app and ZIP in `build/`. It defau
 
 For mobile packaging and test instructions see the [mobile release checklist](mobile-release.md).
 
-For the complete local release check, run `scripts/integrate.sh`. It needs the [OSWorld setup](osworld.md), Bun with Chromium, the [Android toolchain](../Android/Jarvis/README.md) and the local speech models, which may download on first use. It runs the Swift suite, the synthetic OSWorld loop, desktop challenge checks, voice playback into transcription, phone browser and Jarvis network tests, and builds both deliverables. It does not provision a VM, invoke a paid model or install either app.
+For the complete local release check, run `scripts/integrate.sh`. It needs the [OSWorld setup](osworld.md), Bun with Chromium, the [Android toolchain](../Android/Jarvis/README.md) and the local speech models, which may download on first use. It runs the Swift suite, the synthetic OSWorld loop, desktop challenge checks, voice playback into transcription, phone browser tests, portable iOS tests on macOS, Android and iOS client tests against the Mac server, and builds both deliverables. It does not provision a VM, invoke a paid model or install either app.
 
 
 For timing in Instruments, record the Points of Interest or os_signpost instrument and filter by `app.aurafall` and `Latency`. The intervals cover Tool, Transcription, Accessibility and Capture. Events include SpeechPause, Route, ModelWrite, Input, LiveFrame, ReusedTranscript, Stop and Takeover. These signposts contain no request text, keys, screenshots or audio.
