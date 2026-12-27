@@ -499,5 +499,5 @@ func e2eShortCommandsActAtOnce() async throws {
     #expect(tap.samplesSoFar().count == count)
     for _ in 0..<5 { tap.ingest(try sound(0.001)) }
     #expect(tap.finishName(ifUnchanged: current))
-    #expect(tap.samplesSoFar().count == AudioTap.onset)
+    #expect(tap.samplesSoFar().isEmpty)
 }

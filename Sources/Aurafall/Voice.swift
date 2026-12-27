@@ -774,11 +774,12 @@ final class AudioTap: @unchecked Sendable {
     func samplesSoFar() -> [Float] { lock.withLock { samples } }
 
     /// Recognition runs concurrently with capture. Only retire the sentence
-    /// we actually checked, keeping the onset of a possible quiet next word.
+    /// we actually checked. Padding from the previous pause can make a
+    /// single stranger sound like a mixture to the speaker filter.
     func finishName(ifUnchanged end: Date) -> Bool {
         lock.withLock {
             guard lastLoudAt == end else { return false }
-            samples = Array(samples.suffix(Self.onset))
+            samples = []
             past = []
             (isWaiting, isAnnounced, loudness, softLeft) = (true, false, 0, 0)
             return true
