@@ -24,6 +24,7 @@ struct WakeName {
             if let end = nameEnd(in: words, from: i + 1) { return trimmed(after(end)) }
         }
         guard let first = words.first?.text else { return nil }
+        if letters == "jarvis", Self.greetings.contains(where: { first == $0 + letters }) { return trimmed(after(0)) }
         // Then a pause must follow the name, or "A Friday would work" would wake a Friday.
         let glued = letters.count >= 4 && Self.misheardGreetings.contains { first.hasPrefix($0) && matches(String(first.dropFirst($0.count))) }   // "Hijarvis"
         guard let end = glued ? 0 : Self.misheardGreetings.contains(first) ? nameEnd(in: words, from: 1) : nil else { return nil }
@@ -47,12 +48,38 @@ struct WakeName {
     func bye(in text: String) -> (isFirst: Bool, isLast: Bool) {
         let words = Self.words(text)
         func isAside(_ part: ArraySlice<(text: String, range: Range<String.Index>)>) -> Bool { part.allSatisfy { Self.farewell.contains($0.text) || matches($0.text) } }
+        if letters.count >= 4, let first = words.first?.text,
+           Self.byes.contains(where: { first == $0 + letters }), isAside(words.dropFirst()) { return (true, true) }
         for i in words.indices where Self.byes.contains(words[i].text) || Self.misheardByes.contains(words[i].text) {
             guard let end = nameEnd(in: words, from: i + 1) else { continue }
             let isFirst = isAside(words[..<i]), isLast = isAside(words[(end + 1)...])
             return Self.byes.contains(words[i].text) ? (isFirst, isLast) : (isFirst && isLast, isFirst && isLast)   // "buy Jarvis a coffee"
         }
         return (false, false)
+    }
+
+    /// Stronger than a standalone "bye" for retries and talking over a reply.
+    func isNamedGoodbye(_ text: String) -> Bool {
+        let match = bye(in: text)
+        return match.isFirst && match.isLast
+    }
+
+    /// A quiet "Bye Jarvis" can be joined into one word ("Bijarvis",
+    /// "Bajavas"). Require two short readings with similar onsets and at least
+    /// one phonetic name match. Never use this for wake-up or ordinary text.
+    func confirmsFusedGoodbye(_ text: String, retry: String) -> Bool {
+        guard letters == "jarvis" else { return false }
+        func suffix(_ text: String) -> String? {
+            let words = Self.words(text)
+            guard words.count == 1, let word = words.first?.text, (7...9).contains(word.count),
+                  ["baj", "bij", "byj", "vaj", "vij"].contains(String(word.prefix(3))), word.hasSuffix("s") else { return nil }
+            return String(word.dropFirst(2))
+        }
+        guard let first = suffix(text), let second = suffix(retry),
+              [text, retry].contains(where: { Self.words($0).first?.text.first == "b" }) else { return false }
+        let a = first.replacingOccurrences(of: "b", with: "v")
+        let b = second.replacingOccurrences(of: "b", with: "v")
+        return Self.edits(a, b) <= 1 && (matches(first) || matches(second))
     }
 
     /// "Bye Jarvis", or "bye" with only what people say around it, so "say bye to Maya" is still a request.

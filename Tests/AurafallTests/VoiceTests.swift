@@ -466,3 +466,20 @@ func e2eShortCommandsActAtOnce() async throws {
         if stopped != nil, let asked { #expect(await asked.value.contains("stopped the session")) }
     }
 }
+
+@Test func aLoudRequestDoesNotMaskAQuietWakeOrGoodbye() throws {
+    let tap = AudioTap(), calls = LiveTexts()
+    tap.onVoice = { calls.add("voice") }
+    tap.ingest(try sound(0.001))
+    tap.ingest(try sound(0.7))
+    #expect(calls.all.count == 1)
+    _ = tap.takeSamples()
+    tap.ingest(try sound(0.001))
+    #expect(calls.all.count == 1)
+    tap.ingest(try sound(0.012))
+    #expect(calls.all.count == 2)
+    tap.ingest(try sound(0.7))
+    tap.reset(sink: nil)
+    tap.ingest(try sound(0.012))
+    #expect(calls.all.count == 3)
+}
