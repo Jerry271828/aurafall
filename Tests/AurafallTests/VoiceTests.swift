@@ -326,6 +326,9 @@ final class LiveTexts: @unchecked Sendable {
 /// The whole way from speech to Claude's first action, with audio fed in instead of the microphone. Opt-in: AURAFALL_E2E=1 swift test --filter e2eSpokenRequest
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eSpokenRequestActsAtOnce() async throws {
+    let locked = Voice.isScreenLocked
+    Voice.isScreenLocked = { false }
+    defer { Voice.isScreenLocked = locked }
     Agent.sharesScreen = false
     AppSettings.shared.speakReplies = false
     defer { AppSettings.shared.speakReplies = true }
@@ -382,34 +385,55 @@ func audio(_ parts: [(String, silence: Double)], by voice: String = "Samantha") 
     return (samples, voiceEnd)
 }
 
-/// A developer's chain, spoken: real voice pipeline and Claude, pretend Mac. Opt-in: AURAFALL_E2E=1 swift test --filter e2eSpokenChain
+/// Whole tasks, spoken: real voice pipeline and Claude, pretend Mac. Are they done right, and how soon after the last word?
+/// Opt-in: AURAFALL_E2E=1 swift test --filter e2eSpokenChains   (AURAFALL_CHAINS=dev-server,ask-chatgpt says only those)
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
-func e2eSpokenChainIsDoneQuickly() async throws {
-    AppSettings.shared.speakReplies = false
-    let mac = PretendMac(), session = Session.shared, voice = Voice.shared
-    Tools.standIn = { await mac.run($0, $1) }
-    try MCPServer.shared.start()
-    session.phase = .idle
-    Agent.clearHistory()
-    Agent.shared.prewarm()
-    #expect(await voice.prepare())
-    session.micOn = true
-    defer { voice.stop(); Agent.shared.interrupt(); Agent.clearHistory(); Tools.standIn = nil; AppSettings.shared.speakReplies = true }
-    try await Task.sleep(for: .seconds(8))
-    let (samples, voiceEnd) = try audio([("open the terminal, run npm run dev, and then open local host three thousand in Chrome", silence: 14)])
-    let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frames = 512, began = Date()
-    var n = 0
-    while n * frames < samples.count {
-        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
-        buffer.frameLength = AVAudioFrameCount(frames)
-        for i in 0..<frames { buffer.floatChannelData![0][i] = n * frames + i < samples.count ? samples[n * frames + i] : 0 }
-        voice.tap.ingest(buffer)
-        n += 1
-        try await Task.sleep(for: .seconds(max(0.001, Double(n * frames) / 24_000 - Date().timeIntervalSince(began))))
+func e2eSpokenChainsAreDoneQuickly() async throws {
+    let locked = Voice.isScreenLocked, session = Session.shared, voice = Voice.shared, agent = Agent.shared, settings = AppSettings.shared
+    (Voice.isScreenLocked, settings.speakReplies) = ({ false }, false)
+    defer { voice.stop(); agent.interrupt(); Agent.clearHistory(); (Tools.standIn, settings.speakReplies, Voice.isScreenLocked, session.phase) = (nil, true, locked, .idle) }
+    if MCPServer.shared.port == 0 { try MCPServer.shared.start() }
+    let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frames = 512
+    let ids = ProcessInfo.processInfo.environment["AURAFALL_CHAINS"]?.components(separatedBy: ",")
+        ?? ["dev-server", "side-by-side", "cursor-chat", "ask-chatgpt", "error-to-chatgpt", "slack-update", "point-where", "deploy-check", "site-first"]
+    for chain in (Chain.all + Chain.daily + Chain.pointing).filter({ ids.contains($0.id) }) {
+        let mac = PretendMac(), cost = settings.usageWeekCost
+        chain.given(mac)
+        Tools.standIn = { await mac.run($0, $1) }
+        agent.interrupt()
+        Agent.clearHistory()
+        Agent.record("User: Good morning, it's day \(UUID().uuidString.prefix(8)).")   // or its screenshots would still be in Claude's cache
+        Routine.forgetAll()
+        (session.phase, session.reply, session.transcript) = (.idle, nil, [])
+        agent.prewarm()
+        #expect(await AppControl.waitUntil(60) { !agent.warming })
+        #expect(await voice.prepare())
+        session.micOn = true
+        let (spoken, spokenEnd) = try audio([(chain.says, silence: 1)]), lead = 0.5   // nobody speaks the moment the microphone opens
+        let samples = [Float](repeating: 0, count: Int(lead * 24_000)) + spoken, voiceEnd = lead + spokenEnd, began = Date()
+        var times: [String: Double] = [:], n = 0
+        func at(_ name: String, _ date: Date = Date()) { if times[name] == nil { times[name] = date.timeIntervalSince(began) - voiceEnd } }
+        while n * frames < samples.count || (session.isWorking || !session.transcript.contains { $0.hasPrefix("You:") }) && Date().timeIntervalSince(began) < voiceEnd + 60 {
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+            buffer.frameLength = AVAudioFrameCount(frames)
+            for i in 0..<frames { buffer.floatChannelData![0][i] = n * frames + i < samples.count ? samples[n * frames + i] : 0 }
+            voice.tap.ingest(buffer)
+            n += 1
+            if session.startedEarly { at("head start") }
+            if session.transcript.contains(where: { $0.hasPrefix("You:") }) { at("accepted") }
+            try await Task.sleep(for: .seconds(max(0.001, Double(n * frames) / 24_000 - Date().timeIntervalSince(began))))
+        }
+        at("replied")
+        await AppControl.waitUntil(30) { !agent.isChecking }
+        mac.actions.first.map { at("first action", $0.at) }
+        mac.log.first { $0.at.timeIntervalSince(began) > voiceEnd }.map { at("first step after", $0.at) }
+        mac.actions.last.map { at("last action", $0.at) }
+        let isRight = chain.isDone(mac)
+        print("SPOKENCHAIN \(chain.id)\t\(isRight ? "right" : "WRONG")\t" + times.sorted { $0.value < $1.value }.map { $0.key + String(format: " %+.2f", $0.value) }.joined(separator: "\t") + String(format: "\t$%.4f", settings.usageWeekCost - cost))
+        print("SPOKENCHAIN \(chain.id)\t", session.transcript.filter { $0.hasPrefix("You:") }, mac.log.map { String(format: "%+.2f ", $0.at.timeIntervalSince(began) - voiceEnd) + $0.name + " " + $0.detail.prefix(24) }, session.reply ?? "nil")
+        #expect(isRight, "\(chain.id)")
+        voice.stop()
     }
-    print("SPOKENCHAIN heard \(session.transcript.filter { $0.hasPrefix("You:") })\nSPOKENCHAIN after the voice ended:",
-          mac.log.map { String(format: "%+.2f ", $0.at.timeIntervalSince(began) - voiceEnd) + $0.name + " " + $0.detail.prefix(24) }, session.reply ?? "nil")
-    #expect(mac.shell.isServing && mac.page.contains("localhost:3000"))
 }
 
 /// Short spoken commands and "stop", which must not wait for the live text, and noises, which must do nothing. Opt-in: AURAFALL_E2E=1 swift test --filter e2eShortCommands

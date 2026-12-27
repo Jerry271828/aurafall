@@ -157,6 +157,42 @@ enum QuickRoute: Equatable {
             ?? capture("^(?:" + doing + #")\b.*\sin\s+(?:the\s+)?(.+)$"#, first)).flatMap(appNamed)
     }
 
+    /// The apps and well-known sites a longer request starts with, as in "open Chrome, go to YouTube and…": they can be opened while the user is still talking.
+    /// `soFar` as for `firstApp`. A site always needs something after its name: "go to YouTube" may become "go to YouTube Music", and each would get a tab.
+    static func openings(in text: String, soFar: Bool = false, appNamed: (String) -> String?) -> [QuickRoute] {
+        let parts = parts(text)
+        var found: [QuickRoute] = []
+        for (i, part) in parts.enumerated() {
+            let hasMore = i + 1 < parts.count
+            var route = parse(part, appNamed: appNamed)
+            if route == nil, case .openApp = found.last { route = parse("open " + part, appNamed: appNamed) }
+            switch route {
+            case .openApp where hasMore || soFar: found.append(route!)
+            case .openURL(let url) where hasMore && (url.host() == "localhost" || sites.values.contains(url.absoluteString)): found.append(route!)
+            default: return found.isEmpty ? firstApp(in: text, soFar: soFar, appNamed: appNamed).map { [.openApp($0)] } ?? [] : found
+            }
+        }
+        return found
+    }
+
+    /// The app that "ask ChatGPT what…" or "tell the team on Slack that…" is for. Not while they are still talking: Claude needs a picture of what they were looking at.
+    static func chatApp(in text: String, appNamed: (String) -> String?) -> String? {
+        let s = core(text)
+        guard !matches(#"\b(?:this|these|those|here|page|screen)\b"#, s) else { return nil }   // Claude may have to read more of it
+        return (capture(#"^ask\s+(chat\s?gpt)\s+\S+\s+\S"#, s)
+            ?? capture(#"^(?:tell|message|ask|let|write|send|post|reply)\b.*?\s(?:on|in)\s+(slack|discord|whatsapp|telegram|messages|teams)\b"#, s)).flatMap(appNamed)
+    }
+
+    var isSite: Bool { if case .openURL = self { true } else { false } }
+    /// The app or site this opens.
+    var place: String? {
+        switch self {
+        case .openApp(let name): name
+        case .openURL(let url): url.host() ?? url.absoluteString
+        default: nil
+        }
+    }
+
     /// "I'm leaving, keep working" and everything about staying awake.
     private static func away(_ s: String) -> QuickRoute? {
         if let request = StayAwakeRequest.parse(s) { return .stayAwake(request) }

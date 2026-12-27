@@ -30,7 +30,7 @@ struct Chain: CustomTestStringConvertible, Sendable {
             Set(mac.agents.map(\.kind)) == ["claude", "codex"] && mac.notes.last?.lowercased().contains("cart bug") == true && mac.notes.last?.lowercased().contains("qty") == true
         },
         Chain(id: "side-by-side", says: "Put Cursor on the left and Chrome on the right, and open cart.ts in Cursor.") { mac in
-            mac.placed["Cursor"] == "tile_left" && mac.placed["Google Chrome"] == "tile_right" && mac.file.contains("cart")
+            mac.placed["Cursor"] == "tile_left" && mac.placed["Google Chrome"] == "tile_right" && mac.file.lowercased().contains("cart")
         },
         Chain(id: "deploy-check", says: "Check on Vercel whether the last deploy of the shop worked, and if it failed write the error in a new note titled deploy bug.") { mac in
             mac.notes.last?.lowercased().contains("deploy bug") == true && mac.notes.last?.contains("zod") == true
@@ -42,7 +42,7 @@ struct Chain: CustomTestStringConvertible, Sendable {
             (mac.shell.ran.contains { $0.contains("dark") && $0.hasPrefix("git") } || mac.agents.contains { $0.task.contains("branch") }) && mac.agents.count == 2 && Set(mac.agents.map(\.kind)) == ["claude", "codex"]
         },
         Chain(id: "cursor-chat", says: "Open Cursor, go to cart.ts and ask the AI chat in there to multiply the price by the quantity.") { mac in
-            mac.file.contains("cart") && mac.chat.count == 1 && mac.chat[0].lowercased().contains("quantity") && mac.edits.isEmpty
+            mac.file.lowercased().contains("cart") && mac.chat.count == 1 && mac.chat[0].lowercased().contains("quantity") && mac.edits.isEmpty
         },
         Chain(id: "docs-note", says: "Look up how to add Stripe checkout to Next.js in the Stripe docs and write the steps in a new note.") { mac in
             mac.notes.last?.lowercased().contains("session") == true && mac.notes.last?.lowercased().contains("webhook") == true
@@ -167,6 +167,28 @@ func e2eVibeCoding(_ chain: Chain) async throws {
     #expect(soFar("Open the terminal.") == "Terminal")
     #expect(soFar("In the terminal") == "Terminal")
     for text in ["Open the", "Open the terminals of", "Don't open Cursor", "Close Cursor"] { #expect(soFar(text) == nil, "\(text)") }
+}
+
+@Test func leadingAppsAndSitesOpenWhileTheUserIsStillTalking() {
+    let apps = ["cursor": "Cursor", "terminal": "Terminal", "chrome": "Google Chrome", "slack": "Slack", "chatgpt": "ChatGPT"]
+    func openings(_ s: String, soFar: Bool = false) -> [String] { QuickRoute.openings(in: s, soFar: soFar) { apps[$0.lowercased()] }.compactMap(\.place) }
+    #expect(openings("Open Chrome, go to YouTube and play some jazz") == ["Google Chrome", "www.youtube.com"])
+    #expect(openings("go to GitHub and open the newest issue") == ["github.com"])
+    #expect(openings("open Cursor and Terminal and run the tests") == ["Cursor", "Terminal"])
+    #expect(openings("Run the tests in the terminal, and then push") == ["Terminal"])
+    #expect(openings("open Cursor, then go to", soFar: true) == ["Cursor"] && openings("Open the terminal", soFar: true) == ["Terminal"])
+    // It may go on as "YouTube Music". An address may be misheard, and a search needs all of its words.
+    for text in ["go to YouTube", "go to exmaple.com and log in", "search YouTube for jazz and play the first one", "don't open Cursor, just tell me", "delete the file and open Cursor"] {
+        #expect(openings(text) == [] && openings(text, soFar: true) == [], "\(text)")
+    }
+    func chat(_ s: String) -> String? { QuickRoute.chatApp(in: s) { apps[$0.lowercased()] } }
+    #expect(chat("Ask ChatGPT what a git rebase is.") == "ChatGPT" && chat("Tell the dev channel on Slack that the fix is live") == "Slack")
+    for text in ["Ask ChatGPT.", "Ask ChatGPT what this error means", "Summarize this page on Slack", "Ask Claude what a rebase is", "Slack is slow, tell me why"] { #expect(chat(text) == nil, "\(text)") }
+}
+
+@MainActor @Test func aRoutineLeavesOutTheSiteAurafallOpens() {
+    let routine = Routine(request: "go to GitHub and open a new tab", steps: [["tool": "open_url", "args": ["url": "https://github.com/"]], ["tool": "press_keys", "args": ["keys": "cmd+t"]]], say: "Done.")
+    #expect(routine.steps(besides: [.openURL(URL(string: "https://github.com")!)]).count == 1 && routine.steps(besides: [.openApp("Cursor")]).count == 2)
 }
 
 @Test func stepsAreReadWhileTheyAreWritten() throws {

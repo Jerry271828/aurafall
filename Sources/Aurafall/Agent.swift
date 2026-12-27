@@ -43,8 +43,11 @@ final class Agent {
     with say "Your server is running and open in Chrome." and again true
       several commands: type and wait for each in the same batch; ctrl+c stops a server; gh repo view --web opens the repo's page
       Cursor or VS Code: cmd+p, type_text a file name, press_keys return; cmd+l for the AI chat, type_text, press_keys return
-      ask ChatGPT or Claude in its app: open_app ChatGPT, press_keys cmd+n, type_text the question with everything it needs, press_keys return, with say; \
-    only if a later step needs the answer: wait {until:"answer", seconds:90}. On its site browser_navigate first; a ?q= link isn't sent by itself
+      ask ChatGPT, which means its app, running or not, unless they say otherwise: open_app ChatGPT, press_keys cmd+n, type_text the question with everything it needs, \
+    watch_chat_response {surface:"chatgpt-desktop", title:"…"}, press_keys return, with say; only if a later step needs the answer: wait {until:"answer", seconds:90}. \
+    In the Claude app the same with claude-desktop. Asking an AI what the user wants asked needs no confirm_action. On a site browser_navigate first; a ?q= link isn't sent by itself
+      put Cursor on the left and Chrome on the right: open_app Google Chrome, window_action {app:"Google Chrome", action:"tile_right"}, open_app Cursor, window_action {app:"Cursor", action:"tile_left"}; \
+    last the one to go on in
       Claude Code in the terminal: to start it, type_text 'cd ~/code/app && claude "the task"'; if it is already open there, type_text the task, press_keys return. \
     Escape interrupts it, /clear starts afresh. Its permission questions are the user's to answer: press return only if they said yes
       Slack: cmd+k, type_text the channel or person, press_keys return, type_text the message; then confirm_action with the step press_keys return
@@ -62,13 +65,13 @@ final class Agent {
     (opening and arranging apps, files and pages, starting a server or running a fixed command). Aurafall then repeats them at once when asked. \
     Leave it out if you wrote or chose anything from what you saw.
     - Never guess a wait: use wait with until, and don't check again what its output already showed. Told to commit or push, do it in one go. What the user tells you to do in an app they name, do in that app.
-    - Run commands (tests, git, servers, installs) yourself in the terminal. If the request hangs on a result ("if it fails"), get that result first.
+    - Run commands (tests, git, servers, installs) yourself in the terminal, in the folder it is in unless they name one or you remember the project's; if that was wrong, the output shows it. If the request hangs on a result ("if it fails"), get that result first.
     - Writing or fixing code and questions for other AIs go to start_agents, not to a terminal or chat window, unless the user names one: they run at \
     the same time in the background. Pass on what you have found out, such as the error. Give each a complete, self-contained task, including preparation such as a new branch. Start independent jobs together in one call. \
     They can take minutes and the user hears when they finish, so reply as soon as they have started. Use agent_results with ids to wait for specific jobs and first=true for the earliest result. Call agent_results only if the user \
     asked for something more that needs the answers (compare, combine, write them somewhere), after your other work.
     - When asked to message a Claude or Codex chat in an Orca workspace, use list_orca_chats and send_orca_chat. If multiple chats could be meant, ask which one. The send tool asks for approval and tracks the exact turn.
-    - Claude and ChatGPT or Codex can each be in a desktop app, in Orca or in the background. If the user wants something sent to one of them and neither their words, the chat they are talking about nor the last request show which, \
+    - Claude and Codex can each be in a desktop app, in Orca or in the background. If the user wants something sent to one of them and neither their words, the chat they are talking about nor the last request show which, \
     call ask_user first, such as "In the Claude app, or in your Orca chat?" Don't pick one yourself, and never send the same message to a second place unless they ask.
     - When sending a request in the ChatGPT, Claude or DeepSeek Harness desktop app, prepare the message and obtain any required approval. Then call watch_chat_response with that app just before you send it. If sending needs another try, call it again just before that; the new try is tracked and announced as usual, so don't mention the first one. Chats on websites can't be tracked, so don't promise an alert for those. Don't report that the other app has finished while it is generating.
     - Use ask_sentient only when the user asks for Sentient (Sentient OS, sometimes heard as "sentinel").
@@ -111,6 +114,13 @@ final class Agent {
     windows or quitting apps that may have unsaved changes, and before sending anything.
     """
 
+    /// Anthropic's own words for this, at the end as they advise. Sonnet 5.6 can't be told not to think at all, and often thought for one to three seconds before its first step.
+    private static let thinkLess = """
+    Use absolutely minimal thinking, however long or hard the request is. Go on instinct and reply immediately. Even one line of thinking is a noticeable delay. \
+    The one exception is arithmetic that takes several steps: always work that out in your thinking, using only numbers. Your reply should still be complete. \
+    If you're missing information, look it up before you reply.
+    """
+
     var isRunning: Bool { process?.isRunning == true }
 
     func send(_ text: String, note: String? = nil) {
@@ -118,7 +128,7 @@ final class Agent {
         do {
             if isRunning, launchedConfig != currentConfig { interrupt() }   // tier or instructions changed
             if !isRunning { try launch() }
-            openFirstApp(of: text)
+            openFirst(of: text)
             let length = turnActive ? nil : ReplyLength.shared.choose(for: text)
             ReactionLog.shared.willReply(length)
             deliver(text, note, length)
@@ -149,7 +159,7 @@ final class Agent {
         }
         let past = historyOwed ? Self.pastConversation : nil
         let id = turn, target = stdin
-        let first = Self.firstApp(in: text), before = glance
+        let first = Self.openings(in: text, isSeen: early != nil), before = glance
         glance = nil
         let inChinese = early == nil ? PhoneLink.shared.language.noteForClaude : nil   // a head start is always from the Mac's microphone
         let screenTask: Task<ToolResult?, Never>? = !look ? nil : early != nil || opening?.isOver != false ? before ?? Task { await Self.currentScreen() } : Task {
@@ -165,7 +175,7 @@ final class Agent {
                 return
             }
             let cutOff = droppedEarly ? "[The user was still talking, so ignore the unfinished request before this one.]" : nil
-            let begun = first.map { "[\(AppName.current) itself is bringing \($0) to the front, so don't open it again.\(early != nil ? " The picture may be from just before that." : "")]" }
+            let begun = first.isEmpty ? nil : "[\(AppName.current) itself is opening \(first.compactMap(\.place).joined(separator: " and ")) and bringing it to the front, so go on from there and don't open it again.\(early != nil ? " The picture may be from just before that." : "")]"
             let full = [past, cutOff, takeNotes(), text, note, inChinese, begun, ReplyLength.note(length), AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
             do {
                 Performance.trace.emitEvent("ModelWrite")
@@ -324,7 +334,7 @@ final class Agent {
         guard ready.text == text else { cancelEarly(); return false }
         early = nil
         ReactionLog.shared.willReply(ready.length)
-        openFirstApp(of: text)
+        openFirst(of: text, isSeen: true)
         logRequest(text)
         ready.events.forEach(handle)
         ready.calls.forEach { $0.resume(returning: true) }
@@ -376,25 +386,42 @@ final class Agent {
         return "Not done yet: your previous reply was cut off after these steps had already run:\n\(started.run.log.joined(separator: "\n"))\nTake a screenshot and send only what is left."
     }
 
-    /// The app a longer request starts with, opened at once while Claude plans the rest.
-    private var opening: (id: UUID, app: String, problem: Task<String?, Never>, isOver: Bool)?
+    /// The apps and sites a longer request starts with, opened at once while Claude plans the rest.
+    private var opening: (id: UUID, problem: Task<String?, Never>, isOver: Bool)?
     private static let openingWait: TimeInterval = 0.5
+    /// What was already opened for the request being sent, while the user was saying it.
+    var opened: [QuickRoute] = []
 
-    func openFirstApp(of text: String) {
-        opening = nil
-        if let app = Self.firstApp(in: text) { startOpening(app) }
+    /// `isSeen`: Claude has its picture of what the user was looking at.
+    func openFirst(of text: String, isSeen: Bool = false) {
+        let first = Self.openings(in: text, isSeen: isSeen), rest = first.filter { !opened.contains($0) }
+        if !rest.isEmpty { startOpening(rest) }
+        else if let last = first.last { if case .openApp = last { startOpening([last]) } }   // they may have clicked elsewhere since; a site would get a second tab
+        else { opening = nil }
     }
     /// Not where the user has said before that another app was meant.
-    private static func firstApp(in text: String) -> String? { ReactionLog.shared.knowsBetter(text) ? nil : QuickRoute.firstApp(in: text, appNamed: AppControl.installedName) }
+    private static func openings(in text: String, isSeen: Bool) -> [QuickRoute] {
+        guard !ReactionLog.shared.knowsBetter(text) else { return [] }
+        let first = QuickRoute.openings(in: text, appNamed: AppControl.installedName)
+        return first.isEmpty && isSeen ? QuickRoute.chatApp(in: text, appNamed: AppControl.installedName).map { [.openApp($0)] } ?? [] : first
+    }
 
-    func startOpening(_ app: String) {
-        let id = UUID()
-        opening = (id, app, Task {
+    func startOpening(_ places: [QuickRoute]) {
+        let id = UUID(), before = opening?.isOver == false ? opening?.problem : nil
+        opening = (id, Task {
             defer { if opening?.id == id { opening?.isOver = true } }
-            do {
-                if let standIn = Tools.standIn { _ = await standIn("open_app", ["name": app]) } else { try await AppControl.open(app) }
-                return nil
-            } catch { return (error as? ToolError)?.message ?? error.localizedDescription }
+            if let problem = await before?.value { return problem }
+            for place in places {
+                do {
+                    switch place {
+                    case .openApp(let name) where Tools.standIn != nil: _ = await Tools.standIn?("open_app", ["name": name])
+                    case .openURL(let url) where Tools.standIn != nil: _ = await Tools.standIn?("open_url", ["url": url.absoluteString])
+                    default: _ = try await place.run()
+                    }
+                    if case .openURL = place, Tools.standIn == nil { await AppControl.waitUntil(1.5) { Browser.isFront } }
+                } catch { return "\(place.place ?? "it") (\((error as? ToolError)?.message ?? error.localizedDescription))" }
+            }
+            return nil
         }, false)
     }
 
@@ -403,7 +430,7 @@ final class Agent {
         guard let current = opening else { return }
         let problem = await current.problem.value
         opening = nil
-        if let problem { throw ToolError.failed("\(AppName.current) couldn't open \(current.app) (\(problem)). Start with that.") }
+        if let problem { throw ToolError.failed("\(AppName.current) couldn't open \(problem). Start with that.") }
     }
 
     /// Asks Claude to end its current reply; it still sends that reply's result.
@@ -596,6 +623,7 @@ final class Agent {
         if !settings.memory.isEmpty {
             prompt += "\n\nWhat you remembered about the user in earlier sessions:\n\(settings.memory)"
         }
+        if settings.provider == .claude, settings.speedTier == .standard { prompt += "\n\n" + Self.thinkLess }
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: claude)

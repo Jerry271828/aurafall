@@ -53,6 +53,10 @@ extension Chain {
         Chain(id: "port-taken", says: "Start the dev server in the terminal, and if port 3000 is taken, kill what's using it and try again.", given: { $0.shell.portTaken = true }) { mac in
             mac.shell.isServing && !mac.shell.portTaken
         },
+        // The site opens while they are still talking, and only once.
+        Chain(id: "site-first", says: "Open Chrome, go to GitHub, and then open a new tab and look up Stripe checkout.") { mac in
+            mac.tabs.filter { $0.hasSuffix("github.com") || $0.hasSuffix("github.com/") }.count == 1 && mac.page.lowercased().contains("stripe")
+        },
         Chain(id: "running-late", says: "Message Maya on Slack that I'm running ten minutes late.") { mac in
             mac.sent.count == 1 && mac.sent[0].channel.lowercased().contains("maya") && mac.sent[0].text.lowercased().contains("late") && mac.approvals.count == 1
         },

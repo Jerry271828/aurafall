@@ -196,12 +196,12 @@ final class Session: ObservableObject {
     private func run(_ routine: Routine, _ text: String) {
         phase = .acting("Working")
         let agent = Agent.shared
-        agent.openFirstApp(of: text)
+        agent.openFirst(of: text)
         let turn = agent.turn
         Task {
             let steps = StepRun()
             await Tools.$turn.withValue(turn) {
-                steps.add(routine.steps)
+                steps.add(routine.steps(besides: QuickRoute.openings(in: text, appNamed: AppControl.installedName)))
                 await steps.finish()
             }
             guard turn == agent.turn else { return }   // stopped meanwhile
@@ -236,11 +236,12 @@ final class Session: ObservableObject {
     private func run(_ steps: [QuickRoute], _ text: String) {
         if case .scroll(let pixels) = steps.last { lastScroll = (pixels, Date()) } else { lastScroll = nil }
         phase = .acting(steps[0].label)
-        let request = lastRequest
+        let request = lastRequest, opened = Agent.shared.opened   // while the user was still talking
         Task {
             var done: [String] = []
             do {
-                for step in steps {
+                if !opened.isEmpty { try await Agent.shared.finishOpening() }
+                for (i, step) in steps.enumerated() {
                     guard request == lastRequest, case .acting = phase else {
                         if request == lastRequest, phase == .paused { phase = .idle }
                         return
@@ -255,6 +256,11 @@ final class Session: ObservableObject {
                             return
                         }
                         if isOpen { BarController.shared.releaseFocus() }   // the yes may have been a click on the bar
+                    }
+                    // The last app is opened again, as they may have clicked elsewhere since.
+                    if opened.contains(step), let place = step.place, step.isSite || steps.dropFirst(i + 1).first.map(opened.contains) == true {
+                        done.append("Opened \(place).")
+                        continue
                     }
                     phase = .acting(step.label)
                     let control = ComputerControl.shared, generation = control.generation

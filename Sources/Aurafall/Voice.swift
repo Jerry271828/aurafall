@@ -50,7 +50,7 @@ final class Voice {
     private var utterance = 0   // bumped per utterance so a finished recognizer's late results are ignored
     private var follower: Task<Void, Never>?   // waits for the end of the current request
     private var liveText = "", liveTextChanged = Date()
-    private var openedAhead: String?   // the app already opened for the current request
+    private var openedAhead: [QuickRoute] = []   // the apps and sites already opened for the current request
 
     private var standby: Task<Void, Never>?   // keeps the microphone on for "Hi Jarvis"
     private var isForName = false             // the microphone was opened to wait for its name
@@ -177,7 +177,7 @@ final class Voice {
         utterance += 1
         partials?.cancel()
         partials = nil
-        openedAhead = nil
+        openedAhead = []
         liveText = ""
         tap.reset(sink: nil)
         Session.shared.micOn = false
@@ -513,17 +513,19 @@ final class Voice {
     private func ignoreNoise() {
         ear = OwnWords()
         follower = nil
-        openedAhead = nil
+        openedAhead = []
         Agent.shared.cancelEarly()
         tap.waitForVoice()
     }
 
-    /// Brings the first app of a request to the front while the user is still saying the rest.
+    /// Opens the apps and sites a request starts with while the user is still saying the rest.
     /// `atPause`: the last word is complete, so "open Notes" will do; else something has to follow the name.
     private func openAhead(_ text: String, atPause: Bool = false) {
-        guard isOwner, Session.shared.isFree, !ReactionLog.shared.knowsBetter(text), let app = QuickRoute.firstApp(in: text, soFar: atPause, appNamed: AppControl.installedName), app != openedAhead else { return }
-        openedAhead = app
-        Agent.shared.startOpening(app)
+        guard isOwner, Session.shared.isFree, !ReactionLog.shared.knowsBetter(text) else { return }
+        let new = QuickRoute.openings(in: text, soFar: atPause, appNamed: AppControl.installedName).filter { !openedAhead.contains($0) }
+        guard !new.isEmpty else { return }
+        openedAhead += new
+        Agent.shared.startOpening(new)
     }
 
     /// What Claude should know about it besides the words. The live text has everybody's.
@@ -544,8 +546,8 @@ final class Voice {
     /// From someone else only "stop" counts: it is harmless and may be urgent.
     private func endRequest(_ transcript: String?, by who: VoiceCheck.Verdict = .off) async {
         utterance += 1   // late results for this request must not count towards the next
-        openedAhead = nil
-        let session = Session.shared, finished = partials, samples = tap.takeSamples(), live = liveText, ear = ear
+        let session = Session.shared, finished = partials, samples = tap.takeSamples(), live = liveText, ear = ear, opened = openedAhead
+        openedAhead = []
         self.ear = OwnWords()
         follower = nil
         liveText = ""
@@ -570,7 +572,11 @@ final class Voice {
         hasTalkedOver = false
         let isIgnored = isHush || !who.isObeyed && !session.asksToStop(heard) && !(who == .unsure && Self.isGoodbye(heard))
         if isIgnored, !isHush, !heard.isEmpty { VoiceCheck.shared.turnedAway(who) }
-        if heard.isEmpty || isIgnored { Agent.shared.cancelEarly() } else { session.submit(heard, note: note(on: heard, live: live, by: who, ear)) }
+        if heard.isEmpty || isIgnored { Agent.shared.cancelEarly() } else {
+            Agent.shared.opened = opened
+            session.submit(heard, note: note(on: heard, live: live, by: who, ear))
+            Agent.shared.opened = []
+        }
         await listening.value
     }
 
