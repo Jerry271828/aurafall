@@ -479,6 +479,28 @@ final class Agent {
         } catch { NSLog("Aurafall prewarm failed: \(error)") }
     }
 
+    /// A word before the hour is over keeps the conversation ready for another, for a small part of what starting again costs.
+    static var refreshAfter: TimeInterval = 50 * 60
+    private static let refreshesFor: TimeInterval = 8 * 3600   // since the last request; refreshing for longer could cost more than one restart
+    private var refresh: Task<Void, Never>?
+    private var isRefreshing = false, refreshHelps = true
+
+    private func refreshLater() {
+        refresh?.cancel()
+        guard AppSettings.shared.provider == .claude, refreshHelps else { return }
+        refresh = Task {
+            try? await Task.sleep(for: .seconds(Self.refreshAfter))
+            guard !Task.isCancelled, isRunning, !turnActive, !isReplying, unseenReplies == 0, contextTokens <= Self.idleRecycleTokens,
+                  Date().timeIntervalSince(lastReply) < Self.cacheLife,   // the Mac may have slept through it
+                  Date().timeIntervalSince(Session.shared.lastRequest) < Self.refreshesFor else { return }
+            do {
+                try stdin?.write(contentsOf: Self.userMessage("This is not a request; it only keeps you ready. Reply with just: ok", screen: nil))
+                (warming, isRefreshing) = (true, true)
+                unseenReplies += 1
+            } catch { NSLog("Aurafall: couldn't keep Claude ready: \(error)") }
+        }
+    }
+
     /// Ends whatever Claude is doing and gets ready for the next request.
     func stop() {
         turn += 1   // also ends a routine, which runs without Claude
@@ -533,6 +555,8 @@ final class Agent {
         Session.shared.phoneWorkMayGoOn = .distantPast
         (turnActive, joinedTurn, isReplying) = (false, false, false)
         warming = false
+        refresh?.cancel()
+        isRefreshing = false
         unseenReplies = 0
         beforeReply = true
         droppedEarly = false
@@ -667,7 +691,13 @@ final class Agent {
     /// Skips replies nobody will see and holds back an early start's until it is confirmed.
     private func receive(_ e: [String: Any]) {
         let type = e["type"] as? String
-        if type == "result" { lastReply = Date() }
+        if type == "result" {
+            lastReply = Date()
+            // Some accounts keep a conversation for only five minutes; then this would pay for all of it each time. One that failed or was cut short says nothing.
+            if isRefreshing, warming, e["is_error"] as? Bool != true, ((e["usage"] as? [String: Any])?["cache_read_input_tokens"] as? NSNumber)?.intValue == 0 { refreshHelps = false }
+            isRefreshing = false
+            refreshLater()
+        }
         if unseenReplies > 0 {
             guard type == "result" else { return }
             unseenReplies -= 1

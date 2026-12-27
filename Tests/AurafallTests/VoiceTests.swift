@@ -467,6 +467,41 @@ func e2eShortCommandsActAtOnce() async throws {
     }
 }
 
+@Test func aLoudRequestDoesNotMaskAQuietWakeOrGoodbye() throws {
+    let tap = AudioTap(), calls = LiveTexts()
+    tap.onVoice = { calls.add("voice") }
+    tap.ingest(try sound(0.001))
+    tap.ingest(try sound(0.7))
+    #expect(calls.all.count == 1)
+    _ = tap.takeSamples()
+    tap.ingest(try sound(0.001))
+    #expect(calls.all.count == 1)
+    tap.ingest(try sound(0.012))
+    #expect(calls.all.count == 2)
+    tap.ingest(try sound(0.7))
+    tap.reset(sink: nil)
+    tap.ingest(try sound(0.012))
+    #expect(calls.all.count == 3)
+}
+
+@Test func aLateNameResultCannotDiscardTheNextGreeting() async throws {
+    let tap = AudioTap()
+    tap.ingest(try sound(0.001))
+    tap.ingest(try sound(0.7))
+    tap.keepEverything()
+    let previous = tap.lastLoud
+    try await Task.sleep(for: .seconds(AudioTap.longPause))
+    tap.ingest(try sound(0.012))
+    let current = tap.lastLoud
+    #expect(current > previous)
+    let count = tap.samplesSoFar().count
+    #expect(!tap.finishName(ifUnchanged: previous))
+    #expect(tap.samplesSoFar().count == count)
+    for _ in 0..<5 { tap.ingest(try sound(0.001)) }
+    #expect(tap.finishName(ifUnchanged: current))
+    #expect(tap.samplesSoFar().count == AudioTap.onset)
+}
+
 /// Silently: the notes are there and quiet, and macOS plays them away from the main thread.
 @Test func listeningSoundsAreShortAndQuiet() async {
     for notes in [Chime.rising, Chime.falling] {
@@ -474,4 +509,19 @@ func e2eShortCommandsActAtOnce() async throws {
         #expect(samples.count == 22_050 && samples.map(abs).max()! > 0.1 && samples.map(abs).max()! < 0.3 && samples.suffix(100).allSatisfy { abs($0) < 0.002 })
     }
     for isListening in [true, false] { #expect(await Chime.shared.play(isListening: isListening, volume: 0)) }
+}
+
+@Test func theGreetingSetsProximityEvenWhenLoudConversationIsStillBuffered() throws {
+    let tap = AudioTap(), calls = LiveTexts()
+    tap.ingest(try sound(0.001))
+    for _ in 0..<10 { tap.ingest(try sound(0.7)) }
+    for _ in 0..<12 { tap.ingest(try sound(0.001)) }
+    for _ in 0..<6 { tap.ingest(try sound(0.04)) }
+    tap.followOnlyNear(0.2)
+    _ = tap.takeSamples()
+    tap.onVoice = { calls.add("voice") }
+    tap.ingest(try sound(0.006))
+    #expect(calls.all.isEmpty)
+    tap.ingest(try sound(0.025))
+    #expect(calls.all.count == 1)
 }

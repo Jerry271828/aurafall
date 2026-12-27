@@ -136,6 +136,11 @@ func e2eAgentsCodeAndChatTogether() async throws {
         ("press cmd+l please", .press("cmd+l", done: "Pressed cmd+l.")), ("double click", .clickHere(.left, count: 2)),
         ("Right-click here.", .clickHere(.right, count: 1)), ("click", .clickHere(.left, count: 1)),
         ("type hello world", .type("hello world")), ("type \"see you at 5, ok\"", .type("see you at 5, ok")), ("find on this page", .press("cmd+f", done: "Opened find.")),
+        ("close this tab", .press("cmd+w", done: "Closed the tab.")), ("Close tab.", .press("cmd+w", done: "Closed the tab.")), ("paste it here", .press("cmd+v", done: "Pasted.")), ("Paste.", .press("cmd+v", done: "Pasted.")),
+        ("Minimize this window, please", .window(.minimized, app: nil)), ("make this window full screen", .window(.fullScreen, app: nil)),
+        ("put Chrome on the left side of the screen", .window(.left, app: "Google Chrome")), ("move this window to the right", .window(.right, app: nil)),
+        ("search YouTube for C++ & jazz", .openURL(URL(string: "https://www.youtube.com/results?search_query=C%2B%2B%20%26%20jazz")!)),
+        ("look up lofi beats on YouTube", .openURL(URL(string: "https://www.youtube.com/results?search_query=lofi%20beats")!)),
     ]
     for (text, want) in inputs { #expect(route(text) == want, "\(text)") }
     for text in ["press play", "press s", "press the blue button", "click the blue button", "type a reply to Anna", "type hello in the search box",
@@ -145,10 +150,20 @@ func e2eAgentsCodeAndChatTogether() async throws {
     func after(_ s: String) -> QuickRoute? { QuickRoute.parse(s, lastScroll: -page) { _ in nil } }
     #expect(after("again") == .scroll(-page) && after("a little more") == .scroll(-page / 2) && after("more tea") == nil)
     for text in ["Scroll down the tabs.", "or other window for um", "I don't see it.", "Go to Chrome and open a new tab", "go to the other window for Foo",
-                 "search google for cats and open the first one", "scroll down until you see the price", "close this tab", "can you", "open the third link"] {
+                 "search google for cats and open the first one", "scroll down until you see the price", "close all tabs", "close Chrome", "can you", "open the third link"] {
         #expect(route(text) == nil, "\(text)")
     }
     #expect(route("go back", inBrowser: false) == nil)   // ⌘[ changes indentation in editors
+    #expect(route("close this tab", inBrowser: false) == nil)
+    // On a web page these are about a video or a form, so Claude has a look first.
+    for (text, want) in [("Save.", QuickRoute.press("cmd+s", done: "Pressed command S.")), ("save this file", .press("cmd+s", done: "Pressed command S.")), ("full screen", .window(.fullScreen, app: nil)),
+                         ("go full screen", .window(.fullScreen, app: nil)), ("exit fullscreen", .window(.notFullScreen, app: nil))] {
+        #expect(route(text, inBrowser: false) == want && route(text) == nil, "\(text)")
+    }
+    for text in ["save that", "save it as a PDF", "save my work", "paste it into Claude", "paste the link", "minimize the cost", "put it on the left", "move the button to the right",
+                 "put Foo on the left", "search YouTube for cats and play the first one", "play lofi on YouTube"] {
+        #expect(route(text, inBrowser: false) == nil, "\(text)")
+    }
 }
 
 @MainActor @Test func pausesFitTheSentence() {

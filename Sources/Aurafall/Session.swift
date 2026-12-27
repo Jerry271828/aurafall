@@ -409,7 +409,7 @@ final class Session: ObservableObject {
     var visibleReply: String? { replyIsRead || reply?.isEmpty != false || annotations.contains { $0.text == reply } ? nil : reply }
 
     private var reading: Task<Void, Never>?
-    private var lastRequest = Date()
+    private(set) var lastRequest = Date()
     private var frontApp: pid_t?
     static var readingTime = Pointing.readingTime
     static var find: (Annotation) -> CGRect? = { a in a.element.flatMap { AX.visibleFrame($0, in: a.around) } }
