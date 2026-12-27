@@ -47,6 +47,8 @@ Move the mouse or type to take over. Say "stop" or press <kbd>Esc</kbd> <kbd>Esc
 
 - **Controls your Mac:** apps, windows, menus, the Dock and browser tabs.
 - **Listens and talks back,** with speech handled on your Mac.
+- **Listens only to you,** if you like, and ignores other people's voices. Choose **Only me** in **Settings › My voice**.
+- **Unlocks your Mac by voice:** say "Hey Jarvis, unlock my Mac" at the Mac or into your phone. It's new, and off until you [set it up](docs/guide.md#unlocking-by-voice).
 - **Works from your phone,** in English or Chinese, with an [iPhone](iOS/README.md) and an [Android](Android/Jarvis/README.md) app.
 - **Runs coding agents side by side:** up to four Claude Code or Codex jobs.
 - **Shows you where to click,** with an arrow on your screen.
@@ -71,6 +73,7 @@ DeepSeek, Kimi and the rest are new and less tested than Claude. [More about oth
 - **Screenshots go to the AI you pick.** Close anything private first.
 - **It can make mistakes.** It is told to check before it sends, buys or permanently deletes anything, but the countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
 - **It gets full control of your Mac,** and so does a phone you pair with it. Only pair your own.
+- **A copy of your voice might unlock your Mac,** such as a good recording. If that worries you, leave voice unlocking off.
 
 Read the full [safety and privacy notes](docs/guide.md#safety-and-privacy) before you leave it running.
 
