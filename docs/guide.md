@@ -97,10 +97,10 @@ Say "Hey Jarvis, unlock my Mac" in one breath, into your paired phone or at the 
 
 macOS has no way for an app to unlock the screen, so Aurafall types your password on the lock screen for you.
 
-This is new. So far it has been tested with a stand-in for the lock screen, so click **Try it** before you count on it.
+This is new, and has worked on the real lock screen of one Mac so far (macOS 27.3). Click **Try it** before you count on it.
 
 - **Only your voice can do it,** not that of people you added, and it has to match much more closely than for other requests. Tested with recordings of 40 people, 1 of about 30,000 strangers got through with one second of speech and none with two. Words typed on a phone never unlock your Mac, and Claude can't ask for it either. But a relative who sounds like you, a good recording or an AI copy of your voice may get through. If that worries you, leave it off.
-- **You may have to say it twice,** about 1 time in 10, and more often next to a fan or with only "unlock my Mac". After five tries that weren't surely you, it stops until you sign in yourself.
+- **You may have to say it twice,** about 1 time in 10, and more often next to a very loud fan or with only "unlock my Mac". After five tries that weren't surely you, it stops until you sign in yourself.
 - **A locked Mac listens for nothing else.** If the bar is still listening when you lock your Mac, it stops.
 - **A newly recorded voice needs your password once more,** so nobody can add theirs.
 - **Your password stays on your Mac,** in its Keychain. It goes only to macOS's own lock screen, and typing stops at once if anything else comes up. It is never logged, shown or sent to an AI.
