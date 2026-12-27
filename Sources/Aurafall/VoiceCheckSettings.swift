@@ -95,7 +95,10 @@ struct VoiceCheckSettings: View {
             }
         } label: {
             Text(name)
-            if !known.isEmpty { Text(known.map(\.microphone).joined(separator: ", ")) }
+            if !known.isEmpty {
+                Text(known.map(\.microphone).joined(separator: ", "))
+                if known.allSatisfy({ $0.sample == nil }) { Text("Record again, so \(guest ?? "you") can be heard while others talk.").foregroundStyle(Brand.ember) }
+            }
         }
     }
 

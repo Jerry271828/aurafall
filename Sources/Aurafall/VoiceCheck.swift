@@ -103,7 +103,8 @@ final class VoiceCheck: ObservableObject {
 
     /// Takes everybody else out of a recording. Nil if they were recorded before there was a filter, or it doesn't work.
     func stream(for person: [Profile]) async -> VoiceFilter.Stream? {
-        guard let filter, let sample = (person.last { $0.microphone == microphone } ?? person.last)?.sample else { return nil }
+        let usable = person.filter { $0.sample != nil }
+        guard let filter, let sample = (usable.last { $0.microphone == microphone } ?? usable.last)?.sample else { return nil }
         if let key = keys[sample] { return VoiceFilter.Stream(filter, key) }
         do {
             let key = try await Task.detached { try filter.key(for: Self.sound(of: sample)) }.value

@@ -105,6 +105,11 @@ private let owner = "Samantha", others = ["Grandpa (English (US))", "Fred", "Jun
     #expect(await check.judge(tone(2, 0.0001)) == .unsure)   // nobody
     // The voice doesn't depend on how loud it is, nor on how much silence is around it.
     #expect(await check.judge(tone(2, 0) + (try spoken(words, by: owner)).map { $0 * 0.2 } + tone(2, 0)) == .owner)
+    // One recorded before there was a filter is still known, and doesn't stand in the way of one the filter can use.
+    var older = check.profiles[0]
+    older.sample = nil
+    let (olderAlone, both) = (await check.stream(for: [older]), await check.stream(for: check.profiles + [older]))
+    #expect(olderAlone == nil && both != nil)
     // Somebody else may not say one of the sentences.
     let sentences = try VoiceCheckSettings.sentences.enumerated().map { try spoken($1, by: $0 == 2 ? others[0] : owner) }
     await #expect(throws: ToolError.self) { try await check.learn(sentences, microphone: "Mac") }
