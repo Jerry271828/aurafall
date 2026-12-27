@@ -64,6 +64,12 @@ struct WakeName {
         return match.isFirst && match.isLast
     }
 
+    /// The final transcription can lose the name. Keep earlier readings
+    /// from this same pause, but require agreement with the amplified clip.
+    func confirmsQuietGoodbye(_ readings: [String?], retry: String) -> Bool {
+        readings.compactMap { $0 }.contains { confirmsFusedGoodbye($0, retry: retry) }
+    }
+
     /// A quiet "Bye Jarvis" can be joined into one word ("Bijarvis",
     /// "Bajavas"). Require two short readings with similar onsets and at least
     /// one phonetic name match. Never use this for wake-up or ordinary text.

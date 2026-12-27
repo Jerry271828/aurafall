@@ -261,3 +261,11 @@ func e2eNameIsRecognized() async throws {
     #expect(!name.confirmsFusedGoodbye("Bajadas", retry: "Bajadas"))
     #expect(!WakeName("Friday").confirmsFusedGoodbye("Bijarvis", retry: "Bijarvis"))
 }
+
+@Test func aQuietDismissalCanUseAnEarlierReadingOfTheSamePause() {
+    let name = WakeName("Jarvis")
+    #expect(name.confirmsQuietGoodbye(["Baja this", nil, "Bajabas"], retry: "Bajadas"))
+    #expect(name.confirmsQuietGoodbye(["Vajavas", "Bajabas", nil], retry: "Vajavas"))
+    #expect(!name.confirmsQuietGoodbye(["Bajabas", nil, "Bajabas"], retry: "Buy jeans"))
+    #expect(!name.confirmsQuietGoodbye(["Bajadas", nil, nil], retry: "Bajadas"))
+}
