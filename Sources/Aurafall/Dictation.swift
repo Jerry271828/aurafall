@@ -77,9 +77,11 @@ actor Dictation {
     }
     private static let mostTokensPerSecond = 12.0
 
+    private static let resampleFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+
     /// Resamples any PCM buffer to 16 kHz mono float32 samples for the model.
     static func resample(_ buffer: AVAudioPCMBuffer) -> [Float] {
-        guard let out = convert(buffer, to: AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!),
+        guard let out = convert(buffer, to: resampleFormat),
               let ch = out.floatChannelData else { return [] }
         return Array(UnsafeBufferPointer(start: ch[0], count: Int(out.frameLength)))
     }

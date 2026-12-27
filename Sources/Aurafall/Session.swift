@@ -56,9 +56,15 @@ final class Session: ObservableObject {
 
     /// Shown for a moment where it otherwise says "Listening".
     @Published private(set) var notice: String?
+    private var noticeTask: Task<Void, Never>?
     func mention(_ text: String) {
+        noticeTask?.cancel()
         notice = text
-        Task { try? await Task.sleep(for: .seconds(4)); notice = nil }
+        noticeTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            notice = nil
+        }
     }
 
     var isWorking: Bool {

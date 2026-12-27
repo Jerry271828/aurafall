@@ -120,9 +120,11 @@ final class PhoneLink: ObservableObject {
         try await server.start(port: port)
         problem = nil
         session = Session.shared.objectWillChange.sink { [weak self] in self?.update() }
+        pulse?.cancel()
         pulse = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(Self.heartbeat))
+                guard !Task.isCancelled else { return }
                 beat()
             }
         }
@@ -354,7 +356,8 @@ final class PhoneLink: ObservableObject {
         guard UUID(uuidString: view) != nil else { return .error(400, "The request has no number.") }
         guard !Voice.isScreenLocked() else { return .error(503, "Your Mac is locked") }
         var isGone = false
-        Task { if await connection.receive() == nil { isGone = true } }   // whoever closes the view no longer waits
+        let watcher = Task { if await connection.receive() == nil { isGone = true } }   // whoever closes the view no longer waits
+        defer { watcher.cancel() }
         do {
             let outcome = try await ScreenWatch.shared.next(after: r.headers["if-none-match"], view: view, phone: phone.id, name: phone.name) { isGone }
             guard phones.contains(phone.id) else { return .error(401, "This phone isn't paired with this Mac any more.") }

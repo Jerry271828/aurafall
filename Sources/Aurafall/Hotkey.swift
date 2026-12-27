@@ -26,7 +26,7 @@ final class Hotkey {
 
     func register(_ preset: ShortcutPreset) {
         installHandler()
-        if let ref { UnregisterEventHotKey(ref) }
+        if let ref { UnregisterEventHotKey(ref); self.ref = nil }
         RegisterEventHotKey(UInt32(kVK_Space), preset.modifiers, Self.id(1), GetApplicationEventTarget(), 0, &ref)
     }
 
@@ -46,14 +46,15 @@ final class Hotkey {
     private func installHandler() {
         guard !handlerInstalled else { return }
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+        let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             var hk = EventHotKeyID()
-            GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
-                              nil, MemoryLayout<EventHotKeyID>.size, nil, &hk)
+            guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                              nil, MemoryLayout<EventHotKeyID>.size, nil, &hk) == noErr,
+                  hk.signature == 0x4646_4C4C, hk.id == 1 || hk.id == 2 else { return OSStatus(eventNotHandledErr) }
             let which = hk.id
             Task { @MainActor in which == 2 ? Hotkey.shared.tabAction?() : Hotkey.shared.action?() }
             return noErr
         }, 1, &spec, nil, nil)
-        handlerInstalled = true
+        handlerInstalled = status == noErr
     }
 }

@@ -53,21 +53,23 @@ final class Teaching: ObservableObject {
         guard !isLearning, lessons.count >= Self.enoughLessons else { return }
         (isLearning, problem) = (true, nil)
         defer { isLearning = false }
-        let all = lessons, held = Self.heldBack(all), shown = all.filter { !held.contains($0) }
+        let all = lessons, comments = corrections, held = Self.heldBack(all), shown = all.filter { !held.contains($0) }
         do {
-            async let trial = ask(Self.guidePrompt(shown, corrections))
+            async let trial = ask(Self.guidePrompt(shown, comments))
             async let plain = ask(Self.choicePrompt(held, guide: nil, examples: []))
             let guide = Self.clean(try await trial)
+            guard lessons == all, corrections == comments, !Task.isCancelled else { return }
             async let better = ask(Self.choicePrompt(held, guide: guide, examples: Self.examples(shown)))
-            async let final = ask(Self.guidePrompt(all, corrections))
+            async let final = ask(Self.guidePrompt(all, comments))
             let (before, after) = (Self.matches(try await plain, held), Self.matches(try await better, held)), whole = Self.clean(try await final)
             guard !whole.isEmpty else { throw ToolError.failed("Claude sent back nothing.") }
-            guard lessons == all else { return }   // the user went on answering or cleared it meanwhile
+            guard lessons == all, corrections == comments, !Task.isCancelled else { return }   // the user went on answering or cleared it meanwhile
             fit = Fit(before: before, after: after, of: held.count)
             AppSettings.shared.reportGuide = whole
             AppSettings.shared.briefReplies = Self.brief(all).rawValue
             Agent.shared.restartWhenIdle()
         } catch {
+            guard lessons == all, corrections == comments, !Task.isCancelled else { return }
             problem = "Couldn't learn from your answers: \((error as? ToolError)?.message ?? error.localizedDescription)"
         }
     }
@@ -194,14 +196,16 @@ final class Teaching: ObservableObject {
         p.environment = try AppSettings.shared.claudeEnvironment()
         let input = Pipe(), output = Pipe(), errors = Pipe()
         (p.standardInput, p.standardOutput, p.standardError) = (input, output, errors)
+        try Task.checkCancellation()
         try p.run()
-        let limit = Task { try await Task.sleep(for: .seconds(120)); p.terminate() }
+        let limit = Task { try await Task.sleep(for: .seconds(120)); if p.isRunning { p.terminate() } }
         defer { limit.cancel() }
-        try input.fileHandleForWriting.write(contentsOf: Data(prompt.utf8))
-        try input.fileHandleForWriting.close()
-        async let problem = AgentJobs.readAll(errors)   // read both, or a full pipe would stall it
-        let reply = await AgentJobs.readAll(output), detail = await problem
-        p.waitUntilExit()
+        let (reply, detail) = try await withTaskCancellationHandler {
+            try await AgentJobs.collect(p, Data(prompt.utf8), input, output, errors)
+        } onCancel: {
+            if p.isRunning { p.terminate() }
+        }
+        try Task.checkCancellation()
         guard p.terminationStatus == 0 else { throw ToolError.failed(String((detail.isEmpty ? reply : detail).suffix(200))) }
         return reply
     }

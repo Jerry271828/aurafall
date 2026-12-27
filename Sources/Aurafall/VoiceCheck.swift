@@ -256,7 +256,9 @@ final class VoiceCheck: ObservableObject {
 
     func save(_ new: [Profile]) throws {
         let own = file.deletingLastPathComponent(), files = FileManager.default
-        if new.isEmpty { try files.removeItem(at: own) } else {
+        if new.isEmpty {
+            if files.fileExists(atPath: own.path) { try files.removeItem(at: own) }
+        } else {
             try files.createDirectory(at: own, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try JSONEncoder().encode(new).write(to: file, options: .atomic)
             try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
