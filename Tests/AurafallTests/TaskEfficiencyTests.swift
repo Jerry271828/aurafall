@@ -194,3 +194,12 @@ func taskSimulatedWorkflow(_ front: String) async throws {
     default: #expect(mac.channel == "dev" && mac.draft == "Ready, review and send" && mac.sent.isEmpty)
     }
 }
+
+@Test func fastVerbPrecedence() {
+    #expect(plan("open find bar") == [.press("cmd+f", done: "Opened find.")])
+    #expect(plan("open a new tab") == [.press("cmd+t", done: "New tab.")])
+    #expect(plan("open Notes then press command n")?.count == 2)
+    #expect(plan("find next receipt") == nil)
+    #expect(plan("type \"A and B\"") == [.type("A and B")])
+    #expect(QuickRoute.parse("scroll more", lastScroll: 42) { _ in nil } == .scroll(42))
+}
