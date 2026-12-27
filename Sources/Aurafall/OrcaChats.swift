@@ -16,6 +16,9 @@ final class OrcaChats {
         let title: String?
         let state: String
         var address: String { "orca_session_id:" + (orcaSessionId?.uuidString.lowercased() ?? "") }
+        /// How to say where it is: "Jarvis main".
+        var place: String { String((workspace.localizedCaseInsensitiveContains(repo) ? workspace : "\(repo) \(workspace)").prefix(Self.longestPlace)).trimmingCharacters(in: .whitespaces) }
+        static let longestPlace = 28
         var displayAgent: String { agent == "codex" ? "Codex" : agent.capitalized }
     }
 
@@ -53,7 +56,8 @@ final class OrcaChats {
     }
 
     private struct Listing: Decodable { let agents: [Chat] }
-    private var following: [UUID: Task<Void, Never>] = [:]
+    private var following: [UUID: (task: Task<Void, Never>, what: AgentAlert.Ongoing)] = [:]
+    var ongoing: [AgentAlert.Ongoing] { following.values.map(\.what) }
 
     func list() async throws -> [Chat] {
         let result: Listing = try await run(["agent", "list"])
@@ -67,7 +71,8 @@ final class OrcaChats {
         let sent: Sent = try await run(["agent", "send", "--id", chat.address, "--text", text])
         let receipt = sent.receipt
         guard following[receipt.requestId] == nil else { return }
-        following[receipt.requestId] = Task {
+        let place = AgentAlert.Place.orca(chat.place)
+        let task = Task {
             defer { following[receipt.requestId] = nil }
             var outcome: AgentAlert.Outcome = .unconfirmed
             while clock.now - started < Self.timeToTrack && !Task.isCancelled {
@@ -81,9 +86,10 @@ final class OrcaChats {
                 }
             }
             guard !Task.isCancelled else { return }
-            let alert = AgentAlert(agent: chat.displayAgent, title: title, language: language, outcome: outcome)
+            let alert = AgentAlert(agent: chat.displayAgent, place: place, title: title, language: language, outcome: outcome)
             AgentJobs.shared.queue(alert, for: phone)
         }
+        following[receipt.requestId] = (task, .init(agent: chat.displayAgent, place: place, title: title, phone: phone))
     }
 
     private nonisolated func run<T: Decodable>(_ args: [String]) async throws -> T {

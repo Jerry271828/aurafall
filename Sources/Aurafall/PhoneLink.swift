@@ -421,6 +421,7 @@ final class PhoneLink: ObservableObject {
 
     private func acknowledgeAgentAlert(_ id: UUID, for phone: UUID) {
         guard let kept = agentAlerts[phone], kept.contains(where: { $0.id == id }) else { return }
+        AgentAlert.log.notice("\(id.uuidString.prefix(8), privacy: .public) played on the phone")
         let remaining = kept.filter { $0.id != id }
         agentAlerts[phone] = remaining.isEmpty ? nil : remaining
         agentAlertsChanged()
@@ -456,7 +457,7 @@ final class PhoneLink: ObservableObject {
         }
         if let alert = agentAlerts[phone]?.first(where: { $0.id.uuidString == id }),
            let read = alert.language.isChinese ? chineseVoice() : voice(),
-           let samples = try? await read(alert.text) {
+           let samples = try? await read(alert.spoken(AgentJobs.shared.ongoing(for: phone))) {
             return PhoneAnswer(type: "audio/wav", body: Wave.encode(samples, rate: Self.speechRate))
         }
         return .error(404, "That reply is gone.")
@@ -482,7 +483,7 @@ final class PhoneLink: ObservableObject {
         func mine(_ value: Any?) -> Any { isMine ? value ?? NSNull() : NSNull() }
         var state: [String: Any] = ["phase": phase, "label": own.own(label), "lang": mine(shown.map { Language.of($0, expecting: own).rawValue }), "heard": mine(heard), "reply": mine(text.map(own.own)), "question": mine(question), "confirm": mine(waiting), "speech": mine(reply?.speech), "away": Away.shared.isOn, "auto": true]
         if let alerts = agentAlerts[phone], !alerts.isEmpty {
-            state["agentAlerts"] = alerts.map(\.json)
+            state["agentAlerts"] = alerts.map { $0.json(AgentJobs.shared.ongoing(for: phone)) }
             state["agentAlertsReady"] = session.canAnnounceAgentAlert
         }
         return state

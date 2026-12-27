@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// A Claude Code or Codex run in the background, so several can work while Aurafall stays free.
 struct AgentJob: Identifiable, Equatable {
@@ -43,20 +44,61 @@ struct AgentAlert: Codable, Equatable {
     let language: Language
 
     init(job: AgentJob) {
-        self.init(agent: job.name, title: job.title ?? job.task, language: job.language,
+        self.init(agent: job.name, place: .background, title: job.title ?? job.task, language: job.language,
                   outcome: job.state == .done ? .finished : .failed)
     }
 
     enum Outcome { case finished, failed, cancelled, unconfirmed }
 
-    init(agent: String, title: String, language: Language, outcome: Outcome) {
-        id = UUID()
-        self.language = language
+    /// Claude can be busy in several places at once, so an alert says which one it is about.
+    enum Place: Equatable {
+        case background, desktop, orca(String)
+
+        func name(_ agent: String, in language: Language) -> String {
+            let isChinese = language.isChinese
+            return switch self {
+            case .background: isChinese ? "后台的 \(agent) " : "\(agent) in the background"
+            case .desktop: isChinese ? "桌面应用里的 \(agent) " : "\(agent) in the desktop app"
+            case .orca(let workspace): isChinese ? "Orca（\(workspace)）里的 \(agent) " : "\(agent) in Orca, \(workspace),"
+            }
+        }
+        /// For the log, which never has names of the user's.
+        var kind: String { switch self { case .background: "background"; case .desktop: "desktop"; case .orca: "orca" } }
+    }
+
+    /// Something else that was started and isn't over.
+    struct Ongoing { let agent: String, place: Place?, title: String, phone: UUID? }
+
+    static func brief(_ title: String) -> String {
         let first = title.plainText.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         let label = first.split(whereSeparator: \.isWhitespace).prefix(8).joined(separator: " ")
-        let brief = String(label.prefix(56)).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        return String(label.prefix(56)).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+    }
+
+    /// The alert and what is still under way, as of when it is heard. Without that, "Claude has finished" sounds as if it were about all of them.
+    func spoken(_ ongoing: [Ongoing]) -> String {
+        // As much as fits, the most telling first.
+        ending(ongoing).map { text + $0 }.first { $0.utf16.count <= Self.longest } ?? text
+    }
+    /// The Android app leaves out alerts that are longer.
+    static let longest = 160
+
+    private func ending(_ ongoing: [Ongoing]) -> [String] {
+        guard let one = ongoing.first else { return [] }
+        if ongoing.count > 1 { return [language.isChinese ? "还有 \(ongoing.count) 个任务在进行。" : " \(ongoing.count) other tasks are still running."] }
+        let who = one.place?.name(one.agent, in: language) ?? one.agent + (language.isChinese ? " " : ""), brief = Self.brief(one.title)
+        return language.isChinese ? (brief.isEmpty ? [] : ["\(who)还在处理“\(brief)”。"]) + ["\(who)还在工作。", "还有一个任务在进行。"]
+            : (brief.isEmpty ? [] : [" \(who) is still working on “\(brief)”."]) + [" \(who) is still working.", " Another task is still running."]
+    }
+
+    /// `place` is nil for an app that is only in one.
+    init(agent name: String, place: Place?, title: String, language: Language, outcome: Outcome) {
+        id = UUID()
+        self.language = language
+        let agent = place?.name(name, in: language) ?? name + (language.isChinese ? " " : "")
+        let brief = Self.brief(title)
         if outcome == .unconfirmed {
-            text = language.isChinese ? "无法确认 \(agent) 是否完成了任务\(brief.isEmpty ? "" : "“" + brief + "”")。"
+            text = language.isChinese ? "无法确认\(agent)是否完成了任务\(brief.isEmpty ? "" : "“" + brief + "”")。"
                 : "I couldn't confirm whether \(agent) finished the task\(brief.isEmpty ? "" : " “" + brief + "”")."
         } else if language.isChinese {
             let status = switch outcome {
@@ -65,7 +107,7 @@ struct AgentAlert: Codable, Equatable {
             case .cancelled: "被停止，未完成任务"
             case .unconfirmed: ""
             }
-            text = "\(agent) \(status)\(brief.isEmpty ? "" : "“" + brief + "”")。"
+            text = "\(agent)\(status)\(brief.isEmpty ? "" : "“" + brief + "”")。"
         } else {
             let status = switch outcome {
             case .finished: "finished the task"
@@ -77,7 +119,11 @@ struct AgentAlert: Codable, Equatable {
         }
     }
 
-    var json: [String: String] { ["id": id.uuidString, "text": text, "lang": language.rawValue] }
+    func json(_ ongoing: [Ongoing]) -> [String: String] { ["id": id.uuidString, "text": spoken(ongoing), "lang": language.rawValue] }
+
+    /// When an alert was due, sent and heard. Never what it said.
+    static let log = Logger(subsystem: "local.jarvis.app", category: "alerts")
+    var tag: String { String(id.uuidString.prefix(8)) }
 }
 
 @MainActor
@@ -192,7 +238,13 @@ final class AgentJobs: ObservableObject {
         queue(AgentAlert(job: job), for: job.requestedBy)
     }
 
+    /// Everything started from the same place as the alert that hasn't finished.
+    func ongoing(for phone: UUID?) -> [AgentAlert.Ongoing] {
+        (running.map { AgentAlert.Ongoing(agent: $0.name, place: .background, title: $0.title ?? $0.task, phone: $0.requestedBy) } + ChatWatch.shared.ongoing + OrcaChats.shared.ongoing).filter { $0.phone == phone }
+    }
+
     func queue(_ alert: AgentAlert, for phone: UUID?) {
+        AgentAlert.log.notice("\(alert.tag, privacy: .public) due on the \(phone == nil ? "Mac" : "phone", privacy: .public)")
         completed.append((alert, phone))
         monitorIfNeeded()
     }
@@ -222,7 +274,8 @@ final class AgentJobs: ObservableObject {
         guard let next = completed.first, Session.shared.canAnnounceAgentAlert, !Speaker.shared.isSpeaking,
               !Away.isUserGone(), !Voice.isScreenLocked() else { return }
         completed.removeFirst()
-        Speaker.shared.say(next.alert.text, here: true, language: next.alert.language)
+        AgentAlert.log.notice("\(next.alert.tag, privacy: .public) spoken on the Mac")
+        Speaker.shared.say(next.alert.spoken(ongoing(for: nil)), here: true, language: next.alert.language)
     }
 
     func show(_ job: AgentJob) {

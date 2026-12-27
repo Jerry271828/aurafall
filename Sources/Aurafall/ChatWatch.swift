@@ -14,6 +14,9 @@ enum ChatSurface: String, Codable, CaseIterable {
         }
     }
 
+    /// Harness is only an app, so its name says it all.
+    var place: AgentAlert.Place? { self == .harness ? nil : .desktop }
+
     var bundleIDs: Set<String> {
         switch self {
         case .chatGPTDesktop: return ["com.openai.chat", "com.openai.codex"]
@@ -251,8 +254,10 @@ final class ChatWatch {
     static let shared = ChatWatch()
     private static let log = Logger(subsystem: "local.jarvis.app", category: "chat-watch")
     private static let limit: Duration = .seconds(45 * 60)
-    private struct Tracking { let id: UUID; let task: Task<Void, Never>; var answering = false }
+    private struct Tracking { let id: UUID; let task: Task<Void, Never>; let what: AgentAlert.Ongoing; var answering = false }
     private var tracking: [ChatSurface: Tracking] = [:]
+
+    var ongoing: [AgentAlert.Ongoing] { tracking.values.filter(\.answering).map(\.what) }
 
     enum Start: Equatable { case fresh, keepCurrent, refuse(String) }
 
@@ -343,12 +348,12 @@ final class ChatWatch {
             }
             if !Task.isCancelled { report(surface, title: title, phone: phone, language: language, outcome: .unconfirmed) }
         }
-        tracking[surface] = Tracking(id: id, task: task)
+        tracking[surface] = Tracking(id: id, task: task, what: .init(agent: surface.name, place: surface.place, title: title, phone: phone))
     }
 
     private func report(_ surface: ChatSurface, title: String, phone: UUID?, language: Language,
                         outcome: AgentAlert.Outcome) {
-        let alert = AgentAlert(agent: surface.name, title: title, language: language, outcome: outcome)
+        let alert = AgentAlert(agent: surface.name, place: surface.place, title: title, language: language, outcome: outcome)
         AgentJobs.shared.queue(alert, for: phone)
     }
 }

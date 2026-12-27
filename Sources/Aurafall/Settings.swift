@@ -54,6 +54,13 @@ final class AppSettings: ObservableObject {
     @AppStorage("onboarded", store: .app) var onboarded = false
     @AppStorage("claudePath", store: .app) var claudePath = ""
     @AppStorage("reportGuide", store: .app) var reportGuide = ""                  // how the user wants to be told things, learned by `Teaching`
+    @AppStorage("learnReplyLength", store: .app) var learnReplyLength = true     // only does anything along with logReactions
+    @AppStorage("replyLengthSince", store: .app) var replyLengthSince = 0.0
+    /// Replies given with a learned length and with today's, by day.
+    var replyLengthShown: [String: Int] {
+        get { UserDefaults.app.dictionary(forKey: "replyLengthShown") as? [String: Int] ?? [:] }
+        set { objectWillChange.send(); UserDefaults.app.set(newValue, forKey: "replyLengthShown") }
+    }
     @AppStorage("briefReplies", store: .app) var briefReplies = Teaching.Brief.full.rawValue
     @AppStorage("logReactions", store: .app) var logReactions = false             // learn from what the user says about results, see `ReactionLog`
     @AppStorage("memory", store: .app) var memory = ""                            // notes the agent saved via `remember`

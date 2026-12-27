@@ -21,6 +21,7 @@ struct ReactionSettings: View {
                     }
             }
         }
+        if settings.logReactions { lengthSection }
         let known = log.lessons.filter { !$0.isOff }
         if !known.isEmpty {
             Section("What it learned from you") {
@@ -41,6 +42,35 @@ struct ReactionSettings: View {
         }
     }
 
+    private var lengthSection: some View {
+        Section("How long replies are") {
+            Toggle("Try other lengths and learn from what I say", isOn: $settings.learnReplyLength)
+            Text("About 1 in 10 replies is shorter or fuller than usual. “Too long”, “too short” and “perfect” teach it what you like; two clear words are enough to change it. If you tell it how long replies should be, it does that and tries nothing. It never changes what is done or when it asks first.")
+                .font(.caption).foregroundStyle(.secondary)
+            if settings.learnReplyLength, ReplyLength.shared.isTold {
+                Text("You have told it how long replies should be, so it follows that.").foregroundStyle(.secondary)
+            } else if settings.learnReplyLength {
+                ForEach(ReplyLength.Situation.allCases, id: \.self) { situation in
+                    LabeledContent(situation == .task ? "After doing something" : "Answers to questions", value: Self.describe(situation))
+                }
+                Button("Start again") { ReplyLength.shared.startAgain() }.help("Forget what it learned about length. Your feedback stays in the list below")
+            }
+        }
+    }
+
+    static func describe(_ situation: ReplyLength.Situation) -> String {
+        let learner = ReplyLength.shared, count = learner.reactions(situation)
+        let name = switch learner.preferred(situation) { case .short: "Short"; case .normal: "As usual"; case .detailed: "Fuller" }
+        let result: String? = switch learner.comparison(situation) {
+        case .tooEarly(let learned, let before): "too early to tell if it's better: \(learned) of \(ReplyLength.enough[.learned]!) replies, \(before) of \(ReplyLength.enough[.before]!) the old way"
+        case .better: "you complain less than before"
+        case .worse: "no better than before"
+        case .noDifference: "no clear difference yet"
+        case nil: nil
+        }
+        return ([name, count == 1 ? "1 reaction" : "\(count) reactions"] + [result].compactMap { $0 }).joined(separator: " · ")
+    }
+
     private func card(_ entry: ReactionLog.Entry) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
@@ -53,7 +83,7 @@ struct ReactionSettings: View {
             ForEach(entry.said.indices, id: \.self) { n in
                 let said = entry.said[n]
                 line("You said", "“\(said.words)”")
-                line("Learned", Self.learned(said, log.lesson(said)), isStrong: said.isValid && said.isUndone != true)
+                line("Learned", Self.learned(said, log.lesson(said), teachesLength: log.teachesLength(said)), isStrong: said.isValid && said.isUndone != true)
                 HStack(spacing: 14) {
                     Spacer()
                     if Self.canUndo(said, log.lesson(said)) { Button(said.isUndone == true ? "Remember it" : "Undo") { log.remember(entry.id, n, said.isUndone == true) }.help("Whether to remember this for next time") }
@@ -78,13 +108,14 @@ struct ReactionSettings: View {
     static func canUndo(_ said: ReactionLog.Said, _ lesson: ReactionLog.Lesson?) -> Bool { said.isValid && (lesson != nil || said.reaction.kind == .manner) }
 
     /// In plain words, and never more than what really follows.
-    static func learned(_ said: ReactionLog.Said, _ lesson: ReactionLog.Lesson?) -> String {
+    static func learned(_ said: ReactionLog.Said, _ lesson: ReactionLog.Lesson?, teachesLength: Bool = false) -> String {
         if said.isRight == false { return "Nothing. You said this was misunderstood." }
         if said.isUndone == true { return "Nothing. You undid this." }
         if let lesson { return lesson.text }
         guard said.counts else { return "Nothing, as it wasn't clear enough." }
         return switch said.reaction.kind {
         case .praise: "Keep doing it this way."
+        case .manner where teachesLength: "Counts towards how long replies are."
         case .manner: said.by == "rules" ? "Replies follow this from now on." : "Nothing for next time."
         case .correction, .wrong: "Nothing for next time, only that this was wrong."
         case .undone: "That this was undone."

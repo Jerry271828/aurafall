@@ -68,6 +68,8 @@ final class Agent {
     They can take minutes and the user hears when they finish, so reply as soon as they have started. Use agent_results with ids to wait for specific jobs and first=true for the earliest result. Call agent_results only if the user \
     asked for something more that needs the answers (compare, combine, write them somewhere), after your other work.
     - When asked to message a Claude or Codex chat in an Orca workspace, use list_orca_chats and send_orca_chat. If multiple chats could be meant, ask which one. The send tool asks for approval and tracks the exact turn.
+    - Claude and ChatGPT or Codex can each be in a desktop app, in Orca or in the background. If the user wants something sent to one of them and neither their words, the chat they are talking about nor the last request show which, \
+    call ask_user first, such as "In the Claude app, or in your Orca chat?" Don't pick one yourself, and never send the same message to a second place unless they ask.
     - When sending a request in the ChatGPT, Claude or DeepSeek Harness desktop app, prepare the message and obtain any required approval. Then call watch_chat_response with that app just before you send it. If sending needs another try, call it again just before that; the new try is tracked and announced as usual, so don't mention the first one. Chats on websites can't be tracked, so don't promise an alert for those. Don't report that the other app has finished while it is generating.
     - Use ask_sentient only when the user asks for Sentient (Sentient OS, sometimes heard as "sentinel").
     - The bar already shows what each action does. Use set_status (2–4 words), inside do_steps, only for a long wait or a long task.
@@ -117,7 +119,9 @@ final class Agent {
             if isRunning, launchedConfig != currentConfig { interrupt() }   // tier or instructions changed
             if !isRunning { try launch() }
             openFirstApp(of: text)
-            deliver(text, alsoHeard)
+            let length = turnActive ? nil : ReplyLength.shared.choose(for: text)
+            ReactionLog.shared.willReply(length)
+            deliver(text, alsoHeard, length)
             logRequest(text)
         } catch {
             failToStart(error)
@@ -129,7 +133,7 @@ final class Agent {
         Self.record("User: \(text)")
     }
 
-    private func deliver(_ text: String, _ alsoHeard: String?) {
+    private func deliver(_ text: String, _ alsoHeard: String?, _ length: ReplyLength.Choice?) {
         dropCheck()
         turnStart = Date()
         requestFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
@@ -162,7 +166,7 @@ final class Agent {
             }
             let cutOff = droppedEarly ? "[The user was still talking, so ignore the unfinished request before this one.]" : nil
             let begun = first.map { "[\(AppName.current) itself is bringing \($0) to the front, so don't open it again.\(early != nil ? " The picture may be from just before that." : "")]" }
-            let full = [past, cutOff, takeNotes(), text, alsoHeard.map { "[A second speech recognizer heard: \"\($0)\". Either can be right in part.]" }, inChinese, begun, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
+            let full = [past, cutOff, takeNotes(), text, alsoHeard.map { "[A second speech recognizer heard: \"\($0)\". Either can be right in part.]" }, inChinese, begun, ReplyLength.note(length), AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
             do {
                 Performance.trace.emitEvent("ModelWrite")
                 try target.write(contentsOf: Self.userMessage(full, screen: screen))
@@ -242,7 +246,7 @@ final class Agent {
 
     /// A request sent during the pause that may end it. Claude's words and actions for it wait here until the user has finished.
     private struct Early {
-        let text: String
+        let text: String, length: ReplyLength.Choice?
         var isSent = false
         var events: [[String: Any]] = []
         var calls: [CheckedContinuation<Bool, Never>] = []
@@ -265,8 +269,9 @@ final class Agent {
 
     func startEarly(_ text: String, alsoHeard: String? = nil) {
         guard early == nil, isRunning, !turnActive || isChecking, launchedConfig == currentConfig else { return }
-        early = Early(text: text)
-        deliver(text, alsoHeard)
+        let length = ReplyLength.shared.choose(for: text)
+        early = Early(text: text, length: length)
+        deliver(text, alsoHeard, length)
     }
 
     /// The user went on talking: forget the head start.
@@ -294,6 +299,7 @@ final class Agent {
         guard let ready = early else { return false }
         guard ready.text == text else { cancelEarly(); return false }
         early = nil
+        ReactionLog.shared.willReply(ready.length)
         openFirstApp(of: text)
         logRequest(text)
         ready.events.forEach(handle)
