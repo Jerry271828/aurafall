@@ -17,10 +17,10 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 
 - **Controls your Mac:** apps, windows, menus, the Dock and browser tabs.
 - **Talks back:** reads a short summary of what it did aloud in a natural voice that runs on your Mac. The voice downloads once, on first launch (about 150 MB).
-- **Runs simple commands instantly:** "can you go to Safari", "scroll down", "a little more", "press command T", "type hello" or "search Google for flights" skip the AI entirely, and so do chains of them, like "open Cursor and Terminal, then go to localhost 3000".
+- **Runs simple commands instantly:** "can you go to Safari", "scroll down", "a little more", "press command T", "type hello", "save", "paste", "close this tab", "minimize", "full screen" or "search YouTube for jazz" skip the AI entirely, and so do chains of them, like "put Cursor on the left and Chrome on the right" or "open Cursor and Terminal, then go to localhost 3000".
 - **Starts before the plan is finished:** the first app you name opens at once, and steps run while Claude is still writing the rest. In a terminal it carries on the moment a command is done.
 - **Answers as soon as it's done:** Claude writes its reply along with the steps, so you hear it when they finish. It still checks the screen afterwards and corrects itself if something is off.
-- **Repeats without Claude:** ask for the same fixed thing again, like "put Cursor on the left and Chrome on the right", and it runs at once. If a step no longer works, Claude takes over. Commands that commit, push or delete are never repeated this way. Reset it in **Settings › General › Memory**.
+- **Repeats without Claude:** ask for the same fixed thing again, like "start the dev server", and it runs at once. If a step no longer works, Claude takes over. Commands that commit, push or delete are never repeated this way. Reset it in **Settings › General › Memory**.
 - **Leaves password apps alone:** 1Password, Bitwarden, Apple Passwords and similar are hidden from its screenshots.
 - **Runs agents side by side:** up to four Claude Code or Codex jobs in the background. When one ends, you hear so in a sentence on the device that started it, as soon as nobody is talking. Its result is behind its name under the bar.
 - **Works your other AIs:** asks ChatGPT or Claude in their own apps, answers Claude Code in your terminal, and passes answers between them.
@@ -123,7 +123,7 @@ This is new, and has worked on the real lock screen of one Mac so far (macOS 27.
   - It isn't a lock: someone who sounds like you, a recording or an AI copy of your voice can get through, and now and then so can a word or two from somebody else.
   - Your Mac keeps numbers that describe each voice and three seconds of its sound, and sends them nowhere. **Delete** removes them.
 - **It can make mistakes.** Keep an eye on it, especially with anything important.
-- Memory and settings stay on your Mac. Usage counts toward your Claude plan, or is billed by the other AI you chose, and toward your ChatGPT plan if you use Codex.
+- Memory and settings stay on your Mac. Usage counts toward your Claude plan, or is billed by the other AI you chose, and toward your ChatGPT plan if you use Codex. While you take a break, Aurafall sends Claude a few words about once an hour, for up to eight hours, which uses less than starting Claude again.
 - **A settings file isn't encrypted.** It never holds passwords, keys, paired phones or your voice, nor the settings that keep you safe, such as the review pause. Custom instructions, memory and your comments on replies are only in it if you tick **Include private notes**. Only import files you trust: some of the text becomes part of Claude's instructions, so read what is shown before you click **Import**.
 
 ## Optional extras
