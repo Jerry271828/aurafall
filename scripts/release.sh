@@ -1,11 +1,11 @@
 #!/bin/bash
-# Build the same Unified app identity so upgrades keep its preferences.
+# Keep the installed app identity unless a separate test ID is requested.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build
 STAGE=$(mktemp -d build/.release.XXXXXX)
 trap 'rm -rf "$STAGE"' EXIT
-AURAFALL_OUTPUT_DIR="$STAGE" AURAFALL_APP_NAME=Aurafall AURAFALL_BUNDLE_ID=local.aurafall.unified scripts/bundle.sh
+AURAFALL_OUTPUT_DIR="$STAGE" AURAFALL_APP_NAME=Aurafall scripts/bundle.sh
 ditto -c -k --keepParent "$STAGE/Aurafall.app" "$STAGE/Aurafall.zip"
 unzip -tq "$STAGE/Aurafall.zip"
 ditto -x -k "$STAGE/Aurafall.zip" "$STAGE/check"

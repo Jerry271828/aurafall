@@ -151,11 +151,11 @@ docs/                 the guide, and how the phone link works
 Assets/               logo and illustration
 ```
 
-Run `scripts/release.sh` for a timestamped Mac app and ZIP in `build/`. It uses the Unified bundle identifier, preserves earlier releases and runs `--check-bundle` before packaging and after extraction. This offline startup check loads the four bundled Core ML models, verifies the phone files and exercises command routing and tool registration. It exits before registering shortcuts or starting the agent.
+Run `scripts/release.sh` for a timestamped Mac app and ZIP in `build/`. It defaults to the installed app identifier (`local.aurafall.app`). Set `AURAFALL_BUNDLE_ID=local.aurafall.unified` for the separate test identity. The script preserves earlier releases and runs `--check-bundle` before packaging and after extraction. This offline startup check loads the four bundled Core ML models, verifies the phone files and exercises command routing and tool registration. It exits before registering shortcuts or starting the agent.
 
 For mobile packaging and test instructions see the [mobile release checklist](mobile-release.md).
 
-For the complete local release check, run `scripts/integrate.sh`. It needs the [OSWorld setup](osworld.md), Bun with Chromium, the [Android toolchain](../Android/Jarvis/README.md) and the local speech models, which may download on first use. It runs the Swift suite, the synthetic OSWorld loop, desktop challenge checks, voice playback into transcription, phone browser and Jarvis network tests, and builds both deliverables. It does not provision a VM, invoke a paid model or install either app.
+For the complete local release check, run `scripts/integrate.sh`. It needs the [OSWorld setup](osworld.md), Bun with Chromium, the [Android toolchain](../Android/Jarvis/README.md) and the local speech models, which may download on first use. It runs the Swift suite, the synthetic OSWorld loop, desktop challenge checks, voice playback into transcription, phone browser tests, portable iOS tests on macOS, Android and iOS client tests against the Mac server, and builds both deliverables. It does not provision a VM, invoke a paid model or install either app.
 
 
 For timing in Instruments, record the Points of Interest or os_signpost instrument and filter by `app.aurafall` and `Latency`. The intervals cover Tool, Transcription, Accessibility and Capture. Events include SpeechPause, Route, ModelWrite, Input, LiveFrame, ReusedTranscript, Stop and Takeover. These signposts contain no request text, keys, screenshots or audio.
@@ -171,4 +171,5 @@ AURAFALL_E2E=1 swift test --filter e2eVibeCoding   # 15 developer chains: real C
 bunx playwright@1.65.2 install --only-shell chromium   # once, for the next one; needs Bun (https://bun.sh)
 AURAFALL_E2E=1 swift test --filter e2ePhoneApp     # the phone app in a headless browser with a fed microphone, no Claude
 AURAFALL_E2E=1 swift test --filter e2eAndroidApp   # the Android app's network code with the Mac's real server, no Claude
+AURAFALL_E2E=1 swift test --filter e2eIOSApp       # iPhone simulator against the same server
 ```
