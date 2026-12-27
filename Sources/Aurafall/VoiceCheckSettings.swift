@@ -5,11 +5,12 @@ struct VoiceCheckSettings: View {
     @EnvironmentObject var settings: AppSettings
     @ObservedObject private var check = VoiceCheck.shared
     @State private var listening: Task<Void, Never>?
-    @State private var step: Step?
+    @State private var step: Step?   // nil: getting ready
+    @State private var reading = ReadAlong(sentences)
     @State private var newName = ""
     @State private var result: (text: String, icon: String)?
 
-    private enum Step: Equatable { case reading(Int), learning, trying }
+    private enum Step { case reading, learning, trying }
     private enum Who { case everyone, me, people }
 
     static let sentences = ["The morning train was late again, so we walked along the river.", "Please bring three warm jackets and a bottle of water.",
@@ -33,7 +34,7 @@ struct VoiceCheckSettings: View {
             }
             if settings.onlyMyVoice, check.state == .ready {
                 Section("Voices") {
-                    if listening != nil { reading } else { voices }
+                    if listening != nil { hearing } else { voices }
                     if let result { Label(result.text, systemImage: result.icon).fixedSize(horizontal: false, vertical: true) }
                 }
             }
@@ -108,16 +109,19 @@ struct VoiceCheckSettings: View {
         record(name)
     }
 
-    @ViewBuilder private var reading: some View {
+    @ViewBuilder private var hearing: some View {
         switch step {
-        case .reading(let n):
-            ProgressView(value: Double(n), total: Double(Self.sentences.count)) { Text("Read this aloud, then pause (\(n + 1) of \(Self.sentences.count))").font(.caption) }
-            Text(Self.sentences[n]).font(.title3).fixedSize(horizontal: false, vertical: true)
-        case .learning: Text("Getting to know the voice…")
-        case .trying, nil: Text("Say anything for a few seconds, then pause.")
+        case .reading, .learning:
+            ProgressView(value: Double(reading.read), total: Double(reading.total)) {
+                Text(step == .learning ? "Getting to know the voice…" : "Read these aloud, with a short pause after each.").font(.caption)
+            }
+            .animation(.default, value: reading.read)
+            ReadAlongView(reading: reading)
+        case .trying: Text("Say anything for a few seconds, then pause.")
+        case nil: Text("Getting ready…")
         }
         HStack {
-            if step == .learning { ProgressView().controlSize(.small) } else {
+            if step == nil || step == .learning { ProgressView().controlSize(.small) } else {
                 Image(systemName: "waveform").symbolEffect(.variableColor.iterative).foregroundStyle(Brand.coral).accessibilityLabel("Listening")
             }
             Spacer()
@@ -129,11 +133,7 @@ struct VoiceCheckSettings: View {
 
     private func record(_ guest: String?) {
         listen {
-            var heard: [[Float]] = []
-            for i in Self.sentences.indices {
-                step = .reading(i)
-                heard.append(try await VoiceCheck.nextSentence(from: Voice.shared.tap))
-            }
+            let heard = try await VoiceCheck.readAloud($reading, to: Voice.shared.tap) { step = .reading }
             step = .learning
             try await check.learn(heard, microphone: check.microphone ?? "this microphone", guest: guest)
             result = ("Done. \(AppName.current) now knows \(guest.map { "\($0)'s" } ?? "your") voice.", "checkmark.circle")
@@ -185,14 +185,45 @@ extension VoiceCheck {
         return name.isEmpty || ["me", "you"].contains(name.lowercased()) ? nil : name
     }
 
-    /// The next thing said for a second and a half or more, once there is a pause. Gives way when the user starts a request instead.
-    static func nextSentence(from tap: AudioTap, giveUpAfter limit: TimeInterval = 20) async throws -> [Float] {
+    /// The sound of each sentence. `reading` follows along, word by word.
+    static func readAloud(_ reading: Binding<ReadAlong>, to tap: AudioTap, whenReady: () -> Void = {}) async throws -> [[Float]] {
+        let new = ReadAlong(VoiceCheckSettings.sentences)
+        // shortcut: without Apple's speech models a sentence lights up after its pause, not word by word. Use `SFPartials` too if many Macs lack them.
+        let live = await AnalyzerPartials.make(wordByWord: true) { text in
+            Task { @MainActor in if reading.wrappedValue.id == new.id { reading.wrappedValue = reading.wrappedValue.hearing(text) } }
+        }
+        defer { live?.cancel() }
+        try Task.checkCancellation()
+        if Session.shared.micOn { throw CancellationError() }
+        tap.reset(sink: live)
+        reading.wrappedValue = new
+        whenReady()
+        var heard: [[Float]] = []
+        while heard.count < new.sentences.count {
+            let said = try await nextSentence(from: tap, readingFor: 60) { live == nil || reading.wrappedValue.endsWithPause(after: heard.count) ? 0.7 : 2.5 }
+            heard += parts(of: said, count: max(1, reading.wrappedValue.finished - heard.count))
+            reading.wrappedValue = reading.wrappedValue.finishing(heard.count)
+        }
+        return heard
+    }
+
+    /// Several sentences read without a pause, as if there had been one after each.
+    nonisolated static func parts(of said: [Float], count: Int) -> [[Float]] {
+        let speech = stretches(in: said)
+        guard count > 1, let start = speech.first?.lowerBound, let end = speech.last?.upperBound else { return [said] }
+        return (0..<count).map { Array(said[start + (end - start) * $0 / count..<start + (end - start) * ($0 + 1) / count]) }
+    }
+
+    /// The next thing said for a second and a half or more, once there is a `pause` of that many seconds. Gives way when the user starts a request instead.
+    static func nextSentence(from tap: AudioTap, giveUpAfter limit: TimeInterval = 20, readingFor longest: TimeInterval = 20, pause: () -> TimeInterval = { 0.7 }) async throws -> [Float] {
         _ = tap.takeSamples()
         let began = Date()
-        while Date().timeIntervalSince(began) < limit {
+        while Date().timeIntervalSince(began) < (tap.lastLoud > began ? longest : limit) {
             try await Task.sleep(for: .milliseconds(100))
             if Session.shared.micOn { throw CancellationError() }
-            guard tap.lastLoud > began, tap.quietTime > 0.7 else { continue }
+            guard tap.lastLoud > began else { continue }
+            tap.keepEverything()
+            guard tap.quietTime > pause() else { continue }
             let said = tap.samplesSoFar()
             if Double(stretches(in: said).reduce(0) { $0 + $1.count }) >= 1.5 * Dictation.sampleRate { return said }
         }

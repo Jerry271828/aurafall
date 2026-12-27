@@ -330,10 +330,12 @@ extension SharedAgentTests {
         let asks = [("Hey Jarvis, unlock my Mac", silence: 1.6)]
         // Nothing else is done, not even for the owner; and nothing at all for others, or before it is set up.
         for (parts, speaker, isSetUp) in [([("Hey Jarvis, scroll down", silence: 1.2)], owner, true), (asks, others[0], true), (asks, owner, false)] {
-            let mac = try await say(parts, by: speaker, isSetUp: isSetUp)
+            voice.stop()   // or a late look at what the one before said would count here
+            voice.waitForName()
+            let mac = try await say(parts, by: speaker, isSetUp: isSetUp), isTheirs = speaker == owner && isSetUp
+            #expect(await AppControl.waitUntil(isTheirs ? 5 : 0) { mac.woken > 0 } == isTheirs, "the screen lights up as soon as the owner says its name")
             #expect(session.reply == nil || speaker != owner && session.reply == Unlock.needsVoice)
             #expect(mac.locked == true && mac.keys.isEmpty && mac.reads.isEmpty && !session.micOn && scene.requests.allSatisfy { $0 == "You: unlock my Mac" }, "\(parts[0].0) by \(speaker)")
-            #expect((mac.woken > 0) == (speaker == owner && isSetUp), "the screen lights up as soon as the owner says its name")
         }
         // The rest may come after a short pause.
         let mac = try await say([("Hey Jarvis, unlock my Mac", silence: 0.35), ("and make a haiku", silence: 1.6)], by: owner)

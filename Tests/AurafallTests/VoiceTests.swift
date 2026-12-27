@@ -242,8 +242,12 @@ private func sound(_ level: Float) throws -> AVAudioPCMBuffer {
     try await Task.sleep(for: .milliseconds(200))
     tap.ingest(try sound(0.01))   // room noise
     #expect(tap.quietTime >= 0.2)
+    let start = tap.lastStart
     tap.ingest(try sound(0.3))
-    #expect(tap.quietTime < 0.1)
+    #expect(tap.quietTime < 0.1 && tap.lastStart == start)
+    try await Task.sleep(for: .seconds(AudioTap.longPause))
+    tap.ingest(try sound(0.3))
+    #expect(tap.lastStart > start && tap.lastStart == tap.lastLoud)   // though nobody looked during the pause
 }
 
 /// The end of a sentence is often mumbled. That still belongs to it, unless it may be others in the background.
