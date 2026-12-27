@@ -226,9 +226,9 @@ final class Agent {
     private(set) var isFinished = false
     /// The user approved something in this request, such as sending a message. Whether that worked is always checked.
     var wasConfirmed = false
-    /// Returns nil if Claude has to go on, because nothing was told, the result must be checked or the user has added something meanwhile.
+    /// Returns nil if Claude has to go on, because nothing was told, the result must be checked, it called more than this tool or the user has added something meanwhile.
     func finish() -> String? {
-        guard let told, routine == nil, !wasConfirmed, !joinedTurn else { return nil }
+        guard let told, routine == nil, !wasConfirmed, !joinedTurn, toolsInReply <= 1 else { return nil }
         isFinished = true
         Tools.lastImageHash = nil   // Claude doesn't get the picture taken after its last step
         return "\nThe user has been told: \"\(told)\" This request is finished."

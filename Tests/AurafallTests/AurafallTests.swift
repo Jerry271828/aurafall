@@ -626,6 +626,12 @@ func e2eEarlyStartWaitsForTheUser() async throws {
         }
         _ = await finish("do_steps", ["steps": write, "say": "I wrote it."], while: true)
         #expect(!agent.isFinished)   // the user added something, which Claude still has to do
+        agent.interrupt(); session.phase = .thinking
+        agent.send("Write hi and start Codex")
+        for i in 0...1 { agent.handle(["type": "stream_event", "event": ["type": "content_block_start", "index": i, "content_block": ["type": "tool_use", "id": "t\(i)", "name": "mcp__aurafall__start_agents"]]]) }
+        _ = await Tools.call("do_steps", ["steps": write, "say": "I wrote it."])
+        #expect(!agent.isFinished)   // the other call may fail
+        agent.handle(["type": "stream_event", "event": ["type": "message_start"]])
         agent.interrupt()
         agent.send("Send hi")
         _ = await Tools.call("confirm_action", ["description": "Send hi"])
