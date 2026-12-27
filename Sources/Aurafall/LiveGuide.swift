@@ -136,11 +136,12 @@ final class LiveGuide: ObservableObject {
 struct LiveGuideSettings: View {
     @ObservedObject var guide = LiveGuide.shared
     var body: some View {
-        Section("Live view · optional") {
-            SecureField("OpenAI API key for this launch", text: $guide.key)
+        Section {
+            SecureField("OpenAI API key", text: $guide.key, prompt: Text("Optional"))
                 .onChange(of: guide.key) { _, _ in guide.cancel() }
-            Text("Type /live and a question in the Mac bar to send up to four screen images and your question to OpenAI over 15 seconds. API charges apply. Advice only. Double Escape stops sharing. Clear the key to disable.")
-                .font(.caption).foregroundStyle(.secondary)
+        } header: { Text("Live view") } footer: {
+            Hint("Type /live and a question. Pictures of your screen go to OpenAI, which bills you.",
+                 more: "It sends up to four pictures and your question over 15 seconds, and only gives advice. Press Escape twice to stop. The key is kept until you quit; clear it to turn this off.")
         }
     }
 }

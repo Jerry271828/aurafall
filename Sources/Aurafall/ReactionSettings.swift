@@ -8,10 +8,8 @@ struct ReactionSettings: View {
     @State private var isDeleting = false
 
     var body: some View {
-        Section("Your feedback") {
+        Section {
             Toggle("Learn from my reactions", isOn: $settings.logReactions).onChange(of: settings.logReactions) { log.applySetting() }
-            Text("Say what you think after a reply: “perfect”, “that's too much”, “no, I meant Chrome”, “不对”. \(AppName.current) remembers what follows from it for next time. What it learned goes to Claude with your requests. It never changes what \(AppName.current) asks you first. Feedback is encrypted and stays on this Mac for \(Int(ReactionLog.daysKept)) days, what was learned until you undo it. Requests without feedback are only counted.")
-                .font(.caption).foregroundStyle(.secondary)
             if let problem = log.problem { Text(problem).foregroundStyle(.red) }
             if let troubles = log.troubles { LabeledContent("Corrected, stopped or repeated", value: "\(troubles) of 100 requests") }
             if !log.entries.isEmpty || !log.lessons.isEmpty || log.problem != nil {
@@ -20,6 +18,9 @@ struct ReactionSettings: View {
                         Button("Forget", role: .destructive) { log.deleteAll(); log.applySetting() }
                     }
             }
+        } header: { Text("Your feedback") } footer: {
+            Hint("Say “perfect”, “too much” or “no, I meant Chrome” after a reply.",
+                 more: "\(AppName.current) remembers what follows from it, and what it learned goes to Claude with your requests. It never changes what \(AppName.current) asks you first. Feedback is encrypted and stays on this Mac for \(Int(ReactionLog.daysKept)) days, what was learned until you undo it. Requests without feedback are only counted.")
         }
         let known = log.lessons.filter { !$0.isOff }
         if !known.isEmpty {

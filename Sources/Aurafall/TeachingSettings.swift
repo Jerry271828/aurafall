@@ -9,7 +9,7 @@ struct TeachingSettings: View {
 
     var body: some View {
         if isPractising, let situation = teaching.next {
-            PracticeCard(situation: situation) { isPractising = false }.id(situation.id)
+            PracticeCard(situation: situation) { isPractising = false }.id(situation.id).settingsPage("Teach")
         } else {
             overview
         }
@@ -17,9 +17,7 @@ struct TeachingSettings: View {
 
     private var overview: some View {
         Form {
-            Section("How it reports back") {
-                Text("Show \(AppName.current) what you like to hear, and how briefly. You get \(Situation.all.count) short situations and pick the answer you'd want, or say it your way. It takes about five minutes, and you can stop after \(Teaching.enoughLessons).")
-                    .foregroundStyle(.secondary)
+            Section {
                 if !teaching.lessons.isEmpty {
                     ProgressView(value: Double(teaching.lessons.count), total: Double(Situation.all.count)) {
                         Text("\(teaching.lessons.count) of \(Situation.all.count) answered")
@@ -28,25 +26,24 @@ struct TeachingSettings: View {
                 }
                 HStack {
                     if teaching.next != nil {
-                        Button(teaching.lessons.isEmpty ? "Start" : "Go on") { isPractising = true }
+                        Button(teaching.lessons.isEmpty ? "Start" : "Go on") { isPractising = true }.buttonStyle(.glassProminent)
                     }
                     Button(settings.reportGuide.isEmpty ? "Learn from my answers" : "Learn again") { Task { await teaching.learn() } }
                         .disabled(teaching.isLearning || teaching.lessons.count < Teaching.enoughLessons)
                     if teaching.isLearning { ProgressView().controlSize(.small); Text("Asking Claude…").foregroundStyle(.secondary) }
                 }
                 if let problem = teaching.problem { Text(problem).foregroundStyle(.red) }
+            } header: { Text("How it reports back") } footer: {
+                Hint("Pick the answers you'd like to hear, about five minutes.", more: "You get \(Situation.all.count) short situations and can also answer in your own words. \(Teaching.enoughLessons) are enough to learn from. After any reply you can also say “too long” or “next time also tell me how long it took”. Claude itself isn't changed: your answers are added to its instructions and sent to Claude with your requests.")
             }
             if !settings.reportGuide.isEmpty {
-                Section("What it learned") {
-                    if let fit = teaching.fit {
-                        Text("In \(fit.of) situations kept aside as a test, it now picks your answer \(fit.after) times. Before, it was \(fit.before).")
-                    }
-                    TextEditor(text: $settings.reportGuide).font(.system(size: 12)).frame(height: 110).accessibilityLabel("What it learned")
-                    Text("You can change this text. It counts from the next request on.").font(.caption).foregroundStyle(.secondary)
-                }
+                Section {
+                    if let fit = teaching.fit { LabeledContent("Picks your answer", value: "\(fit.after) of \(fit.of) times, before \(fit.before)") }
+                    TextEditor(text: $settings.reportGuide).font(.system(size: 12)).scrollContentBackground(.hidden).frame(height: 110).accessibilityLabel("What it learned")
+                } header: { Text("What it learned") } footer: { Hint("You can edit this. Counts from the next request on.") }
             }
             if !teaching.corrections.isEmpty {
-                Section("What you said about real replies") {
+                Section("What you said") {
                     ForEach(teaching.corrections.indices, id: \.self) { i in
                         VStack(alignment: .leading) {
                             Text("“\(teaching.corrections[i].comment)”")
@@ -55,10 +52,8 @@ struct TeachingSettings: View {
                     }
                 }
             }
-            Section {
-                Text("After any reply you can also say “too long” or “next time also tell me how long it took”. Claude itself isn't changed; your answers are added to its instructions, and sent to Claude with your requests.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if !teaching.lessons.isEmpty || !teaching.corrections.isEmpty {
+            if !teaching.lessons.isEmpty || !teaching.corrections.isEmpty {
+                Section {
                     Button("Forget everything it learned", role: .destructive) { isForgetting = true }
                         .confirmationDialog("Forget your answers and what was learned from them?", isPresented: $isForgetting) {
                             Button("Forget", role: .destructive) { teaching.forgetAll() }
@@ -67,7 +62,7 @@ struct TeachingSettings: View {
             }
             ReactionSettings()
         }
-        .formStyle(.grouped)
+        .settingsPage("Teach")
         .onDisappear { Agent.shared.restartWhenIdle() }   // the text may have been edited
     }
 }
