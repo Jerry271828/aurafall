@@ -159,7 +159,7 @@ final class Agent {
         }
         let past = historyOwed ? Self.pastConversation : nil
         let id = turn, target = stdin
-        let first = Self.openings(in: text, isSeen: early != nil), before = glance
+        let own = Self.openings(in: text, isSeen: early != nil), first = own + opened.filter { !own.contains($0) }, before = glance
         glance = nil
         let inChinese = early == nil ? PhoneLink.shared.language.noteForClaude : nil   // a head start is always from the Mac's microphone
         let screenTask: Task<ToolResult?, Never>? = !look ? nil : early != nil || opening?.isOver != false ? before ?? Task { await Self.currentScreen() } : Task {
@@ -283,11 +283,19 @@ final class Agent {
         let text: String, length: ReplyLength.Choice?
         var isSent = false
         var events: [[String: Any]] = []
-        var calls: [CheckedContinuation<Bool, Never>] = []
+        var calls: [(places: [QuickRoute], go: CheckedContinuation<Bool, Never>)] = []
+        /// Set once the user talks on, so this was only the first part: what Claude would open for it goes here, and nothing else is done.
+        var opens: (([QuickRoute]) -> Void)?
+        var isOver: Bool { events.contains { $0["type"] as? String == "result" } }
     }
     private var early: Early? {
-        didSet { if Session.shared.startedEarly != (early != nil) { Session.shared.startedEarly = early != nil } }
+        didSet {
+            let isWaiting = early != nil && early?.opens == nil
+            if Session.shared.startedEarly != isWaiting { Session.shared.startedEarly = isWaiting }
+        }
     }
+    /// Claude hasn't decided yet what to open for the part of a request it has.
+    var isThinkingAhead: Bool { early.map { $0.opens != nil && !$0.isOver } ?? false }
     private var droppedEarly = false
     /// Replies nobody will see (the warm-up, dropped early starts) that Claude has yet to finish.
     private var unseenReplies = 0
@@ -297,32 +305,78 @@ final class Agent {
     /// The screen, already being captured while the user's words are transcribed.
     private var glance: Task<ToolResult?, Never>?
     func glanceAhead() {
-        guard glance == nil, !turnActive else { return }
+        guard glance == nil, !turnActive || early?.opens != nil else { return }
         glance = Task { await Self.currentScreen() }
     }
 
     func startEarly(_ text: String, note: String? = nil) {
+        if early?.opens != nil {
+            if early?.text == text { early?.opens = nil; return }   // it was only a noise
+            dropEarly()
+        }
         guard early == nil, isRunning, !turnActive || isChecking, launchedConfig == currentConfig else { return }
         let length = ReplyLength.shared.choose(for: text)
         early = Early(text: text, length: length)
         deliver(text, note, length)
     }
 
-    /// The user went on talking: forget the head start.
-    func cancelEarly() {
-        if let unused = glance {
-            glance = nil
-            Task { _ = await unused.value; Tools.lastImageHash = nil }   // Claude never saw it, so the next look can't be "unchanged"
+    /// The user talks on: what Claude would open first for the part it has is opened while they say the rest.
+    func goOnEarly(_ opens: @escaping ([QuickRoute]) -> Void) {
+        dropGlance()
+        guard let ready = early, ready.opens == nil else { return }
+        early?.opens = opens
+        if let first = ready.calls.first { openEarly(first.places) }
+    }
+
+    private func openEarly(_ places: [QuickRoute]) {
+        let opens = early?.opens
+        dropEarly()
+        if !places.isEmpty { opens?(places) }
+    }
+
+    /// The apps and pages a list of steps begins with. A page counts only for the browser macOS would open it in.
+    static func places(_ tool: String, _ args: [String: Any]) -> [QuickRoute] {
+        var found: [QuickRoute] = []
+        for step in tool == "do_steps" ? (args["steps"] as? [[String: Any]] ?? []).map(Tools.step) : [] {
+            let args = step["args"] as? [String: Any] ?? [:]
+            switch step["tool"] as? String {
+            case "set_status": continue
+            case "open_app":
+                guard let app = (args["name"] as? String).flatMap(AppControl.installedName) else { return found }
+                found.append(.openApp(app))
+            case "open_url", "browser_navigate":
+                guard let url = (args["url"] as? String).flatMap(URL.init(string:)), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return found }
+                let usual = NSWorkspace.shared.urlForApplication(toOpen: url).flatMap(Bundle.init(url:))?.bundleIdentifier
+                if let browser = args["browser"] as? String, Browser.pick(requested: browser, frontmost: nil, running: [])?.rawValue != usual { return found }
+                found.append(.openURL(url))
+            default: return found
+            }
         }
+        return found
+    }
+
+    /// Forget the head start and the picture taken for it.
+    func cancelEarly() {
+        dropGlance()
+        dropEarly()
+    }
+
+    private func dropGlance() {
+        guard let unused = glance else { return }
+        glance = nil
+        Task { _ = await unused.value; Tools.lastImageHash = nil }   // Claude never saw it, so the next look can't be "unchanged"
+    }
+
+    private func dropEarly() {
         guard let gone = early else { return }
         early = nil
         turn += 1
         turnActive = false
         beforeReply = true
-        gone.calls.forEach { $0.resume(returning: false) }
+        gone.calls.forEach { $0.go.resume(returning: false) }
         guard gone.isSent else { return }
         droppedEarly = true
-        if !gone.events.contains(where: { $0["type"] as? String == "result" }) {
+        if !gone.isOver {
             unseenReplies += 1
             stopReply()
         }
@@ -337,15 +391,17 @@ final class Agent {
         openFirst(of: text, isSeen: true)
         logRequest(text)
         ready.events.forEach(handle)
-        ready.calls.forEach { $0.resume(returning: true) }
+        ready.calls.forEach { $0.go.resume(returning: true) }
         return true
     }
 
     /// Whether a tool call may go ahead: waits while the user might still be talking, and refuses calls from dropped requests.
-    func mayAct() async -> Bool {
+    func mayAct(_ tool: String, _ args: [String: Any]) async -> Bool {
         guard unseenReplies == 0, !beforeReply else { return false }
         guard early != nil else { return true }
-        return await withCheckedContinuation { early?.calls.append($0) }
+        let places = Self.places(tool, args)
+        if early?.opens != nil { openEarly(places); return false }
+        return await withCheckedContinuation { early?.calls.append((places, $0)) }
     }
 
     // MARK: Acting while Claude is still writing
@@ -396,8 +452,8 @@ final class Agent {
     func openFirst(of text: String, isSeen: Bool = false) {
         let first = Self.openings(in: text, isSeen: isSeen), rest = first.filter { !opened.contains($0) }
         if !rest.isEmpty { startOpening(rest) }
-        else if let last = first.last { if case .openApp = last { startOpening([last]) } }   // they may have clicked elsewhere since; a site would get a second tab
-        else { opening = nil }
+        else if case .openApp? = opened.last { startOpening([opened[opened.count - 1]]) }   // they may have clicked elsewhere since; a site would get a second tab
+        else if opened.isEmpty { opening = nil }
     }
     /// Not where the user has said before that another app was meant.
     private static func openings(in text: String, isSeen: Bool) -> [QuickRoute] {
@@ -573,7 +629,7 @@ final class Agent {
 
     /// A fresh Claude has no turn under way and has seen no screenshots.
     private func forgetTurn() {
-        early?.calls.forEach { $0.resume(returning: false) }
+        early?.calls.forEach { $0.go.resume(returning: false) }
         early = nil
         (told, given, isFinished) = (nil, nil, false)
         turn += 1
@@ -780,7 +836,7 @@ final class Agent {
                     let short = name.replacingOccurrences(of: "mcp__aurafall__", with: "")
                     session.log("→ \(short)")
                     if short != "remember", short != ReactionLog.toolName { callsInTurn += 1 }
-                    let steps = (block["input"] as? [String: Any])?["steps"] as? [[String: Any]] ?? []
+                    let steps = ((block["input"] as? [String: Any])?["steps"] as? [[String: Any]] ?? []).map(Tools.step)
                     if told != nil, !Self.checks.isSuperset(of: short == "do_steps" ? steps.map { $0["tool"] as? String ?? "" } : [short]) { told = nil; session.phase = .thinking }   // Claude is putting something right
                     if session.phase == .thinking { session.phase = .acting(Self.label(for: short)) }
                 }

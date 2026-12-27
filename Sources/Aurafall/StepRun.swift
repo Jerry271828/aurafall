@@ -17,7 +17,7 @@ final class StepRun {
 
     func add(_ steps: [[String: Any]]) {
         // Queue one overflow result at most, even for a huge streamed batch.
-        for step in steps.prefix(max(0, Tools.maxSteps + 1 - handedOver)) {
+        for step in steps.prefix(max(0, Tools.maxSteps + 1 - handedOver)).map(Tools.step) {
             handedOver += 1
             let number = handedOver, before = last
             last = Task {

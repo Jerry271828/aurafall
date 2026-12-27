@@ -38,6 +38,10 @@ final class Voice {
     /// Real speech has live text by now; without any it was only a noise.
     private static let noWordsLimit: TimeInterval = 2
 
+    /// So much of a sentence often shows where it is going; if not yet, Claude gets to see it again with a few more words. Each time costs a model call.
+    /// Chinese has no spaces to count by, so there Claude waits for the first pause.
+    private static let enoughWords = 6, moreWords = 3, mostBeginnings = 3
+
     private static func words(_ text: String) -> [String] {
         text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }.map(String.init)
     }
@@ -50,7 +54,7 @@ final class Voice {
     private var utterance = 0   // bumped per utterance so a finished recognizer's late results are ignored
     private var follower: Task<Void, Never>?   // waits for the end of the current request
     private var liveText = "", liveTextChanged = Date()
-    private var openedAhead: [QuickRoute] = []   // the apps and sites already opened for the current request
+    private var begun = (utterance: 0, times: 0, words: 0)   // how much of the current request Claude was given while it was being said
 
     private var standby: Task<Void, Never>?   // keeps the microphone on for "Hi Jarvis"
     private var isForName = false             // the microphone was opened to wait for its name
@@ -177,7 +181,7 @@ final class Voice {
         utterance += 1
         partials?.cancel()
         partials = nil
-        openedAhead = []
+        Agent.shared.opened = []
         liveText = ""
         tap.reset(sink: nil)
         Session.shared.micOn = false
@@ -406,7 +410,7 @@ final class Voice {
         var transcript: String?, isInstant = false, looked = 0, hasBegun = false, who = VoiceCheck.Verdict.off, nextEar = began + Self.earEvery
         func startOver() {
             (transcript, isInstant, looked, hasBegun, who) = (nil, false, 0, false, .off)
-            Agent.shared.cancelEarly()
+            goOnEarly()
         }
         while true {
             try? await Task.sleep(for: .milliseconds(15))
@@ -513,7 +517,7 @@ final class Voice {
     private func ignoreNoise() {
         ear = OwnWords()
         follower = nil
-        openedAhead = []
+        Agent.shared.opened = []
         Agent.shared.cancelEarly()
         tap.waitForVoice()
     }
@@ -522,9 +526,30 @@ final class Voice {
     /// `atPause`: the last word is complete, so "open Notes" will do; else something has to follow the name.
     private func openAhead(_ text: String, atPause: Bool = false) {
         guard isOwner, Session.shared.isFree, !ReactionLog.shared.knowsBetter(text) else { return }
-        let new = QuickRoute.openings(in: text, soFar: atPause, appNamed: AppControl.installedName).filter { !openedAhead.contains($0) }
+        open(QuickRoute.openings(in: text, soFar: atPause, appNamed: AppControl.installedName))
+        if begun.utterance != utterance { begun = (utterance, 0, 0) }
+        let words = Self.words(text).count
+        guard !atPause, QuickRoute.looksUp(text), tap.quietTime < Self.looks[0], !ear.isCut, Agent.shared.opened.isEmpty, !Agent.shared.isThinkingAhead,
+              begun.times < Self.mostBeginnings, words >= max(Self.enoughWords, begun.words + Self.moreWords),
+              Self.pause(after: text, instant: false) < Self.unfinishedPause else { return }
+        begun = (utterance, begun.times + 1, words)
+        // The dots keep it from being taken for the whole request, should nothing more come.
+        Session.shared.startEarly(text + "…", note: "[The user is still talking, so this is only the beginning. If it already shows which app or page they need first, open just that now, straight to the right page if you know its address. If not, reply ok.]")
+        goOnEarly()
+    }
+
+    /// The user is still talking: what Claude wants to open first for the part it has may be opened, and nothing else done.
+    private func goOnEarly() {
+        Agent.shared.goOnEarly { [weak self, utterance] places in
+            guard let self, self.utterance == utterance, isOwner, Session.shared.isFree else { return }
+            open(places)
+        }
+    }
+
+    private func open(_ places: [QuickRoute]) {
+        let new = places.filter { !Agent.shared.opened.contains($0) }
         guard !new.isEmpty else { return }
-        openedAhead += new
+        Agent.shared.opened += new
         Agent.shared.startOpening(new)
     }
 
@@ -546,8 +571,8 @@ final class Voice {
     /// From someone else only "stop" counts: it is harmless and may be urgent.
     private func endRequest(_ transcript: String?, by who: VoiceCheck.Verdict = .off) async {
         utterance += 1   // late results for this request must not count towards the next
-        let session = Session.shared, finished = partials, samples = tap.takeSamples(), live = liveText, ear = ear, opened = openedAhead
-        openedAhead = []
+        let session = Session.shared, finished = partials, samples = tap.takeSamples(), live = liveText, ear = ear, opened = Agent.shared.opened
+        Agent.shared.opened = []
         self.ear = OwnWords()
         follower = nil
         liveText = ""
@@ -573,9 +598,10 @@ final class Voice {
         let isIgnored = isHush || !who.isObeyed && !session.asksToStop(heard) && !(who == .unsure && Self.isGoodbye(heard))
         if isIgnored, !isHush, !heard.isEmpty { VoiceCheck.shared.turnedAway(who) }
         if heard.isEmpty || isIgnored { Agent.shared.cancelEarly() } else {
+            let next = Agent.shared.opened   // they may already be saying something else
             Agent.shared.opened = opened
             session.submit(heard, note: note(on: heard, live: live, by: who, ear))
-            Agent.shared.opened = []
+            Agent.shared.opened = next
         }
         await listening.value
     }

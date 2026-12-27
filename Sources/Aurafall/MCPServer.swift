@@ -103,7 +103,7 @@ final class MCPServer {
             return .success(["tools": Tools.listed() + ReactionLog.shared.tools])
         case "tools/call":
             guard let name = params["name"] as? String else { return .failure(.invalid("missing tool name")) }
-            guard await Agent.shared.mayAct() else {
+            guard await Agent.shared.mayAct(name, params["arguments"] as? [String: Any] ?? [:]) else {
                 return .success(ToolResult(text: "Not done: the user changed or stopped this request.", isError: true).json)
             }
             let id = (params["_meta"] as? [String: Any])?["claudecode/toolUseId"] as? String

@@ -191,6 +191,25 @@ func e2eVibeCoding(_ chain: Chain) async throws {
     #expect(routine.steps(besides: [.openURL(URL(string: "https://github.com")!)]).count == 1 && routine.steps(besides: [.openApp("Cursor")]).count == 2)
 }
 
+/// Claude has only the beginning of a request, so of what it plans for that only opening something may happen.
+@MainActor @Test func onlyOpensThingsWhileTheUserIsStillTalking() {
+    let page = URL(string: "https://example.com/issues")!
+    func places(_ steps: [String: Any]..., tool: String = "do_steps") -> [QuickRoute] { Agent.places(tool, ["steps": steps]) }
+    #expect(places(["set_status": "Looking"], ["open_app": "Safari"], ["tool": "open_url", "args": ["url": page.absoluteString]], ["press_keys": "return"], ["open_app": "Notes"]) == [.openApp("Safari"), .openURL(page)])
+    #expect(places(["type_text": "hi"], ["open_app": "Notes"]).isEmpty)
+    #expect(places(["open_app": "/tmp/run.command"]).isEmpty && places(["open_url": "file:///etc/hosts"]).isEmpty)
+    #expect(places(["browser_navigate": ["url": page.absoluteString, "browser": "none such"]]).isEmpty)
+    #expect(places(["open_app": "Notes"], tool: "confirm_action").isEmpty)
+    for text in ["Check on Vercel whether the last deploy", "Okay, look up how to add Stripe", "can you go and find the newest pull request"] { #expect(QuickRoute.looksUp(text), "\(text)") }
+    for text in ["Ask ChatGPT for three names", "Look at this error and tell me", "Message Maya that I checked it"] { #expect(!QuickRoute.looksUp(text), "\(text)") }
+}
+
+@MainActor @Test func stepsCanBeWrittenShort() async {
+    let long: [[String: Any]] = [["tool": "press_keys", "args": ["keys": "cmd+n"]], ["tool": "type_text", "args": ["text": "hi"]], ["tool": "wait", "args": ["until": "prompt"]], ["tool": "browser_read", "args": [:]]]
+    #expect([["press_keys": "cmd+n"], ["type_text": "hi"], ["wait": ["until": "prompt"]], ["browser_read": [:]]].map(Tools.step) as NSArray == long as NSArray)
+    #expect(long.map(Tools.step) as NSArray == long as NSArray)
+}
+
 @Test func stepsAreReadWhileTheyAreWritten() throws {
     let steps: [[String: Any]] = [["tool": "open_app", "args": ["name": "Notes"]], ["tool": "type_text", "args": ["text": "a \"quoted\" } ] \\ brace\nüñ"]],
                                   ["tool": "menu_select", "args": ["path": ["File", "New"]]]]
