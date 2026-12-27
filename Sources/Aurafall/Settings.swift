@@ -44,6 +44,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("replyBackground", store: .app) var replyBackgroundHex = ""      // empty = glass
     @AppStorage("replyText", store: .app) var replyTextHex = ""                  // empty = primary
     @AppStorage("voiceAutoSend", store: .app) var voiceAutoSend = true
+    @AppStorage("listeningSounds", store: .app) var listeningSounds = true        // when it begins and stops listening
     @AppStorage("wakeByName", store: .app) var wakeByName = false                 // the microphone stays on, so only if asked for
     @AppStorage("wakeName", store: .app) var wakeName = WakeName.standard
     @AppStorage("onlyMyVoice", store: .app) var onlyMyVoice = false               // ignore requests from other voices

@@ -69,13 +69,15 @@ func e2eWakeByName() async throws {
     }
     let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frames = 512
     /// Plays it with room noise in real time; returns when `isDone` first held, in seconds after the voice ended.
+    /// The microphone also hears the sounds that Aurafall makes when it starts and stops listening.
     func say(_ parts: [(String, silence: Double)], by speaker: String, until isDone: () -> Bool) async throws -> Double? {
         let (samples, voiceEnd) = try audio(parts, by: speaker), began = Date()
-        var at: Double?
+        var at: Double?, wasOn = session.micOn, chime: ArraySlice<Float> = []
         for n in 0..<samples.count / frames {
             let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
             buffer.frameLength = AVAudioFrameCount(frames)
-            for i in 0..<frames { buffer.floatChannelData![0][i] = samples[n * frames + i] + Float.random(in: -0.002...0.002) }
+            if session.micOn != wasOn { (wasOn, chime) = (session.micOn, Chime.samples(session.micOn ? Chime.rising : Chime.falling, rate: 24_000)[...]) }
+            for i in 0..<frames { buffer.floatChannelData![0][i] = samples[n * frames + i] + (chime.popFirst() ?? 0) + Float.random(in: -0.002...0.002) }
             voice.tap.ingest(buffer)
             if at == nil, isDone() { at = Date().timeIntervalSince(began) - voiceEnd }
             try await Task.sleep(for: .seconds(max(0.001, Double((n + 1) * frames) / 24_000 - Date().timeIntervalSince(began))))
@@ -88,6 +90,7 @@ func e2eWakeByName() async throws {
         settings.wakeName = name
         for speaker in speakers {
             #expect(!session.micOn)
+            let asked = session.transcript.filter { $0.hasPrefix("You:") }.count
             let chat = try await say([("we should meet on Tuesday and talk about the budget", silence: 1.2)], by: speaker) { session.micOn }
             let woke = try await say([("Hi \(name)", silence: 1.5)], by: speaker) { session.micOn }
             var before = mac.log.count
@@ -99,6 +102,7 @@ func e2eWakeByName() async throws {
             print("WAKE\t\(name)\t\(speaker)\tchat \(shown(chat))\thi \(shown(woke))\tscroll \(shown(did))\tbye \(shown(left))\tin one breath \(shown(both))\tbye again \(shown(again))")
             misses += [woke, did, left, both, again].filter { $0 == nil }.count + (chat == nil ? 0 : 1)
             if session.micOn { voice.stop() }
+            #expect(session.transcript.filter { $0.hasPrefix("You:") }.count == asked + 2, "\(session.transcript.suffix(6))")   // its own sounds are no requests
         }
     }
     #expect(misses == 0)

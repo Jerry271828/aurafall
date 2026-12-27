@@ -466,3 +466,12 @@ func e2eShortCommandsActAtOnce() async throws {
         if stopped != nil, let asked { #expect(await asked.value.contains("stopped the session")) }
     }
 }
+
+/// Silently: the notes are there and quiet, and macOS plays them away from the main thread.
+@Test func listeningSoundsAreShortAndQuiet() async {
+    for notes in [Chime.rising, Chime.falling] {
+        let samples = Chime.samples(notes)
+        #expect(samples.count == 22_050 && samples.map(abs).max()! > 0.1 && samples.map(abs).max()! < 0.3 && samples.suffix(100).allSatisfy { abs($0) < 0.002 })
+    }
+    for isListening in [true, false] { #expect(await Chime.shared.play(isListening: isListening, volume: 0)) }
+}

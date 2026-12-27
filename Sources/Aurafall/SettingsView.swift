@@ -56,6 +56,7 @@ struct GeneralSettings: View {
             }
             Section {
                 Toggle("Send when I stop talking", isOn: $settings.voiceAutoSend)
+                Toggle("Listening sounds", isOn: $settings.listeningSounds)
                 Toggle("Listen for its name", isOn: $settings.wakeByName)
                     .onChange(of: settings.wakeByName) { Voice.shared.updateStandby() }
                 if settings.wakeByName { TextField("Name", text: $settings.wakeName, prompt: Text(WakeName.standard)) }

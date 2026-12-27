@@ -352,6 +352,24 @@ func e2eEarlyStartWaitsForTheUser() async throws {
         #expect(!BarController.shared.isVisible)
     }
 
+    /// A field of several lines could also take Return for a new line.
+    @MainActor @Test func returnSendsWhatWasTypedInTheBar() throws {
+        let session = Session.shared, draft = session.input
+        defer { session.input = draft }
+        session.input = ""
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: BarController.size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: BarView().environmentObject(session).environmentObject(AppSettings.shared))
+        window.layoutIfNeeded()
+        func field(in view: NSView) -> NSView? { view is NSTextField ? view : view.subviews.lazy.compactMap(field).first }
+        #expect(window.makeFirstResponder(try #require(field(in: window.contentView!))))
+        let editor = try #require(window.firstResponder as? NSTextView)
+        editor.insertText("stop", replacementRange: editor.selectedRange())
+        #expect(session.input == "stop")
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(session.input.isEmpty)
+    }
+
     @MainActor @Test func agentStreamUpdatesReplyAndPhase() {
         AppSettings.shared.speakReplies = false   // keep the test run silent
         defer { AppSettings.shared.speakReplies = true }

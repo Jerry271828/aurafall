@@ -9,7 +9,9 @@ final class KeyablePanel: NSPanel {
 @MainActor
 final class BarController {
     static let shared = BarController()
-    static let size = CGSize(width: 340, height: 300)
+    /// The bar and what is under it. The window is wider, so that the glow has room.
+    static let width: CGFloat = 220
+    static let size = CGSize(width: width + 40, height: 300)
     private var panel: KeyablePanel?
     private var previousApp: NSRunningApplication?
 
@@ -98,7 +100,7 @@ final class BarController {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         guard let vf = screen?.visibleFrame else { return }
-        panel.setFrameOrigin(CGPoint(x: Self.anchorX(AppSettings.shared.barAnchor, in: vf), y: vf.maxY - panel.frame.height - 8))
+        panel.setFrameOrigin(CGPoint(x: Self.anchorX(AppSettings.shared.barAnchor, in: vf), y: vf.maxY - panel.frame.height))
     }
 
     /// After the place was changed somewhere else than by dragging.
@@ -121,7 +123,7 @@ final class BarController {
         }
         let anchor = ["left", "center", "right"].min { abs(Self.anchorX($0, in: vf) - panel.frame.minX) < abs(Self.anchorX($1, in: vf) - panel.frame.minX) }!
         AppSettings.shared.barAnchor = anchor
-        let target = CGPoint(x: Self.anchorX(anchor, in: vf), y: vf.maxY - panel.frame.height - 8)
+        let target = CGPoint(x: Self.anchorX(anchor, in: vf), y: vf.maxY - panel.frame.height)
         guard target != panel.frame.origin else { return }
         NSAnimationContext.runAnimationGroup { $0.duration = 0.25; panel.animator().setFrameOrigin(target) }
     }
@@ -167,7 +169,7 @@ struct BarView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, 14)
         .frame(width: BarController.size.width)
         .fixedSize(horizontal: false, vertical: true)
         .onHover { session.isPointerOnBar = $0 }
@@ -179,9 +181,9 @@ struct BarView: View {
     }
 
     private var bar: some View {
-        HStack(spacing: 6) {
-            LogoMark(size: 15, animating: session.isWorking || session.startedEarly)
-            TextField(placeholder, text: $session.input, axis: .horizontal)
+        VStack(spacing: 4) {
+            TextField(placeholder, text: $session.input, axis: .vertical)
+                .lineLimit(3...6)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .focused($inputFocused)
@@ -193,30 +195,36 @@ struct BarView: View {
                     if !session.input.isEmpty { session.input = ""; return .handled }
                     return session.isWorking ? .ignored : { session.stop(); return .handled }()
                 }
-            Button { Voice.shared.toggle() } label: {
-                Image(systemName: session.micOn ? "waveform" : "mic.fill")
-                    .symbolEffect(.variableColor.iterative, isActive: session.micOn)
-                    .font(.system(size: 11))
-                    .foregroundStyle(session.micOn ? Brand.coral : .secondary)
-                    .frame(width: 18, height: 18)
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut("d", modifiers: .command)
-            .help(session.micOn ? "Stop listening (⌘D)" : "Speak (⌘D)")
-            if !session.input.isEmpty {
-                Button { session.submit() } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 15)).foregroundStyle(Brand.coral)
+            HStack(spacing: 6) {
+                LogoMark(size: 15, animating: session.isWorking || session.startedEarly)
+                Spacer()
+                Button { Voice.shared.toggle() } label: {
+                    Image(systemName: session.micOn ? "waveform" : "mic.fill")
+                        .symbolEffect(.variableColor.iterative, isActive: session.micOn)
+                        .font(.system(size: 11))
+                        .foregroundStyle(session.micOn ? Brand.coral : .secondary)
+                        .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
+                .keyboardShortcut("d", modifiers: .command)
+                .help(session.micOn ? "Stop listening (⌘D)" : "Speak (⌘D)")
+                if !session.input.isEmpty {
+                    Button { session.submit() } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 15)).foregroundStyle(Brand.coral)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if session.isWorking { stopButton }
             }
-            if session.isWorking { stopButton }
+            .frame(height: 22)
         }
-        .padding(.leading, 8)
-        .padding(.trailing, session.isWorking ? 4 : 8)
-        .frame(height: 30)
-        .frame(maxWidth: 290)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .padding(.horizontal, 11).padding(.top, 10).padding(.bottom, 6)
+        .frame(width: BarController.width)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.corner))
+        .overlay { if session.micOn { ListeningGlow(corner: Self.corner).transition(.opacity) } }
+        .animation(.easeOut(duration: 0.25), value: session.micOn)
     }
+    private static let corner: CGFloat = 18
 
     private var stopButton: some View {
         Button { session.stop() } label: {
@@ -252,6 +260,23 @@ struct BarView: View {
     }
 }
 
+/// Orange light around the bar for as long as it listens. It breathes, unless the user wants less motion.
+struct ListeningGlow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let corner: CGFloat
+
+    var body: some View {
+        let edge = RoundedRectangle(cornerRadius: corner)
+        ZStack {
+            edge.stroke(.orange, lineWidth: 4).blur(radius: 3)
+            edge.stroke(.orange, lineWidth: 1.5)
+        }
+        .phaseAnimator(reduceMotion ? [1] : [1, 0.65]) { $0.opacity($1) } animation: { _ in .easeInOut(duration: 0.9) }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// One line per background agent: click to read it, × to stop or clear it.
 struct AgentChips: View {
     @ObservedObject var agents: AgentJobs
@@ -276,7 +301,7 @@ struct AgentChips: View {
                 .font(.system(size: 10))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8).padding(.vertical, 3)
-                .frame(maxWidth: 290)
+                .frame(maxWidth: BarController.width)
                 .glassEffect(.regular, in: .capsule)
             }
         }
@@ -298,7 +323,7 @@ struct ReplyCard: View {
     var size: CGFloat = 12
     var isQuestion = false
     var step: Int?
-    var width: CGFloat? = 290   // nil: only as wide as the text
+    var width: CGFloat? = BarController.width   // nil: only as wide as the text
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
@@ -345,7 +370,7 @@ struct ConfirmCard: View {
             .controlSize(.small)
         }
         .padding(8)
-        .frame(maxWidth: 290)
+        .frame(maxWidth: BarController.width)
         .glassEffect(.regular.tint(Brand.coral.opacity(0.15)), in: .rect(cornerRadius: 14))
     }
 }
