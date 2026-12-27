@@ -113,14 +113,24 @@ enum WaitRule {
         text.range(of: #"(?m)\bstop (?:streaming|generating|generation|response)\b|^\s*stop\s*$|esc to interrupt|\bthinking(?:…|\.\.\.)"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    private static let echoCache = NSCache<NSString, NSRegularExpression>()
+
     /// Splits a terminal's text at the last place `typed` appears: the prompt in front of it, and everything after it. nil if it isn't there.
     static func echo(of typed: String, in text: String) -> (prompt: String, output: String)? {
         let command = typed.split(separator: "\n").last.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
         guard !command.isEmpty else { return nil }
-        // Terminals may break a long command over several lines.
-        let pattern = command.map { $0 == " " ? #"\s+"# : NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: #"\n?"#)
-        guard let re = try? NSRegularExpression(pattern: pattern),
-              let match = re.matches(in: text, range: NSRange(text.startIndex..., in: text)).last, let range = Range(match.range, in: text) else { return nil }
+        let re: NSRegularExpression
+        if let cached = echoCache.object(forKey: command as NSString) {
+            re = cached
+        } else {
+            // Terminals may break a long command over several lines.
+            let pattern = command.map { $0 == " " ? #"\s+"# : NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: #"\n?"#)
+            guard let compiled = try? NSRegularExpression(pattern: pattern) else { return nil }
+            echoCache.countLimit = 1
+            echoCache.setObject(compiled, forKey: command as NSString)
+            re = compiled
+        }
+        guard let match = re.matches(in: text, range: NSRange(text.startIndex..., in: text)).last, let range = Range(match.range, in: text) else { return nil }
         let line = text[..<range.lowerBound].split(separator: "\n", omittingEmptySubsequences: false).last ?? ""
         return (line.trimmingCharacters(in: .whitespaces), String(text[range.upperBound...]))
     }

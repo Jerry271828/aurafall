@@ -347,7 +347,7 @@ enum AppControl {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         let f = AX.frame(win) ?? .zero
         let screens = NSScreen.screens.map { (WindowLayout.topLeft($0.frame, primaryHeight: primaryHeight), $0) }
-        let screen = screens.first { $0.0.contains(CGPoint(x: f.midX, y: f.midY)) }?.1 ?? NSScreen.main ?? NSScreen.screens[0]
+        guard let screen = screens.first(where: { $0.0.contains(CGPoint(x: f.midX, y: f.midY)) })?.1 ?? NSScreen.main ?? NSScreen.screens.first else { return .zero }
         return WindowLayout.topLeft(screen.visibleFrame, primaryHeight: primaryHeight)
     }
 

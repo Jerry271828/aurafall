@@ -56,6 +56,7 @@ final class ReactionLog: ObservableObject {
     private let secret: Secret, countsKey: String
     private var key: SymmetricKey?
     private var isLoaded = false, lines = 0
+    private var needsSeparator = false
     private var phase: AnyCancellable?, cleaning: Task<Void, Never>?
 
     /// What is being done now, and what was finished last, with the user's exact words, which are only compared and never stored.
@@ -359,6 +360,7 @@ final class ReactionLog: ObservableObject {
         (current, last, message, entries, lessons, counts, problem, lines) = (nil, nil, nil, [], [], [:], nil, 0)
         [file, lessonFile].forEach { try? FileManager.default.removeItem(at: $0) }
         UserDefaults.app.removeObject(forKey: countsKey)
+        needsSeparator = false
         secret.delete()
         key = nil
         changed()
@@ -376,23 +378,42 @@ final class ReactionLog: ObservableObject {
     private func load() {
         guard !isLoaded else { return dropOld() }
         guard let key = readKey() else { return }
-        func open(_ file: URL) -> (lines: Int, open: [Data]) {
-            let sealed = ((try? String(contentsOf: file, encoding: .utf8)) ?? "").split(separator: "\n")
-            return (sealed.count, sealed.compactMap { Data(base64Encoded: String($0)).flatMap { try? AES.GCM.SealedBox(combined: $0) }.flatMap { try? AES.GCM.open($0, using: key) } })
+        var skipped = false
+        func open<T: Decodable>(_ file: URL, as type: T.Type) throws -> [T] {
+            let contents: Data
+            do { contents = try Data(contentsOf: file) }
+            catch CocoaError.fileReadNoSuchFile { return [] }
+            let records = contents.split(separator: 10)
+            let decoded: [T] = records.compactMap { line in
+                guard let data = Data(base64Encoded: Data(line)),
+                      let box = try? AES.GCM.SealedBox(combined: data),
+                      let plain = try? AES.GCM.open(box, using: key) else { return nil }
+                return try? JSONDecoder().decode(type, from: plain)
+            }
+            guard !decoded.isEmpty || records.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+            if decoded.count != records.count { skipped = true }
+            if file == self.file { needsSeparator = !contents.isEmpty && contents.last != 10 }
+            return decoded
         }
-        let log = open(file), rules = open(lessonFile)
-        guard log.lines == 0 || !log.open.isEmpty, rules.lines == 0 || !rules.open.isEmpty else { problem = "The log can't be read. Delete it to start again."; return }
+        let log: [Entry]
+        do {
+            log = try open(file, as: Entry.self)
+            lessons = try open(lessonFile, as: [Lesson].self).last ?? []
+            problem = skipped ? "Some damaged records were skipped. The rest of the log is available." : nil
+        } catch {
+            problem = "The log can't be read. Delete it to start again."
+            return
+        }
         var found: [String: Entry] = [:]
-        for entry in log.open.compactMap({ try? JSONDecoder().decode(Entry.self, from: $0) }) { found[entry.id] = entry }
-        lessons = rules.open.last.flatMap { try? JSONDecoder().decode([Lesson].self, from: $0) } ?? []
+        for entry in log { found[entry.id] = entry }
         // The first version kept every request; now those without a reaction are only counted.
         if let known = UserDefaults.app.dictionary(forKey: countsKey) as? [String: Int] { counts = known } else {
             counts = Dictionary(grouping: found.values) { Self.day($0.time) }.mapValues(\.count)
             UserDefaults.app.set(counts, forKey: countsKey)
         }
-        (entries, lines, isLoaded) = (found.values.filter { !$0.said.isEmpty }.sorted { $0.time < $1.time }, log.lines, true)
+        (entries, lines, isLoaded) = (found.values.filter { !$0.said.isEmpty }.sorted { $0.time < $1.time }, log.count, true)
         dropOld()
-        if lines > entries.count { rewrite() }
+        if !skipped, lines > entries.count { rewrite() }
     }
 
     private func readKey() -> SymmetricKey? {
@@ -417,12 +438,23 @@ final class ReactionLog: ObservableObject {
         if let i = entries.firstIndex(where: { $0.id == entry.id }) { entries[i] = entry } else { entries.append(entry) }
         guard let handle = try? FileHandle(forWritingTo: file) else { return rewrite() }
         defer { try? handle.close() }
-        do { _ = try handle.seekToEnd(); try handle.write(contentsOf: line); lines += 1 } catch { problem = "Couldn't write to the log: \(error.localizedDescription)" }
+        do {
+            _ = try handle.seekToEnd()
+            if needsSeparator { try handle.write(contentsOf: Data([10])); needsSeparator = false }
+            try handle.write(contentsOf: line)
+            lines += 1
+        } catch { problem = "Couldn't write to the log: \(error.localizedDescription)" }
     }
 
     private func rewrite() {
         guard isLoaded else { return }
-        write(entries.compactMap(seal).reduce(Data(), +), to: file)
+        var data = Data()
+        for entry in entries {
+            guard let line = seal(entry) else { problem = "Couldn't save the reaction log."; return }
+            data.append(line)
+        }
+        write(data, to: file)
+        needsSeparator = false
         lines = entries.count
     }
 

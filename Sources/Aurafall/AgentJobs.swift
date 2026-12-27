@@ -93,6 +93,7 @@ final class AgentJobs: ObservableObject {
         didSet { for waiter in waiters.values { waiter.yield() } }
     }
     private var processes: [Int: Process] = [:]
+    private var timeouts: [Int: Task<Void, Never>] = [:]
     private var nextID = 1
     private var monitor: Task<Void, Never>?
     private var completed: [(alert: AgentAlert, phone: UUID?)] = []
@@ -160,16 +161,42 @@ final class AgentJobs: ObservableObject {
         jobs = Array(finished.suffix(max(0, Self.maxKept - running.count - 1))) + running + [job]
         monitorIfNeeded()
         let task = Data(job.task.utf8)
-        Task.detached {
-            try? input.fileHandleForWriting.write(contentsOf: task)
-            try? input.fileHandleForWriting.close()
-            async let err = Self.readAll(errors)   // read both, or a full pipe would stall the agent
-            let out = await Self.readAll(output), errText = await err
-            p.waitUntilExit()
-            await self.finish(id, ok: p.terminationStatus == 0, output: out, errors: errText)
+        Task {
+            do {
+                let (out, detail) = try await Self.collect(p, task, input, output, errors)
+                finish(id, ok: p.terminationStatus == 0, output: out, errors: detail)
+            } catch {
+                finish(id, ok: false, output: "", errors: error.localizedDescription)
+            }
         }
-        Task { try? await Task.sleep(for: Self.timeout); self.cancel(id, reason: "Stopped after 30 minutes.", announce: true) }
+        timeouts[id] = Task {
+            try? await Task.sleep(for: Self.timeout)
+            guard !Task.isCancelled else { return }
+            self.cancel(id, reason: "Stopped after 30 minutes.", announce: true)
+        }
         return job
+    }
+
+    /// Drain both pipes while writing the prompt. A child can fill either before reading stdin.
+    nonisolated static func collect(_ process: Process, _ prompt: Data, _ input: Pipe, _ output: Pipe, _ errors: Pipe) async throws -> (String, String) {
+        async let stdout = readAll(output)
+        async let stderr = readAll(errors)
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global().async {
+                let writer = input.fileHandleForWriting
+                do {
+                    try writer.write(contentsOf: prompt)
+                    try writer.close()
+                    process.waitUntilExit()
+                    done.resume()
+                } catch {
+                    try? writer.close()
+                    if process.isRunning { process.terminate() }
+                    done.resume(throwing: error)
+                }
+            }
+        }
+        return await (stdout, stderr)
     }
 
     nonisolated static func readAll(_ pipe: Pipe) async -> String {
@@ -179,6 +206,7 @@ final class AgentJobs: ObservableObject {
     }
 
     private func finish(_ id: Int, ok: Bool, output: String, errors: String) {
+        timeouts.removeValue(forKey: id)?.cancel()
         processes[id] = nil
         guard let i = jobs.firstIndex(where: { $0.id == id && $0.state == .running }) else { return }   // cancelled
         let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -233,6 +261,7 @@ final class AgentJobs: ObservableObject {
     }
 
     func cancel(_ id: Int, reason: String = "Stopped.", announce: Bool = false) {
+        timeouts.removeValue(forKey: id)?.cancel()
         guard let i = jobs.firstIndex(where: { $0.id == id && $0.state == .running }) else { return }
         jobs[i].state = .failed
         jobs[i].result = reason

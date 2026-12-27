@@ -144,8 +144,12 @@ final class ScreenCapture {
         let running = Set(applications.filter { $0.activationPolicy == .regular }.map(\.processIdentifier))
         let passwordsRunning = applications.contains { PasswordApps.matches($0.bundleIdentifier) }
         // Closing the lid can swap one display for another.
+        var onlineCount: UInt32 = 0
+        CGGetOnlineDisplayList(0, nil, &onlineCount)
+        var onlineIDs = [CGDirectDisplayID](repeating: 0, count: Int(onlineCount))
+        if onlineCount > 0 { CGGetOnlineDisplayList(onlineCount, &onlineIDs, &onlineCount) }
         if !passwordsRunning, let cached = cachedContent, cached.running == running, Date().timeIntervalSince(cached.at) < Self.contentTTL,
-           cached.content.displays.allSatisfy({ CGDisplayIsOnline($0.displayID) != 0 }) { return cached.content }
+           Set(onlineIDs.prefix(Int(onlineCount))) == Set(cached.content.displays.map(\.displayID)) { return cached.content }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         cachedContent = (content, Date(), running)
         return content

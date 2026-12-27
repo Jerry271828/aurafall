@@ -21,6 +21,7 @@ struct VoiceModel: @unchecked Sendable {   // Core ML models can be used from se
     /// 16 kHz mono in, a direction out: the more two of them agree, the more alike the voices. The model takes 2 s,
     /// so shorter speech is repeated until it fills them, and longer speech is the average of several stretches.
     func numbers(of speech: [Float]) async throws -> [Float] {
+        guard !speech.isEmpty else { throw ToolError.failed("No speech to analyze.") }
         let length = Int(2 * Dictation.sampleRate), beyond = max(0, speech.count - length), stretches = (speech.count + length - 1) / length
         var sum = [Float](repeating: 0, count: Self.size)
         for i in 0..<stretches {

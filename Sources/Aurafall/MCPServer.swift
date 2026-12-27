@@ -27,7 +27,10 @@ final class MCPServer {
         }
         listener.start(queue: .global())
         _ = ready.wait(timeout: .now() + 3)
-        guard let p = listener.port?.rawValue, p != 0 else { throw ToolError.failed("MCP server failed to start") }
+        guard let p = listener.port?.rawValue, p != 0 else {
+            listener.cancel()
+            throw ToolError.failed("MCP server failed to start")
+        }
         port = p
         self.listener = listener
     }

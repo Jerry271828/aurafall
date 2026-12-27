@@ -144,10 +144,12 @@ struct QRCode: View {
         }
     }
 
+    private nonisolated static let context = CIContext()
+
     nonisolated static func image(_ text: String) -> CGImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
-        return filter.outputImage.flatMap { CIContext().createCGImage($0, from: $0.extent) }
+        return filter.outputImage.flatMap { context.createCGImage($0, from: $0.extent) }
     }
 }

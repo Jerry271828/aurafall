@@ -99,9 +99,10 @@ final class ChineseSpeech: ObservableObject {
             if let end = try await analyzer.analyzeSequence(stream) { try await analyzer.finalizeAndFinish(through: end) } else { await analyzer.cancelAndFinishNow() }
         } catch {
             text.cancel()
+            await analyzer.cancelAndFinishNow()
             throw error
         }
-        var heard = try await text.value
+        var heard = try await withTaskCancellationHandler { try await text.value } onCancel: { text.cancel() }
         heard.text = corrected(heard.text)
         return heard
     }

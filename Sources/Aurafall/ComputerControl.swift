@@ -35,6 +35,7 @@ final class ComputerControl {
     func requestWasSent() { lastHumanInput = .distantPast }
 
     func startMonitoring() {
+        guard monitors.isEmpty else { return }
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel, .leftMouseDragged]
         let handler: (NSEvent) -> Void = { [weak self] event in
             guard let self else { return }
@@ -86,6 +87,7 @@ final class ComputerControl {
     }
 
     func click(at p: CGPoint, button: CGMouseButton = .left, count: Int = 1) async throws {
+        guard count >= 1 else { return }
         let startGeneration = generation
         try check(startGeneration)
         try await move(to: p)

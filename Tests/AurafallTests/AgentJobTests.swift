@@ -253,3 +253,16 @@ extension SharedAgentTests {
         #expect(session.reply == alert.text)
     }
 }
+
+@Test func agentDrainsOutputBeforeTheChildReadsItsPrompt() async throws {
+    let process = Process(), input = Pipe(), output = Pipe(), errors = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", "head -c 262144 /dev/zero >&2 && cat"]
+    (process.standardInput, process.standardOutput, process.standardError) = (input, output, errors)
+    try process.run()
+    let limit = Task { try await Task.sleep(for: .seconds(5)); if process.isRunning { process.terminate() } }
+    defer { limit.cancel() }
+    let prompt = String(repeating: "x", count: 262144)
+    let (reply, detail) = try await AgentJobs.collect(process, Data(prompt.utf8), input, output, errors)
+    #expect(reply == prompt && detail.utf8.count == 262144)
+}

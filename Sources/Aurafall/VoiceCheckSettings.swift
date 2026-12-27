@@ -153,6 +153,7 @@ struct VoiceCheckSettings: View {
 
     /// Borrows the microphone from requests and waking by name, and gives it back.
     private func listen(_ use: @escaping () async throws -> Void) {
+        guard listening == nil else { return }
         (result, step) = (nil, nil)
         listening = Task {
             defer { listening = nil }

@@ -79,9 +79,13 @@ final class NaturalVoice: ObservableObject {
             scheduled += 1
         }
         guard scheduled > 0 else { return nil }
-        // When the output changes, everything still waiting is reported as played too, but by then the engine has stopped.
-        for await _ in events where engine.isRunning { heard += 1; if heard == scheduled { return nil } }
-        try Task.checkCancellation()
-        return heard
+        return try await withTaskCancellationHandler {
+            // When the output changes, everything still waiting is reported as played too, but by then the engine has stopped.
+            for await _ in events where engine.isRunning { heard += 1; if heard == scheduled { return nil } }
+            try Task.checkCancellation()
+            return heard
+        } onCancel: {
+            signal.finish()
+        }
     }
 }

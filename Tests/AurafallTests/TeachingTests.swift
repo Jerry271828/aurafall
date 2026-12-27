@@ -113,3 +113,20 @@ extension SharedAgentTests {
         #expect(after > before, "Claude picked \(after) as the users did, and \(before) without having learned")   // six guesses are too few to judge one user by
     }
 }
+
+extension SharedAgentTests {
+    @MainActor @Test func changedCorrectionsInvalidatePendingGuide() async {
+        let teaching = Teaching.shared
+        teaching.forgetAll()
+        defer { teaching.forgetAll() }
+        for situation in Situation.all.prefix(Teaching.enoughLessons) { teaching.answer(situation, shortest(situation)) }
+        await teaching.learn { prompt in
+            if prompt.contains("write a guide") {
+                await MainActor.run { teaching.correct("Too long", request: "Test", reply: "A long answer") }
+            }
+            return "Stale guide"
+        }
+        #expect(teaching.fit == nil && AppSettings.shared.reportGuide.isEmpty)
+        #expect(!teaching.isLearning && teaching.problem == nil)
+    }
+}

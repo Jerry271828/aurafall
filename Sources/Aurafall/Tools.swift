@@ -142,8 +142,12 @@ enum Tools {
             lastTyped?.isLeft = true
             session.dismiss { _ in true }   // the screen is about to change under them
         }
-        if name == "type_text" { lastTyped = (a["text"] as? String ?? "", await frontApp(), false) }
-        if name != "do_steps", name != "wait", let standIn { return await standIn(name, a) }
+        if name != "do_steps", name != "wait", let standIn {
+            let app = name == "type_text" ? await frontApp() : nil
+            let result = await standIn(name, a)
+            if let app, let text = a["text"] as? String, !result.isError { lastTyped = (text, app, false) }
+            return result
+        }
 
         switch name {
         case "do_steps":
@@ -167,8 +171,10 @@ enum Tools {
             try await control.scroll(at: try await point(a, "x", "y"), dx: int(a["dx"]) ?? 0, dy: int(a["dy"]) ?? 0)
         case "type_text":
             let text = try string(a, "text")
+            let app = await frontApp()
             session.phase = .acting("Typing")
             try await control.type(text)
+            lastTyped = (text, app, false)
             ScreenCapture.shared.actionFinished()
             if batching { return ToolResult(text: "Done.") }   // later keys queue up behind the typing, so there is nothing to wait for
         case "press_keys":
@@ -184,7 +190,7 @@ enum Tools {
             guard let url = URL(string: try string(a, "url")), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
                 throw ToolError.invalid("Only http(s) URLs are allowed")
             }
-            NSWorkspace.shared.open(url)
+            guard NSWorkspace.shared.open(url) else { throw ToolError.failed("Couldn't open \(url.absoluteString)") }
         case "wait":
             return try await wait(a)
         case "set_status":
@@ -193,9 +199,10 @@ enum Tools {
         case "show_text":
             return try await showText(a)
         case "remember":
-            if ReactionLog.shared.isOn, ReactionLog.isForbidden(try string(a, "note")) { throw ToolError.failed("This can't be remembered: asking first, permissions and passwords stay as they are. Tell the user so.") }
+            let note = try string(a, "note")
+            if ReactionLog.shared.isOn, ReactionLog.isForbidden(note) { throw ToolError.failed("This can't be remembered: asking first, permissions and passwords stay as they are. Tell the user so.") }
             let settings = AppSettings.shared
-            settings.memory = String((settings.memory + "- " + (try string(a, "note")) + "\n").suffix(Self.memoryLimit))
+            settings.memory = String((settings.memory + "- " + note + "\n").suffix(Self.memoryLimit))
             return ToolResult(text: "Remembered.")
         case "annotate":
             return try await annotate(a)
