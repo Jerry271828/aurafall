@@ -50,6 +50,7 @@ final class Unlock: ObservableObject {
     @Published private(set) var isOn: Bool
     private let mac: UnlockHardware
     private var work: Task<String?, Never>?
+    private var light: Task<Bool, Never>?   // whether the lock screen is there and takes keys
     private var entries = 0   // times it was entered without opening the Mac, since someone last signed in
     private var refused = 0   // times a voice wasn't sure enough on the locked Mac, since then
 
@@ -93,13 +94,34 @@ final class Unlock: ObservableObject {
         return await new.value
     }
 
-    func stop() { work?.cancel() }
-    func signedIn() { (entries, refused) = (0, 0) }
+    func stop() {
+        work?.cancel()
+        light?.cancel()
+        light = nil
+    }
+    func signedIn() { (entries, refused, light) = (0, 0, nil) }
+
+    /// Lights up the lock screen until it takes keys, which is the longest part of unlocking. Started when the owner says its name, it is done by the time they have asked.
+    func wake() {
+        mac.wakeDisplay()
+        guard light == nil else { return }
+        light = Task {
+            _ = await wait(until: { self.mac.hasScreen() })   // with the lid closed there may be none, and the lock screen is there all the same
+            guard await wait(until: { self.mac.lockScreen() != nil || !self.isLocked }) else {
+                light = nil   // the next one looks again
+                return false
+            }
+            await mac.wait(Self.settles)
+            return true
+        }
+    }
 
     private func attempt() async -> String? {
         guard isLocked else { signedIn(); return nil }
         guard entries < Self.maxEntries else { return Self.gaveUp }
         guard mac.mayType() else { return Self.mayNotType }
+        if !mac.hasScreen() { light = nil }   // it went dark again
+        wake()
         let password: String
         do {
             guard let saved = try await mac.password(false), !saved.isEmpty else { return Self.notSetUp }
@@ -116,10 +138,10 @@ final class Unlock: ObservableObject {
             isOn = mac.isSaved()
             return Self.changed
         }
-        mac.wakeDisplay()
-        _ = await wait(until: { self.mac.hasScreen() })   // with the lid closed there may be none, and the lock screen is there all the same
-        guard await wait(until: { self.mac.lockScreen() != nil || !self.isLocked }) else { return Self.noLockScreen }
-        await mac.wait(Self.settles)
+        let isLit = await light?.value
+        light = nil
+        guard !Task.isCancelled else { return Self.stopped }
+        guard isLit == true else { return Self.noLockScreen }
         if mac.isSaving(), mac.isLocked() == true, let screen = mac.lockScreen() {
             mac.press(.escape, screen)
             await mac.wait(Self.settles)

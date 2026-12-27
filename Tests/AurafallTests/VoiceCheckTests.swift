@@ -240,6 +240,7 @@ extension SharedAgentTests {
             let mac = try await say(parts, by: speaker, isSetUp: isSetUp)
             #expect(session.reply == nil || speaker != owner && session.reply == Unlock.needsVoice)
             #expect(mac.locked == true && mac.keys.isEmpty && mac.reads.isEmpty && !session.micOn && scene.requests.allSatisfy { $0 == "You: unlock my Mac" }, "\(parts[0].0) by \(speaker)")
+            #expect((mac.woken > 0) == (speaker == owner && isSetUp), "the screen lights up as soon as the owner says its name")
         }
         // The rest may come after a short pause.
         let mac = try await say([("Hey Jarvis, unlock my Mac", silence: 0.35), ("and make a haiku", silence: 1.6)], by: owner)

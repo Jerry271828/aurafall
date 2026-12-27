@@ -216,6 +216,7 @@ final class Voice {
                 if bye.isFirst || bye.isLast || isPause && Self.isGoodbye(text), Session.shared.isOpen, !Self.isScreenLocked() { return Session.shared.leave() }
                 guard let rest = Self.name.rest(of: text) else { continue }
                 if Self.isScreenLocked() {   // also if it only just was
+                    if who.isObeyed { Session.shared.unlocker.wake() }
                     Self.unlockLog.notice("Heard its name; asked to unlock: \(Unlock.asks(rest), privacy: .public)")
                     guard isPause, Unlock.asks(rest) else { continue }
                     while tap.lastLoud == voiceEnd, tap.quietTime < Self.unlockPause { try? await Task.sleep(for: .milliseconds(30)) }
