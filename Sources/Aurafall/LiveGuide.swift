@@ -28,7 +28,7 @@ final class LiveGuide: ObservableObject {
     func start(_ question: String) {
         let session = Session.shared
         guard session.isFree, !session.micOn, !session.startedEarly, !Agent.shared.isAtWork,
-              !Agent.shared.isChecking, !Away.shared.isOn else {
+              !Agent.shared.isChecking, !Away.shared.isAway else {
             session.mention("Finish the current task and turn off the mic and Away mode first.")
             return
         }
@@ -69,13 +69,13 @@ final class LiveGuide: ObservableObject {
         var previous: Data?, mapping: ScreenMapping?, sent = 0
         while sent < 4 {
             try Task.checkCancellation()
-            guard socket === task, !Voice.isScreenLocked(), !Away.shared.isOn else { return }
+            guard socket === task, !Voice.isScreenLocked(), !Away.shared.isAway else { return }
             let shot = try await ScreenCapture.shared.capture(updateMapping: false)
             if shot.hidPasswords {
                 Session.shared.reply = "Live view stopped because a password app is on screen."
                 return
             }
-            guard socket === task, !Voice.isScreenLocked(), !Away.shared.isOn,
+            guard socket === task, !Voice.isScreenLocked(), !Away.shared.isAway,
                   mapping == nil || mapping == shot.mapping else { return }
             mapping = shot.mapping
             if shot.jpeg != previous {

@@ -1,15 +1,38 @@
 import Foundation
 
-/// Keeps the Mac awake and unlocked once the user has left, so Aurafall can go on working for their phone, and locks it when someone comes.
+/// "Stay awake": keeps the Mac and its screen on for a while. Two choices go with it: whether it goes on with the lid closed, and whether the screen goes black
+/// once the user has left. With both it is what used to be away mode, for work that goes on from the phone.
 ///
-///     off → here (on, the user is still at the Mac) → gone (black screen) → locking → off
+///     off → here (on, the user is still at the Mac) → gone (black screen, or a closed lid) → locking → off
 ///
-/// `gone` has one way out, whatever the reason: `locking`, which stays black until macOS says the Mac is locked.
+/// `gone` has one way out, whatever the reason: `locking`, which stays black until macOS says the Mac is locked. With neither choice there is no `gone`,
+/// and nothing is ever covered or locked.
 @MainActor
 final class Away: ObservableObject {
     static let shared = Away(.real)
     /// Then whoever speaks at the Mac isn't the user, and nobody there can call off a countdown. (Tests replace this.)
     static var isUserGone = { ![.off, .here].contains(shared.phase) }
+
+    struct Plan: Equatable {
+        /// Nil: until it is turned off.
+        var minutes: Int?
+        var withLidClosed = false, blackScreen = false
+        /// The Mac may be on with nobody there, so it has to be locked when someone comes.
+        var isGuarded: Bool { withLidClosed || blackScreen }
+
+        /// What used to be away mode.
+        static func away(minutes: Int) -> Plan { Plan(minutes: minutes, withLidClosed: true, blackScreen: true) }
+        @MainActor static var chosen: Plan {
+            let settings = AppSettings.shared
+            return Plan(minutes: settings.awakeMinutes == 0 ? nil : settings.awakeMinutes, withLidClosed: settings.awakeWithLidClosed, blackScreen: settings.awakeBlackScreen)
+        }
+    }
+    /// What is asked of macOS: nothing, no sleep while the lid is open, or none at all.
+    enum Hold: Equatable { case off, lidOpen, always }
+    /// How much it has to notice: only what is left to put back, the time as well, or every touch too.
+    enum Attention: Equatable { case little, time, touches }
+    /// macOS's own scale, which `ProcessInfo.thermalState` blurs: 0 fine, 1 and 2 slowed down, 3 far too hot, 4 about to switch off. The battery is in °C.
+    struct Heat: Equatable { var level = 0, battery: Double? = nil }
 
     enum Phase: Equatable {
         case off
@@ -26,12 +49,13 @@ final class Away: ObservableObject {
     }
 
     enum Reason: Equatable {
-        case turnedOff, opened, touched, locked, slept, lowBattery, tooHot, timeUp, lostHold
+        case turnedOff, opened, closed, touched, locked, slept, lowBattery, tooHot, timeUp, lostHold
 
         var text: String {
             switch self {
             case .turnedOff: "you turned it off"
             case .opened: "the lid was opened"
+            case .closed: "the lid was closed"
             case .touched: "someone touched the Mac"
             case .locked: "the Mac was locked"
             case .slept: "the Mac went to sleep"
@@ -45,6 +69,9 @@ final class Away: ObservableObject {
 
     /// Without a touch for this long, the user has walked off with the lid open.
     static let walkedOff: TimeInterval = 5 * 60
+    /// With a closed lid the heat stays in, and nobody notices it. Being slowed down for this long is enough then; a fanless Mac on its battery gets less time.
+    static let hotFor: (battery: TimeInterval, charger: TimeInterval) = (3 * 60, 10 * 60)
+    static let hotBattery = 45.0
     /// Closing the lid, clicking "I'm leaving now" and changing displays all move the pointer a little.
     static let grace: TimeInterval = 3
 
@@ -52,7 +79,8 @@ final class Away: ObservableObject {
     @Published private(set) var ended: Ended?
     private(set) var lidClosed = false
     private(set) var usesStandIn = false
-    private(set) var until = Date.distantPast
+    @Published private(set) var until = Date.distantPast   // far in the future without a limit
+    @Published private(set) var plan = Plan()
     /// The lock under way, and sending a closed Mac to sleep after it. Both give up after a fixed number of tries.
     private(set) var ending: Task<Void, Never>?, sleeping: Task<Void, Never>?
 
@@ -61,42 +89,64 @@ final class Away: ObservableObject {
     private var lastTouch = Date.distantPast, quietUntil = Date.distantPast
     private var seenBrightness: Float?, owedBrightness: Float?
     private var leaving: (why: Reason, noticed: Date)?
+    private var hotSince: Date?
 
     init(_ hardware: AwayHardware) { hw = hardware }
 
     var isOn: Bool { phase == .here || phase == .gone }
+    /// Nobody may be at the Mac, so it is guarded. Not so if it only stays awake.
+    var isAway: Bool { isOn && plan.isGuarded }
     var hasScreen: Bool { hw.hasScreen() }
     var isLidOpen: Bool { !hw.lidClosed() }
 
+    /// Nil without a limit, or while it is off.
+    var timeLeft: TimeInterval? { isOn && until != .distantFuture ? max(0, until.timeIntervalSince(hw.now())) : nil }
+
     // MARK: On and off
 
-    func start() throws {
-        if isOn { return }
-        guard phase == .off else { throw ToolError.failed("The Mac is being locked. Sign in, then turn away mode on again.") }
-        if hw.isLocked() { throw ToolError.failed("Your Mac is locked, so \(AppName.current) can't use your apps. Sign in on it first, then turn on away mode.") }
-        if let problem = hw.cannotLock() { throw ToolError.failed(problem) }
-        until = hw.now().addingTimeInterval(settings.awayHours * 3600)
-        switch limit() {
-        case .lowBattery: throw ToolError.failed("The battery is too low for away mode. Plug in the charger first.")
-        case .some: throw ToolError.failed("The Mac is too hot for away mode. Let it cool down first.")
-        case nil: break
+    /// While it is on already, this changes it: a new time, or other choices.
+    func start(_ wanted: Plan) throws {
+        if phase == .gone {   // from the phone, with nobody at the Mac: only the time can change
+            until = wanted.minutes.map { hw.now().addingTimeInterval(Double($0) * 60) } ?? .distantFuture
+            plan.minutes = wanted.minutes
+            return
         }
-        // The watchdog comes first, so from here on a crash can't leave the Mac awake.
-        if !hw.watchdog(.here) { return try giveUp("Couldn't start the helper that keeps away mode safe.") }
-        if let problem = listen(all: true) { return try giveUp(problem) }
-        if !hw.holdAwake(true) { return try giveUp("macOS didn't let \(AppName.current) keep the Mac awake.") }
+        guard phase == .off || phase == .here else { throw ToolError.failed("The Mac is being locked. Sign in, then try again.") }
+        if wanted.isGuarded {
+            if hw.isLocked() { throw ToolError.failed("Your Mac is locked, so \(AppName.current) can't use your apps. Sign in on it first, then try again.") }
+            if let problem = hw.cannotLock() { throw ToolError.failed(problem) }
+        }
+        let before = (plan, until, phase)
+        (plan, until, hotSince) = (wanted, wanted.minutes.map { hw.now().addingTimeInterval(Double($0) * 60) } ?? .distantFuture, nil)
+        let problem: String? = switch limit() {
+        case .lowBattery: "The battery is too low to stay awake. Plug in the charger first."
+        case .some: "The Mac is too hot to stay awake. Let it cool down first."
+        case nil: nil
+        }
+        if let problem {
+            if before.2 == .here { (plan, until) = (before.0, before.1) }
+            throw ToolError.failed(problem)
+        }
+        // The watchdog comes first, so from here on a crash can't leave the Mac awake. Without the lid switch or a black screen there is nothing to clean up.
+        if !hw.watchdog(wanted.isGuarded ? .here : nil) { return try giveUp("Couldn't start the helper that keeps this safe.") }
+        if let problem = listen(wanted.blackScreen || wanted.withLidClosed ? .touches : .time) { return try giveUp(problem) }
+        if !hold() { return try giveUp("macOS didn't let \(AppName.current) keep the Mac awake.") }
         sleeping?.cancel()
         (lidClosed, usesStandIn, ended, lastTouch) = (hw.lidClosed(), false, nil, hw.now())
         seenBrightness = owedBrightness ?? hw.brightness()
         phase = .here
-        if lidClosed, !hw.docked() { leave() }
+        if lidClosed, !hw.docked(), plan.withLidClosed { leave() }
     }
+
+    func extend(minutes: Int) { if isOn, until != .distantFuture { until += Double(minutes) * 60 } }
+
+    private func hold() -> Bool { hw.hold(plan.withLidClosed ? .always : .lidOpen) }
 
     func end() { if isOn { finish(.turnedOff) } }
 
     /// The user has gone: the screen goes black, and from now on an opened lid or a touch locks the Mac.
     func leave() {
-        guard phase == .here else { return }
+        guard phase == .here, plan.isGuarded else { return }
         phase = .gone
         hw.handOver()
         quietUntil = hw.now().addingTimeInterval(Self.grace)
@@ -109,11 +159,12 @@ final class Away: ObservableObject {
     func recover() { if phase == .off { putBack() } }
 
     private func giveUp(_ why: String) throws {
+        phase = .off
         putBack()
         throw ToolError.failed(why)
     }
 
-    private func listen(all: Bool) -> String? { hw.listen(all) { [weak self] in self?.handle($0) } }
+    private func listen(_ attention: Attention) -> String? { hw.listen(attention) { [weak self] in self?.handle($0) } }
 
     // MARK: What happens meanwhile
 
@@ -126,16 +177,19 @@ final class Away: ObservableObject {
         if event == .touch { return touched() }
         let wasClosed = lidClosed
         lidClosed = if case .lid(let closed) = event { closed } else { hw.lidClosed() }
-        if wasClosed, !lidClosed { return finish(.opened) }
+        if wasClosed, !lidClosed, plan.isGuarded { return finish(.opened) }
         if event == .slept { return finish(.slept) }
-        if event == .locked { return finish(.locked) }
+        // Whoever locks a Mac that only stays awake wants it to go on with what it is doing.
+        if event == .locked, phase == .gone || plan.blackScreen { return finish(.locked) }
+        // It is about to sleep, as it should. If the user wanted it guarded, it is locked first.
+        if lidClosed, !hw.docked(), !plan.withLidClosed { return finish(.closed) }
         // powerd writes the same switch, for example when the charger changes, and the Mac then sleeps within milliseconds.
-        guard hw.holdAwake(true), hw.watchdog(phase == .gone ? .gone(owedBrightness) : .here) else { return finish(.lostHold) }
+        guard hold(), !plan.isGuarded || hw.watchdog(phase == .gone ? .gone(owedBrightness) : .here) else { return finish(.lostHold) }
         if let limit = limit() { return finish(limit) }
         if phase == .here {
             if !lidClosed { seenBrightness = owedBrightness ?? hw.brightness() ?? seenBrightness }
             let closedNow = lidClosed && (!wasClosed || !hw.docked())
-            if closedNow || hw.now().timeIntervalSince(lastTouch) >= Self.walkedOff { leave() }
+            if plan.withLidClosed && closedNow || plan.blackScreen && hw.now().timeIntervalSince(lastTouch) >= Self.walkedOff { leave() }
         } else if event == .displays {
             if lidClosed { quietUntil = hw.now().addingTimeInterval(Self.grace) }
             cover(.black)
@@ -158,7 +212,14 @@ final class Away: ObservableObject {
         let power = hw.power(), heat = hw.heat()
         if hw.now() >= until { return .timeUp }
         if !power.charger, (power.percent ?? 0) <= settings.awayBattery { return .lowBattery }   // a battery it can't read counts as empty
-        return heat == .critical || (heat == .serious && !power.charger) ? .tooHot : nil
+        return isTooHot(heat, charger: power.charger) ? .tooHot : nil
+    }
+
+    private func isTooHot(_ heat: Heat, charger: Bool) -> Bool {
+        let isShut = plan.withLidClosed && hw.lidClosed() && !hw.docked()
+        hotSince = isShut && heat.level >= 2 ? hotSince ?? hw.now() : nil
+        guard isShut else { return heat.level >= 4 || heat.level == 3 && !charger }
+        return heat.level >= 3 || (heat.battery ?? 0) >= Self.hotBattery || hotSince.map { hw.now().timeIntervalSince($0) >= (charger ? Self.hotFor.charger : Self.hotFor.battery) } == true
     }
 
     private func cover(_ cover: Cover) {
@@ -178,7 +239,7 @@ final class Away: ObservableObject {
     private func finish(_ why: Reason) {
         let now = hw.now()
         // Someone who never left just gets their Mac back. An opened lid always locks, also at a desk.
-        guard phase == .gone || why == .opened || (lidClosed && !hw.docked()) else { return letGo(Ended(why: why, noticed: now, at: now)) }
+        guard plan.isGuarded, phase == .gone || why == .opened || (lidClosed && !hw.docked()) else { return letGo(Ended(why: why, noticed: now, at: now)) }
         phase = .locking
         leaving = (why, now)
         cover(.blocking)
@@ -205,7 +266,7 @@ final class Away: ObservableObject {
     /// macOS won't lock: let the Mac and its display sleep, and keep everything covered until it is locked after all.
     private func stayCovered() {
         phase = .stuck
-        _ = hw.holdAwake(false)
+        _ = hw.hold(.off)
         hw.sleepDisplay()
         cover(.help)
         if hw.lidClosed(), !hw.docked() { hw.sleepMac() }
@@ -216,7 +277,7 @@ final class Away: ObservableObject {
         if letGoOnceLocked() { return }
         if event == .displays { cover(phase == .stuck ? .help : .blocking) }
         guard phase == .stuck else { return }
-        _ = hw.holdAwake(false)   // at a desk this only works once the Mac has left it
+        _ = hw.hold(.off)   // at a desk this only works once the Mac has left it
         _ = hw.watchdog(.gone(owedBrightness))   // it goes on trying if the app dies now
         guard event == .tick else { return }
         hw.lock()
@@ -231,7 +292,7 @@ final class Away: ObservableObject {
         (phase, ended, leaving) = (.off, outcome, nil)
         putBack()
         sleeping = Task {
-            for _ in 0..<Self.sleepTries {
+            for _ in 0..<Self.sleepTries where plan.isGuarded {   // otherwise macOS does that itself
                 guard phase == .off, !Task.isCancelled, hw.lidClosed(), !hw.docked() else { return }
                 hw.sleepMac()
                 await hw.wait(Self.sleepTryEvery)
@@ -244,14 +305,14 @@ final class Away: ObservableObject {
         hw.stopListening()
         _ = hw.watchdog(nil)
         if isPutBack() { return }
-        if let problem = listen(all: false) { NSLog("Aurafall: \(problem)") }
+        if let problem = listen(.little) { NSLog("Aurafall: \(problem)") }
     }
 
     /// Two things can have to wait: the brightness, for a screen that the closed lid took away, and the lid switch,
     /// for the Mac to leave a desk where macOS itself needs it.
     private func isPutBack() -> Bool {
         restoreBrightness()
-        return hw.holdAwake(false) && owedBrightness == nil
+        return hw.hold(.off) && owedBrightness == nil
     }
 
     private func restoreBrightness() {

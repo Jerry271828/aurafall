@@ -171,9 +171,9 @@ func e2eAgentsCodeAndChatTogether() async throws {
 
 @Test func theAgentAlertDescribesTheTaskAndOmitsItsOutput() {
     let job = AgentJob(id: 1, kind: .codex, task: "Detailed input", folder: nil, state: .done, result: "Verbose result", title: "Run the tests")
-    #expect(AgentAlert(job: job).text == "Codex finished the task “Run the tests”.")
+    #expect(AgentAlert(job: job).text == "Codex in the background finished the task “Run the tests”.")
     let failed = AgentJob(id: 2, kind: .claude, task: "检查应用\nLong instructions", folder: nil, state: .failed, result: "Private output", language: .zh)
-    #expect(AgentAlert(job: failed).text == "Claude 未能完成任务“检查应用”。")
+    #expect(AgentAlert(job: failed).text == "后台的 Claude 未能完成任务“检查应用”。")
 }
 
 extension SharedAgentTests {
@@ -208,8 +208,8 @@ extension SharedAgentTests {
         let pending = try await alerts(owner.token)
         #expect(pending.count == 2)
         let spoken = pending.compactMap { $0["text"] }
-        #expect(spoken.contains("Claude finished the task “Check the tests”."))
-        #expect(spoken.contains("Claude couldn't finish the task “Check the build”."))
+        #expect(spoken.contains("Claude in the background finished the task “Check the tests”."))
+        #expect(spoken.contains("Claude in the background couldn't finish the task “Check the build”."))
         #expect(scene.session.reply == "Keep the current reply")
         #expect(scene.session.phase == .acting("Switching windows"))
         #expect(link.state(for: owner.id)["agentAlertsReady"] as? Bool == false)
@@ -234,7 +234,7 @@ extension SharedAgentTests {
         let scene = try await PhoneScene(voice: true), link = scene.link, session = scene.session
         defer { scene.end() }
         Away.isUserGone = { false }
-        let phone = try scene.pair(platform: "ios"), alert = AgentAlert(agent: "Codex", title: "Run the tests", language: .en, outcome: .finished)
+        let phone = try scene.pair(platform: "ios"), alert = AgentAlert(agent: "Codex", place: .background, title: "Run the tests", language: .en, outcome: .finished)
         // The iPhone and web apps don't know alerts, so it comes as a reply, after the one that is under way.
         #expect(try await scene.say("make a haiku", phone.token).status == 200)
         link.enqueue(alert, for: phone.id)

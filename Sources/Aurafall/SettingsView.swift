@@ -11,7 +11,7 @@ struct SettingsView: View {
             Tab("Teach", systemImage: "graduationcap") { TeachingSettings() }
             Tab("Appearance", systemImage: "paintpalette") { AppearanceSettings() }
             Tab("Phone", systemImage: "iphone") { PhoneSettings() }
-            Tab("Away", systemImage: "figure.walk") { AwaySettings() }
+            Tab("Stay awake", systemImage: "cup.and.saucer") { StayAwakeSettings() }
             Tab("Permissions", systemImage: "lock.shield") { ScrollView { PermissionsView().padding(20) }.settingsPage("Permissions") }
             Tab("Usage", systemImage: "chart.bar") { UsageView() }
             Tab("Backup", systemImage: "externaldrive") { Form { BackupSettings() }.settingsPage("Backup") }

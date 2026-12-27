@@ -118,7 +118,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(withTitle: "Open \(AppName.current) Bar", action: #selector(openBar), keyEquivalent: "")
         menu.addItem(withTitle: "Stop", action: #selector(stopSession), keyEquivalent: "")
-        menu.addItem(withTitle: "Leave it running", action: #selector(toggleAway), keyEquivalent: "").state = Away.shared.isOn ? .on : .off
+        let left = Away.shared.timeLeft.map { " (\(AwakeTime.short($0)) left)" } ?? ""
+        menu.addItem(withTitle: "Stay awake\(left)", action: #selector(toggleAway), keyEquivalent: "").state = Away.shared.isOn ? .on : .off
         return menu
     }
 
@@ -128,7 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The bar then says what happens next, or why it couldn't.
     @objc private func toggleAway() {
         if Away.shared.isOn { return Away.shared.end() }
-        do { try Away.shared.start() } catch { Session.shared.reply = (error as? ToolError)?.message ?? error.localizedDescription }
+        do { try Away.shared.start(.chosen) } catch { Session.shared.reply = (error as? ToolError)?.message ?? error.localizedDescription }
         BarController.shared.show()
     }
 

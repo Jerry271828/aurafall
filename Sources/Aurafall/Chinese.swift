@@ -87,7 +87,7 @@ enum Chinese {
         "Clicking": "正在点击", "Double-clicking": "正在双击", "Dragging": "正在拖动", "Scrolling": "正在滚动", "Typing": "正在输入", "Pressing keys": "正在按键",
         "Opening": "正在打开", "Opening page": "正在打开网页", "Browsing": "正在浏览网页", "Searching": "正在搜索", "Showing you": "正在为你标出", "Arranging windows": "正在排列窗口",
         "Switching window": "正在切换窗口", "Quitting app": "正在退出 App", "Running script": "正在运行脚本", "Starting agents": "正在启动后台任务",
-        "Waiting for agents": "正在等待后台任务", "Asking Sentient": "正在询问 Sentient", "Continuing": "继续进行", "Something went wrong": "出错了", "Turning on away mode": "正在开启离开模式", "Turning off away mode": "正在关闭离开模式",
+        "Waiting for agents": "正在等待后台任务", "Asking Sentient": "正在询问 Sentient", "Continuing": "继续进行", "Something went wrong": "出错了",  "Keeping your Mac awake": "正在让 Mac 保持唤醒", "Letting your Mac sleep": "正在恢复正常睡眠",
         "Waiting for you": "等你回答", "Waiting for an answer at the Mac": "正在 Mac 上等待回答", "Paused while someone uses your Mac": "有人在使用 Mac，已暂停",
         "Should I go ahead?": "要继续吗？请回答“可以”或“取消”。", "Okay, I didn't do it.": "好的，没有执行。",
         // Unlocking
@@ -110,9 +110,12 @@ enum Chinese {
         "I can't reach Claude. Check your internet connection, then ask again.": "无法连接 Claude。请检查 Mac 的网络，然后再说一次。",
         AppSettings.serviceUnreachable: "无法连接你选择的 AI 服务。请检查 Mac 的网络，然后再说一次。",
         AppSettings.serviceIncomplete: "你选择的 AI 服务还没有设置好。请在 Mac 的 Settings › General 中填写密钥。",
+        "Your Mac is locked, so Aurafall can't use your apps. Sign in on it first, then try again.": "Mac 已锁定，Aurafall 无法使用你的应用。请先在 Mac 上登录，然后再试。",
+        "The Mac is being locked. Sign in, then try again.": "Mac 正在锁定。请登录后再试。",
+        "The battery is too low to stay awake. Plug in the charger first.": "电量太低，无法保持唤醒。请先接上充电器。",
+        "The Mac is too hot to stay awake. Let it cool down first.": "Mac 太热，无法保持唤醒。请先让它降温。",
+        "macOS didn't let Aurafall keep the Mac awake.": "macOS 不允许 Aurafall 让 Mac 保持唤醒。",
         "Part of the phone app is missing. Install Aurafall again on your Mac.": "手机页面缺少文件。请在 Mac 上重新安装 Aurafall。",
-        "Away mode is on. Close the lid when you go. Your Mac stays unlocked for Aurafall until someone touches it.": "离开模式已开启。离开时请合上盖子。在有人碰它之前，Mac 会一直为 Aurafall 保持解锁。",
-        "Away mode is off.": "离开模式已关闭。",
         // About how it tells things
         "You're welcome.": "不客气。", "Okay, forgotten.": "好的，已经忘掉了。",
         "Got it.": "知道了。", "Got it. I'm still waiting for a yes or a no.": "知道了。我还在等你回答“可以”或“取消”。",

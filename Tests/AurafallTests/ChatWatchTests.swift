@@ -110,7 +110,7 @@ private func followed(_ samples: [(String, Bool, [(Int, Bool)], Double)], from b
 }
 
 @Test func anUnconfirmedAlertNeverSaysFinished() {
-    #expect(AgentAlert(agent: "ChatGPT", title: "Plan a trip", language: .en, outcome: .unconfirmed).text
-            == "I couldn't confirm whether ChatGPT finished the task “Plan a trip”.")
-    #expect(AgentAlert(agent: "DeepSeek", title: "写诗", language: .zh, outcome: .finished).text == "DeepSeek 已完成任务“写诗”。")
+    #expect(AgentAlert(agent: "ChatGPT", place: .desktop, title: "Plan a trip", language: .en, outcome: .unconfirmed).text
+            == "I couldn't confirm whether ChatGPT in the desktop app finished the task “Plan a trip”.")
+    #expect(AgentAlert(agent: "DeepSeek", place: nil, title: "写诗", language: .zh, outcome: .finished).text == "DeepSeek 已完成任务“写诗”。")
 }

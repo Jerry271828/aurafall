@@ -56,11 +56,11 @@ final class AwayCheck: ObservableObject {
 
     func run() async {
         guard !isRunning else { return }
-        guard away.phase == .off else { step = .failed("Turn away mode off first."); return }
+        guard away.phase == .off else { step = .failed("Turn off Stay awake first."); return }
         step = .closeLid
         var found = Findings()
         found.before = try? await look()
-        do { try away.start() } catch {
+        do { try away.start(.away(minutes: 60)) } catch {
             step = .failed((error as? ToolError)?.message ?? error.localizedDescription)
             return
         }
@@ -121,7 +121,7 @@ final class AwayCheck: ObservableObject {
     }
 
     private static func lock(_ f: Findings, _ seconds: (TimeInterval) -> String) -> Line {
-        guard let after = f.lockedAfter else { return Line(good: false, text: "Your Mac didn't lock. Don't use away mode on this Mac.") }
+        guard let after = f.lockedAfter else { return Line(good: false, text: "Your Mac didn't lock. Don't keep it running with the lid closed.") }
         let why = switch f.ending {
         case .opened: "you opened the lid"
         case .turnedOff, nil: "the test ended"

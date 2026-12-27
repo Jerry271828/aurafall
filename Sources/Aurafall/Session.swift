@@ -316,7 +316,7 @@ final class Session: ObservableObject {
     private func learnTaste(_ text: String) -> Bool {
         guard isTasteComment(text), let asked = transcript.last(where: { $0.hasPrefix("You: ") })?.dropFirst(5), let told = reply else { return false }
         Agent.shared.cancelEarly()
-        Teaching.shared.correct(text, request: String(asked), reply: told)
+        if !ReactionLog.shared.learnsLength(from: text) { Teaching.shared.correct(text, request: String(asked), reply: told) }
         reply = "Got it."
         Speaker.shared.say(reply)
         return true

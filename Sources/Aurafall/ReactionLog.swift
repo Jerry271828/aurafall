@@ -23,10 +23,12 @@ final class ReactionLog: ObservableObject {
     /// A request and what was said about it. Requests nobody said anything about are only counted.
     struct Entry: Codable, Equatable, Identifiable {
         var id = UUID().uuidString, time: Date, lang: Language, from: String, request: String, front: String?
-        /// What was chosen, out of what, and how likely that was. Nothing is tried out yet, so the chance is always 1.
+        /// How it was done, out of what, and how likely that was. Nothing is tried out here, so the chance is always 1.
         var decision = "route", options: [String] = ["claude"], chosen = "claude", chance = 1.0, policy = "fixed-1"
         var model: String, tools: [String] = [], apps: [String] = [], asked = false, redirects = 0
         var ok: Bool?, seconds: Double?, said: [Said] = []
+        /// How long the reply was meant to be, if that was tried out.
+        var reply: ReplyLength.Choice?
 
         /// The latest word counts. How something was told is kept apart from whether it was right.
         var reward: Double? { said.last { $0.isValid && $0.reaction.kind != .manner }?.reaction.reward }
@@ -157,6 +159,11 @@ final class ReactionLog: ObservableObject {
             current?.entry.apps.append((arguments["name"] as? String)?.contains("/") == true && !app.hasSuffix(".app") ? "[file]" : Reaction.redacted(app))
         }
     }
+    /// Claude is about to reply to what was just heard.
+    func willReply(_ choice: ReplyLength.Choice?) { if isOn, current?.entry.redirects == 0 { current?.entry.reply = choice } }
+    /// "Too long" about the last reply teaches how long replies should be, instead of becoming a rule.
+    func learnsLength(from text: String) -> Bool { isOn && ReplyLength.shared.isOn && last?.entry.reply != nil && last?.entry.said.last?.words == Reaction.redacted(text) && ReplyLength.verdict(text) != nil }
+
     func toolFailed() { if isOn { current?.toolFailed = true } }
 
     private func follow(_ phase: Phase) {
@@ -175,6 +182,7 @@ final class ReactionLog: ObservableObject {
             done.entry.seconds = (now().timeIntervalSince(done.entry.time) * 10).rounded() / 10
             counts[Self.day(done.entry.time), default: 0] += 1
             UserDefaults.app.set(counts, forKey: countsKey)
+            if let reply = done.entry.reply { ReplyLength.shared.gave(reply, on: Self.day(now()), keeping: Self.day(now() - Self.daysKept * 24 * 3600)) }
         }
         last = (done.entry, done.words, done.phone, now())
         keep(done.entry)
@@ -318,12 +326,13 @@ final class ReactionLog: ObservableObject {
     }
 
     private func set(_ said: Said, isOff: Bool) {
-        if let i = lessons.firstIndex(where: { $0.id == said.lesson }) { lessons[i].isOff = isOff; saveLessons() } else if said.reaction.kind == .manner {
+        if let i = lessons.firstIndex(where: { $0.id == said.lesson }) { lessons[i].isOff = isOff; saveLessons() } else if said.reaction.kind == .manner, !teachesLength(said) {
             Teaching.shared.set(said.words, isKept: !isOff, request: entries.first { $0.said.contains(said) }?.request ?? "")
         }
         changed()
     }
 
+    func teachesLength(_ said: Said) -> Bool { ReplyLength.verdict(said.words) != nil && entries.contains { $0.reply != nil && $0.said.contains(said) } }
     func lesson(_ said: Said) -> Lesson? { lessons.first { $0.id == said.lesson } }
 
     func forget(_ lesson: Lesson) {
@@ -360,6 +369,7 @@ final class ReactionLog: ObservableObject {
         (current, last, message, entries, lessons, counts, problem, lines) = (nil, nil, nil, [], [], [:], nil, 0)
         [file, lessonFile].forEach { try? FileManager.default.removeItem(at: $0) }
         UserDefaults.app.removeObject(forKey: countsKey)
+        ReplyLength.shared.startAgain()
         needsSeparator = false
         secret.delete()
         key = nil
