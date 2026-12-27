@@ -42,12 +42,13 @@ final class OwnWords {
     /// From here on the filter was wrong to take something out.
     private static let wrong: Float = 0.5
     /// So much of others' talking makes a difference, and so long a silence of one's own ends a request while they go on.
-    private static let someTalk = 0.3, ownPause = 1.2
+    private static let someTalk = 0.3, ownPause = 0.6
 
     init(_ check: VoiceCheck? = nil, isRest: Bool = false) { (self.check, self.isRest) = (check ?? .shared, isRest) }
 
     func pick(from samples: [Float]) async -> Heard {
-        guard check.isOn, await check.load() else { isOwner = true; return Heard() }
+        guard check.isOn else { isOwner = true; return Heard() }
+        guard await check.load() else { isOwner = false; return Heard(who: .unsure) }
         return await listen(to: samples)
     }
 
@@ -58,12 +59,13 @@ final class OwnWords {
             for person in check.people { new.append(Ear(guest: person.guest, stream: await check.stream(for: person.profiles))) }
             ears = new
         }
-        let levels = AudioTap.levels(samples), loud = VoiceCheck.loud(samples), second = Int(Dictation.sampleRate), frame = AudioTap.frame
-        let talk = Self.parts(of: 0..<samples.count).map { part in (part, levels.indices.filter { part.contains($0 * frame) && levels[$0] > loud }.count * frame) }.filter { $0.1 > 0 }
+        let levels = AudioTap.levels(samples), loud = VoiceCheck.loud(levels: levels), second = Int(Dictation.sampleRate), frame = AudioTap.frame
+        let talk = Self.talk(in: 0..<samples.count, levels: levels, loud: loud)
         var found: [Found] = []
-        do { for ear in ears ?? [] { found.append(try await share(of: ear, in: samples, talk, over: loud)) } } catch {
+        do { for ear in ears ?? [] { found.append(try await share(of: ear, in: samples, talk, levels: levels, over: loud)) } } catch {
             NSLog("Aurafall voice check: \(error)")
-            return Heard()
+            isOwner = false
+            return Heard(who: .unsure)
         }
         let speaking = found.filter { $0.who.isObeyed }, shares = speaking.map(\.share)
         guard !speaking.isEmpty else {
@@ -74,13 +76,89 @@ final class OwnWords {
         if speaking.contains(where: \.isSure) { isOwner = true }
         guard isOwner || !isRest else { return Heard(who: .someoneElse) }
         isCut = speaking.contains(where: \.isCut)
-        let kept = shares.map { AudioTap.levels($0.sound) }, end = shares.compactMap(\.stretches.last?.upperBound).max() ?? 0
-        let goOn = levels.indices.filter { i in i * frame > end && levels[i] > loud && kept.allSatisfy { $0[i] < levels[i] * Self.gone } && found.allSatisfy { $0.strangers.contains { $0.contains(i * frame) } } }.count * frame
-        return Heard(who: speaking.count == 1 ? speaking[0].who : .several(shares.map(\.guest)), shares: shares, isOver: Double(samples.count - end) >= Self.ownPause * Double(second) && Double(goOn) >= Self.someTalk * Double(second))
+        let end = shares.compactMap(\.stretches.last?.upperBound).max() ?? 0
+        var heard = Heard(who: speaking.count == 1 ? speaking[0].who : .several(shares.map(\.guest)), shares: shares)
+        guard isCut, Double(samples.count - end) >= Self.ownPause * Double(second) else { return heard }
+        let kept = shares.map { AudioTap.levels($0.sound) }
+        let goOn = levels.indices.dropFirst(end / frame + 1).count { i in
+            levels[i] > loud && kept.allSatisfy { $0[i] < levels[i] * Self.gone } &&
+                found.allSatisfy { $0.strangers.contains { $0.contains(i * frame) } }
+        }
+        heard.isOver = Double(goOn * frame) >= Self.someTalk * Double(second)
+        return heard
+    }
+
+    /// Look for a switch from sustained retained speech to sustained suppression.
+    /// Silence contributes no votes. Locate the switch inside the gap, so a final
+    /// consonant is kept even when the following speaker is much louder.
+    static func handoff(original: [Float], filtered: [Float], loud: Float) -> Int? {
+        let frame = AudioTap.frame
+        guard original.count == filtered.count else { return nil }
+        var score = 0, best = 0, cut = 0
+        for i in original.indices where original[i] > loud {
+            if filtered[i] < original[i] * gone {
+                score -= 1
+            } else {
+                score += 1
+                if score >= best { best = score; cut = i + 1 }
+            }
+        }
+        // Each vote is 20 ms. Require evidence on both sides and reject a return
+        // to the first speaker, even when most of the intervening speech was removed.
+        guard best >= 15, best - score >= 12,
+              let next = original.indices.dropFirst(cut).first(where: { original[$0] > loud }) else { return nil }
+        // Do not discard a later turn by the original speaker.
+        var retained = 0
+        for i in next..<original.count where original[i] > loud {
+            if filtered[i] >= original[i] * gone {
+                retained += 1
+                if retained >= 5 { return nil }
+            } else {
+                retained = max(0, retained - 1)
+            }
+        }
+        return (cut + min(5, (next - cut) / 2)) * frame
+    }
+
+    /// The filter can retain a similar-sounding second voice. A quiet interval
+    /// proposes a boundary, never a decision. Require a full new stretch of speech.
+    static func pauseBoundary(_ levels: [Float], loud: Float) -> Int? {
+        var quiet = 0, voiced = 0, longest = 0, boundary: Int?
+        // Prefer a sustained pause to a dip between syllables of the next voice.
+        for i in levels.indices.suffix(100).reversed() {
+            if levels[i] < loud * 0.3 {
+                quiet += 1
+            } else {
+                if quiet >= 3, quiet > longest, voiced >= 25, i >= 50 {
+                    longest = quiet
+                    boundary = (i + 1 + min(5, quiet / 2)) * AudioTap.frame
+                }
+                if levels[i] > loud { voiced += 1 }
+                quiet = 0
+            }
+        }
+        return boundary
+    }
+
+    /// Short clips can be ambiguous against the enrollment. For these, require
+    /// both a close match before the break and a large change across the break.
+    static func changedSpeaker(before: Float, after: Float, similarity: Float, suppressed: Bool, duration: Double) -> Bool {
+        guard before >= own, after < foreign else { return false }
+        if after < stranger && (suppressed || similarity < stranger) { return true }
+        return duration >= 0.9 && before >= 0.5 && before - after >= 0.35 && similarity < foreign
+    }
+
+    private static func talk(in range: Range<Int>, levels: [Float], loud: Float) -> [(range: Range<Int>, count: Int)] {
+        let frame = AudioTap.frame
+        return parts(of: range).compactMap { part in
+            let indices = (part.lowerBound / frame..<(part.upperBound + frame - 1) / frame).clamped(to: levels.indices)
+            let count = levels[indices].count { $0 > loud } * frame
+            return count > 0 ? (part, count) : nil
+        }
     }
 
     /// What this person says in it, and whether it is them after all. `talk`: parts where anybody speaks, and how much.
-    private func share(of ear: Ear, in samples: [Float], _ talk: [(range: Range<Int>, count: Int)], over loud: Float) async throws -> Found {
+    private func share(of ear: Ear, in samples: [Float], _ talk: [(range: Range<Int>, count: Int)], levels: [Float], over loud: Float) async throws -> Found {
         typealias Speech = (voice: [Float], count: Int)
         var sound = try await ear.stream?.hear(samples) ?? samples, own: [Speech] = [], others = own, strangers: [Range<Int>] = [], here: [Float]?
         let rest = zip(samples, sound).map(-), enough = Int(Dictation.sampleRate / 2), total = Double(talk.reduce(0) { $0 + $1.count }) / Dictation.sampleRate
@@ -96,9 +174,30 @@ final class OwnWords {
         }
         func likeness(_ voice: [Float]) -> Float { max(check.likeness(voice, to: ear.guest), here.map { VoiceModel.likeness($0, voice) } ?? -1) }
 
+        // A fixed window straddling two speakers can erase the owner's last words
+        // or restore the next voice. Require independent speaker evidence on both
+        // sides before splitting. Leave overlapping speech to the filter.
+        var ranges = talk
+        if ear.stream != nil, samples.count >= 3 * enough {
+            let change = Self.handoff(original: levels, filtered: AudioTap.levels(sound), loud: loud)
+            if let cut = change ?? Self.pauseBoundary(levels, loud: loud),
+               cut >= enough * 2, (enough...4 * enough).contains(samples.count - cut) {
+                let next = try await voice(samples, cut..<samples.count, .original)
+                if likeness(next) < Self.foreign {
+                    let before = try await voice(samples, max(0, cut - enough * 4)..<cut, .original)
+                    if Self.changedSpeaker(before: likeness(before), after: likeness(next),
+                                           similarity: VoiceModel.likeness(before, next), suppressed: change != nil,
+                                           duration: Double(samples.count - cut) / Dictation.sampleRate) {
+                        ranges = Self.talk(in: 0..<cut, levels: levels, loud: loud)
+                        sound.replaceSubrange(cut..., with: repeatElement(0, count: samples.count - cut))
+                        strangers.append(cut..<samples.count)
+                    }
+                }
+            }
+        }
         /// How it sounds as it is, and what the filter leaves and takes out, if that is anything.
         var parts: [(range: Range<Int>, count: Int, all: [Float], left: [Float], rest: [Float]?)] = []
-        for (range, count) in talk {
+        for (range, count) in ranges {
             let all = try await voice(samples, range, .original), isTouched = AudioTap.level(rest[range]) > AudioTap.level(samples[range]) * Self.little
             parts.append((range, count, all, isTouched ? try await voice(sound, range, .own) : all, isTouched ? try await voice(rest, range, .rest) : nil))
         }
@@ -131,7 +230,7 @@ final class OwnWords {
         }
         var (who, isSure) = verdict(own)
         if who == .someoneElse, verdict(others).who != .someoneElse { who = .unsure }
-        return Found(share: Share(guest: ear.guest, sound: sound, stretches: VoiceCheck.stretches(in: sound, over: loud)), who: who, isSure: isSure, isCut: !others.isEmpty, strangers: strangers)
+        return Found(share: Share(guest: ear.guest, sound: sound, stretches: VoiceCheck.stretches(in: sound, over: loud)), who: who, isSure: isSure, isCut: !others.isEmpty || !strangers.isEmpty, strangers: strangers)
     }
 
     /// Long speech 2 s at a time, as somebody else may go on where one stops, without a pause.

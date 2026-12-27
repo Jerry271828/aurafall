@@ -349,7 +349,7 @@ final class Voice {
         guard !Self.words(text).isEmpty || words.isEmpty else { return }   // only its name, or a full stop
         guard follower != nil || tap.isAudible else { return }   // it finds a "yeah" in the noise of a silent room too
         let session = Session.shared
-        if isOwner { session.input = text }
+        if isOwner && !ear.isCut { session.input = text }
         if Self.isStopCommand(text), session.isWorking {
             session.input = ""
             session.stop()
@@ -358,7 +358,7 @@ final class Voice {
         guard AppSettings.shared.voiceAutoSend, !text.isEmpty else { return }
         if Self.words(text) != Self.words(liveText) { liveTextChanged = Date() }
         liveText = text
-        openAhead(text)
+        if !ear.isCut { openAhead(text) }
         follow()
     }
 
@@ -399,11 +399,11 @@ final class Voice {
                         othersGoOnAt = Date()
                         return await endRequest(nil)
                     }
-                    if isOwner, !wasOwner, !liveText.isEmpty {
+                    if isOwner, !ear.isCut, !wasOwner, !liveText.isEmpty {
                         session.input = liveText
                         openAhead(liveText)
                     }
-                    if !isOwner, wasOwner { session.input = "" }
+                    if !isOwner || ear.isCut, wasOwner { session.input = "" }
                     nextEar = Date() + Self.earEvery
                 }
                 continue
@@ -415,7 +415,7 @@ final class Voice {
                 let said = tap.samplesSoFar(), heard = await ear.words(in: said)
                 var text = heard.text.map { withoutName($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 // Others in the room can turn "bye" or "scroll down" into something else, so a short one is also looked at on its own.
-                if tap.isOnlyNear, said.count < AudioTap.shortRequest, let all = text, !session.isInstant(all),
+                if !ear.isCut, tap.isOnlyNear, said.count < AudioTap.shortRequest, let all = text, !session.isInstant(all),
                    let alone = await Dictation.shared.transcribe(AudioTap.nearVoice(in: said).samples), session.isInstant(alone) || Self.name.rest(of: alone) == "" { text = withoutName(alone) }
                 who = heard.who
                 guard !Task.isCancelled else { return }
@@ -424,6 +424,11 @@ final class Voice {
                     continue
                 }
                 looked += 1
+                // A later filtered pass can invalidate a provisional mixed transcript.
+                if ear.isCut && text == nil {
+                    if hasBegun { Agent.shared.cancelEarly() }
+                    (transcript, isInstant, hasBegun) = (nil, false, false)
+                }
                 if let text, !Self.sameWords(text, transcript) {
                     if hasBegun { Agent.shared.cancelEarly() }
                     // Without `Dictation` the live text may still be missing the last words, so it never counts as an instant command.
@@ -505,9 +510,11 @@ final class Voice {
         var text = transcript, who = who
         if text != nil { finished?.cancel() } else {
             (text, who) = await ear.words(in: samples)
-            if text == nil { text = await finished?.finish().map(HeardNames.correct) } else { finished?.cancel() }
+            // Live captions contain everyone. Never restore a discarded speaker
+            // if the isolated recording could not be transcribed.
+            if text == nil && !ear.isCut { text = await finished?.finish().map(HeardNames.correct) } else { finished?.cancel() }
         }
-        let heard = withoutName(text ?? live).trimmingCharacters(in: .whitespacesAndNewlines)
+        let heard = withoutName(text ?? (ear.isCut ? "" : live)).trimmingCharacters(in: .whitespacesAndNewlines)
         guard session.micOn else { listening.cancel(); return }
         if Self.isScreenLocked(), !session.asksToStop(heard) { listening.cancel(); return stop() }   // locked while they were talking
         if ear.isOwner || !VoiceCheck.shared.isOn { session.input = "" }   // what others say never got there
