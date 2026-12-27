@@ -4,6 +4,7 @@ import Testing
 @testable import Aurafall
 
 @Test func hearsItsName() {
+    #expect(WakeName("Story").rest(of: "History repeats itself") == nil)
     let jarvis = WakeName("Jarvis")
     for (heard, rest) in [("Hi Jarvis.", ""), ("Hey, Jarvis, open Chrome.", "open Chrome"), ("High Jervis", ""), ("Hello Jarvus scroll down", "scroll down"), ("Hi Jar vis, what's on my screen?", "what's on my screen"),
                           ("So I told them. Okay Jarvis open Notes", "open Notes"), ("Hi Jarvis. Hi Jarvis, undo that", "undo that")] {
@@ -69,13 +70,14 @@ func e2eWakeByName() async throws {
     }
     let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frames = 512
     /// Plays it with room noise in real time; returns when `isDone` first held, in seconds after the voice ended.
-    func say(_ parts: [(String, silence: Double)], by speaker: String, until isDone: () -> Bool) async throws -> Double? {
+    func say(_ parts: [(String, silence: Double)], by speaker: String, peak: Float? = nil, until isDone: () -> Bool) async throws -> Double? {
         let (samples, voiceEnd) = try audio(parts, by: speaker), began = Date()
+        let gain = peak.map { $0 / max(0.001, samples.map { abs($0) }.max() ?? 0) } ?? 1
         var at: Double?
         for n in 0..<samples.count / frames {
             let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
             buffer.frameLength = AVAudioFrameCount(frames)
-            for i in 0..<frames { buffer.floatChannelData![0][i] = samples[n * frames + i] + Float.random(in: -0.002...0.002) }
+            for i in 0..<frames { buffer.floatChannelData![0][i] = samples[n * frames + i] * gain + Float.random(in: -0.002...0.002) }
             voice.tap.ingest(buffer)
             if at == nil, isDone() { at = Date().timeIntervalSince(began) - voiceEnd }
             try await Task.sleep(for: .seconds(max(0.001, Double((n + 1) * frames) / 24_000 - Date().timeIntervalSince(began))))
@@ -83,6 +85,27 @@ func e2eWakeByName() async throws {
         return at
     }
     func shown(_ time: Double?) -> String { time.map { String(format: "%+.2f", $0) } ?? "never" }
+    // A loud conversation, a soft wake phrase, and a softer dismissal. Don't
+    // let a missed wake count as a successful dismissal on a closed mic.
+    if ProcessInfo.processInfo.environment["AURAFALL_SOFT_WAKE"] == "1" {
+        settings.wakeName = "Jarvis"
+        for speaker in ["Samantha", "Daniel", "Karen", "Junior"] {
+            let chat = try await say([("We should meet on Tuesday", silence: 1.2)], by: speaker, peak: 0.8) { session.micOn }
+            #expect(chat == nil)
+            if session.micOn { voice.stop() }
+            let woke = try await say([("Hi Jarvis", silence: 1.5)], by: speaker, peak: 0.055) { session.micOn }
+            #expect(woke != nil, "Quiet wake by \(speaker)")
+            if !session.micOn {
+                _ = try await say([("Hi Jarvis", silence: 1.5)], by: speaker, peak: 0.7) { session.micOn }
+            }
+            try #require(session.micOn)
+            let left = try await say([("Bye Jarvis", silence: 1.5)], by: speaker, peak: 0.035) { !session.micOn }
+            #expect(left != nil, "Quiet dismissal by \(speaker)")
+            print("SOFT", speaker, "hi", shown(woke), "bye", shown(left))
+            if session.micOn { voice.stop() }
+        }
+        return
+    }
     var misses = 0
     for (name, speakers) in [("Jarvis", ["Samantha", "Daniel", "Karen", "Junior"]), ("Friday", ["Rishi"])] {
         settings.wakeName = name
@@ -196,4 +219,45 @@ func e2eNameIsRecognized() async throws {
         }
     }
     print("BYE\t\(byes)/\(speakers.count)")
+}
+
+@Test func theSecondReadRequiresADirectAddress() {
+    let name = WakeName("Jarvis")
+    #expect(name.rest(of: "HiJarvis open Notes") == "open Notes")
+    for phrase in ["ByeJarvis!", "GoodbyeJarvis", "Bye Jarvis", "Good bye Jervis", "Thanks, bye Jarvis"] {
+        #expect(name.isNamedGoodbye(phrase), "\(phrase)")
+    }
+    for phrase in ["Bye", "Hi Jarvis", "Bye Travis", "write ByeJarvis in the note", "Buy Jarvis coffee", "By Jarvis I mean", "Open Notes, bye Jarvis"] {
+        #expect(!name.isNamedGoodbye(phrase), "\(phrase)")
+    }
+}
+
+@Test func aQuietNameHasHeadroomAndSilenceAroundIt() throws {
+    let quiet = [Float](repeating: 0.0005, count: 16000)
+    let name = (0..<12000).map { sin(Float($0) * 0.1) * 0.035 }
+    let clear = try #require(AudioTap.clearName(in: quiet + name + quiet))
+    #expect(clear.first == 0 && clear.last == 0)
+    let peak = clear.map { abs($0) }.max() ?? 0
+    #expect(peak > 0.3 && peak <= 0.66)
+    let loud = name.map { $0 * 15 }
+    let retry = try #require(AudioTap.nameRetry(in: loud + quiet + name + quiet))
+    #expect(retry.start > loud.count)
+    #expect(retry.samples.map { abs($0) }.max() == peak)
+    #expect(AudioTap.nameRetry(in: loud + quiet.prefix(3000) + name) == nil)
+    #expect(AudioTap.clearName(in: quiet) == nil)
+    #expect(AudioTap.clearName(in: [0.5] + quiet) == nil)
+    #expect(AudioTap.clearName(in: name + name + name) == nil)
+}
+
+@Test func aJoinedDismissalRequiresCorroboration() {
+    let name = WakeName("Jarvis")
+    #expect(name.confirmsFusedGoodbye("Bajabas.", retry: "Bajadas"))
+    #expect(name.confirmsFusedGoodbye("Bijarvis", retry: "Bijarvis."))
+    #expect(name.confirmsFusedGoodbye("Vajavas", retry: "Bajabas."))
+    #expect(!name.confirmsFusedGoodbye("Vajavas", retry: "Vajavas."))
+    for other in ["Bye", "Hi Jarvis", "Bajabas please", "Buy jeans", "Bad Jarvis", ""] {
+        #expect(!name.confirmsFusedGoodbye("Bajabas", retry: other))
+    }
+    #expect(!name.confirmsFusedGoodbye("Bajadas", retry: "Bajadas"))
+    #expect(!WakeName("Friday").confirmsFusedGoodbye("Bijarvis", retry: "Bijarvis"))
 }
