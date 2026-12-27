@@ -38,6 +38,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -96,16 +98,7 @@ fun Aurafall(
     var showsHelp by rememberSaveable { mutableStateOf(false) }
     var isWatching by rememberSaveable { mutableStateOf(false) }
     Vibration(ui)
-    if (isWatching && ui.macName != null && link.isEmpty()) return Watching(ui, phone, onBack = { isWatching = false }, controls = {
-        Column(Modifier.padding(bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            OnPicture(LocalResources.current.let { texts -> ui.notice ?: ui.status { texts.getString(it, BuildConfig.NAME) } })
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(56.dp))   // keeps the button in the middle
-                TalkButton(ui, phone, 64, onTalk)
-                StopButton(ui, phone::stop)
-            }
-        }
-    }) { ui.state?.confirm?.let { ConfirmCard(it, ui.state.lang, phone) } }
+    if (isWatching && ui.macName != null && link.isEmpty()) return Watching(ui, phone, onTalk) { isWatching = false }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.safeDrawingPadding(), Alignment.TopCenter) {
             Box(Modifier.widthIn(max = 600.dp).padding(horizontal = 20.dp)) {
@@ -131,13 +124,14 @@ private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onHelp: () -> Unit, o
         Text(LocalResources.current.let { texts -> ui.status { texts.getString(it, BuildConfig.NAME) } }, Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { if (!ui.isListening) liveRegion = LiveRegionMode.Polite },   // or TalkBack talks into the recording
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 2)
         val showsButton = !WindowInsets.isImeVisible
+        val isAuto by phone.isLanguageAuto.collectAsState()
         if (showsButton && !isLow) Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.CenterVertically) {
-            LanguageSwitch(phone)   // as wide as Stop, which keeps the big button in the middle
+            if (isAuto) Box(Modifier.size(56.dp)) else LanguageSwitch(phone)   // as wide as Stop, which keeps the big button in the middle
             TalkButton(ui, phone, 112, onTalk)
             StopButton(ui, phone::stop)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (!showsButton || isLow) LanguageSwitch(phone, Modifier.padding(end = 8.dp, bottom = 8.dp))
+            if (!isAuto && (!showsButton || isLow)) LanguageSwitch(phone, Modifier.padding(end = 8.dp), isFlat = true)
             TypeField(phone::type, Modifier.weight(1f))
             if (showsButton && isLow) {
                 TalkButton(ui, phone, 64, onTalk)
@@ -149,21 +143,45 @@ private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onHelp: () -> Unit, o
 
 /** What the user is about to speak or type. */
 @Composable
-private fun LanguageSwitch(phone: Phone, modifier: Modifier = Modifier) {
+private fun LanguageSwitch(phone: Phone, modifier: Modifier = Modifier, isFlat: Boolean = false) {
     val spoken by phone.language.collectAsState()
     val title = stringResource(R.string.language)
-    Column(modifier.width(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
-        .selectableGroup().semantics { contentDescription = title }) {
-        for ((lang, short, name) in listOf(Triple(Lang.ZH, "中", R.string.chinese), Triple(Lang.EN, "EN", R.string.english))) {
+    val frame = modifier.clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest).selectableGroup().semantics { contentDescription = title }
+    val choices: @Composable () -> Unit = {
+        for (lang in Lang.entries) {
             val isChosen = lang == spoken
-            val label = stringResource(name)
-            Box(Modifier.size(56.dp, 48.dp).clip(CircleShape).background(if (isChosen) MaterialTheme.colorScheme.primary else Color.Transparent)
-                .selectable(isChosen, role = Role.RadioButton) { phone.choose(lang) }, Alignment.Center) {
-                Text(short, Modifier.clearAndSetSemantics { contentDescription = label }, maxLines = 1, style = MaterialTheme.typography.titleMedium,
+            val label = stringResource(lang.title)
+            Box((if (isFlat) Modifier.size(42.dp, 48.dp) else Modifier.size(56.dp, 48.dp)).clip(CircleShape).background(if (isChosen) MaterialTheme.colorScheme.primary else Color.Transparent)
+                .selectable(isChosen, role = Role.RadioButton) { phone.speak(lang) }, Alignment.Center) {
+                Text(lang.short, Modifier.clearAndSetSemantics { contentDescription = label }, maxLines = 1, softWrap = false, style = MaterialTheme.typography.titleMedium,
                     color = if (isChosen) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
+    if (isFlat) Row(frame) { choices() } else Column(frame) { choices() }
+}
+
+/** Leaves language selection to the Mac or sets a fixed language. */
+@Composable
+private fun ChooseLanguage(phone: Phone, onDone: () -> Unit) {
+    val spoken by phone.language.collectAsState()
+    val isAuto by phone.prefersAuto.collectAsState()
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text(stringResource(R.string.language)) },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                for (lang in listOf(null) + Lang.entries) {
+                    val isChosen = if (lang == null) isAuto else !isAuto && lang == spoken
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).selectable(isChosen, role = Role.RadioButton) { phone.choose(lang); onDone() }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(isChosen, null)
+                        Text(stringResource(lang?.title ?: R.string.automatic), Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onDone) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 @Composable
@@ -178,6 +196,7 @@ private fun Header(ui: Ui, phone: Phone, onHelp: () -> Unit, onHeadset: () -> Un
     var showsMenu by remember { mutableStateOf(false) }
     var asksHeadset by remember { mutableStateOf(false) }
     var asksToRemove by remember { mutableStateOf(false) }
+    var asksForLanguage by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(36.dp))
         Column(Modifier.weight(1f).padding(start = 12.dp).semantics(mergeDescendants = true) {}) {
@@ -192,6 +211,7 @@ private fun Header(ui: Ui, phone: Phone, onHelp: () -> Unit, onHeadset: () -> Un
         Box {
             IconButton({ showsMenu = true }) { Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more)) }
             DropdownMenu(showsMenu, { showsMenu = false }) {
+                if (ui.state?.isClever == true) DropdownMenuItem({ Text(stringResource(R.string.language)) }, { showsMenu = false; asksForLanguage = true })
                 DropdownMenuItem({ Text(stringResource(R.string.help)) }, { showsMenu = false; onHelp() })
                 if (!phone.headsetSession) DropdownMenuItem({ Text(stringResource(R.string.headset)) }, { showsMenu = false; asksHeadset = true })
                 DropdownMenuItem({ Text(stringResource(R.string.turn_off)) }, { showsMenu = false; onTurnOff() })
@@ -199,6 +219,7 @@ private fun Header(ui: Ui, phone: Phone, onHelp: () -> Unit, onHeadset: () -> Un
             }
         }
     }
+    if (asksForLanguage) ChooseLanguage(phone) { asksForLanguage = false }
     if (asksHeadset) AlertDialog(
         onDismissRequest = { asksHeadset = false },
         text = { Text(stringResource(R.string.headset_notice)) },
@@ -267,15 +288,15 @@ private fun Notice(text: String, onSendAgain: (() -> Unit)?) =
 
 /** Hold it, talk and let go; or tap it, talk, and it notices the end by itself. */
 @Composable
-private fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit) {
+fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit, face: Modifier? = null) {
     val loudness by animateFloatAsState(if (ui.isListening) 1.08f + (ui.level / 4_000).coerceIn(0.0, 1.0).toFloat() * 0.3f else 1f, label = "halo")
     val label = stringResource(if (ui.isListening) R.string.finish_talking else R.string.talk)
     val action = stringResource(if (ui.isListening) R.string.action_send else R.string.action_talk)
     val ask by rememberUpdatedState(onAsk)
     Box(Modifier.size((size * 1.5f).dp), Alignment.Center) {
-        Box(Modifier.size((size + 8).dp).scale(loudness).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), CircleShape))
+        if (face == null || ui.isListening) Box(Modifier.size((size + 8).dp).scale(loudness).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), CircleShape))
         Box(
-            Modifier.size(size.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
+            Modifier.size(size.dp).then(face ?: Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primary))
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         awaitFirstDown().consume()
@@ -293,7 +314,7 @@ private fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit) {
             Alignment.Center,
         ) {
             Icon(painterResource(if (ui.isListening) R.drawable.ic_send else R.drawable.ic_mic), null,
-                Modifier.size((size * 0.4f).dp), tint = MaterialTheme.colorScheme.onPrimary)
+                Modifier.size((size * 0.4f).dp), tint = if (face != null) Color.White else MaterialTheme.colorScheme.onPrimary)
         }
     }
 }

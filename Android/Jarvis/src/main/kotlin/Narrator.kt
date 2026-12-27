@@ -16,8 +16,12 @@ class Narrator {
     private var saidConfirm: String? = null
     private var mayRepeat = false   // the reply to a new request can be the same words again
 
+    private var undo: (() -> Unit)? = null
+
     /** Call just before sending: what the Mac says until then is about something older. */
     fun sent() {
+        val was = listOf(before, waiting, hasStarted, heard, mayRepeat)
+        undo = { before = was[0] as MacState?; waiting = was[1] as Boolean; hasStarted = was[2] as Boolean; heard = was[3] as String?; mayRepeat = was[4] as Boolean }
         before = last
         hasStarted = false
         heard = null
@@ -29,6 +33,13 @@ class Narrator {
     fun accepted(heard: String?): Line? {
         this.heard = heard
         return if (before == null) last?.let(::next) else null
+    }
+
+    /** What was sent wasn't a request after all, so an earlier one may still need its reply, which may have come meanwhile. */
+    fun takeBack(): Line? {
+        undo?.invoke()
+        undo = null
+        return if (waiting) last?.let(::next) else null
     }
 
     fun giveUp() {
@@ -75,7 +86,7 @@ class Narrator {
 
     companion object {
         /** In the Mac's language, not the phone's, so that one voice can say all of it. */
-        fun question(confirm: Confirm, lang: Lang) = confirm.what.trimEnd('.', '。') + if (lang == Lang.ZH) "？" else "?"
-        fun ask(confirm: Confirm, lang: Lang = Lang.EN) = question(confirm, lang) + if (lang == Lang.ZH) "请说“可以”或“取消”。" else " Say yes or no."
+        fun question(confirm: Confirm, lang: Lang) = confirm.what.trimEnd('.', '。') + if (lang.isChinese) "？" else "?"
+        fun ask(confirm: Confirm, lang: Lang = Lang.EN) = question(confirm, lang) + when (lang) { Lang.ZH -> "请说“可以”或“取消”。"; Lang.EN -> " Say yes or no." }
     }
 }

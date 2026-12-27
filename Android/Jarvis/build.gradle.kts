@@ -1,3 +1,5 @@
+import javax.inject.Inject
+
 buildscript {
     dependencies { classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21") }   // the one bundled with the Android plugin can't run on JDK 25
 }
@@ -26,8 +28,8 @@ android {
         manifestPlaceholders["scheme"] = linkScheme
         minSdk = 29
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 13
+        versionName = "2.2"
     }
     buildFeatures {
         compose = true
@@ -42,7 +44,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "src/main/proguard.pro")
             // Unsigned unless the publisher provides the upload key outside the checkout.
             if (System.getenv("JARVIS_UPLOAD_STORE") != null) {
                 signingConfig = signingConfigs.create("upload") {
@@ -61,6 +63,32 @@ android {
     }
     sourceSets.getByName("personal").setRoot("src/release")
     packaging { resources.excludes += "/META-INF/**" }
+}
+
+/** "Bye" in the voices a Mac answers Chinese with. Apple allows recordings of them for personal use, so they are made here and not kept in this repository. Elsewhere the app has notes instead. */
+abstract class Greetings @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:Input val lines = mapOf("bye-zh" to ("Tingting" to "再见！"),
+        "bye-en" to ("Samantha" to "Goodbye!"))
+    @get:OutputDirectory abstract val folder: DirectoryProperty
+
+    @TaskAction fun record() {
+        val assets = folder.get().asFile
+        assets.deleteRecursively()
+        lines.forEach { (name, line) ->
+            val file = folder.file("greetings/$name.wav").get().asFile.apply { parentFile.mkdirs() }
+            val isMade = File("/usr/bin/say").exists() && exec.exec {
+                commandLine("/usr/bin/say", "-v", line.first, "-r", "200", "-o", file.path, "--data-format=LEI16@22050", line.second)
+                isIgnoreExitValue = true
+            }.exitValue == 0
+            if (!isMade) file.delete()
+        }
+    }
+}
+val greetings = tasks.register<Greetings>("greetings")
+androidComponents {
+    onVariants {
+        it.sources.assets?.addGeneratedSourceDirectory(greetings, Greetings::folder)
+    }
 }
 
 dependencies {

@@ -300,7 +300,7 @@ enum QuickRoute: Equatable {
 
     /// What to ask first when a phone wants this: it starts, sends or runs something, which whoever holds the phone may not be able to see. nil: just do it.
     func needsYes(_ language: Language) -> String? {
-        let isChinese = language == .zh
+        let isChinese = language.isChinese
         switch self {
         case .askSentient(let task): return Sentient.confirmation(task, language)
         case .press(let keys, _) where Self.isReturn(keys): return isChinese ? "在最前面的窗口里按 \(keys)" : "press \(keys) in the window in front"

@@ -72,4 +72,19 @@ class LanguageTest {
         assertEquals(link, PairingLink.find("aurafall://pair?host=my-mac.tail1234.ts.net&code=Ab3dE6gH9k", debug = false))
         assertNull(PairingLink.find("${BuildConfig.SCHEME}://pair?host=evil.com&code=Ab3dE6gH9k", debug = false))
     }
+
+    @Test fun `knows a goodbye in every language`() {
+        for (bye in listOf("Bye.", "Bye bye!", "Goodbye, Jarvis.", "Okay, bye", "拜拜", "拜拜！", "再见。", "好的，拜拜啦", "拜拜，贾维斯")) assertTrue(bye, isGoodbye(bye))
+        for (other in listOf("Say bye to Maya", "Buy milk", "By the way", "跟小明说拜拜", "再见面的时候提醒我", "拜托", "Jarvis", "", null)) assertEquals(other, false, isGoodbye(other))
+    }
+
+    @Test fun `offers only Mandarin and English and migrates old language codes`() {
+        assertEquals(listOf(Lang.EN, Lang.ZH), Lang.entries.map { it.next })
+        assertEquals(Lang.ZH, Lang.of("yue"))
+        for ((tag, lang) in mapOf("zh-CN" to Lang.ZH, "zh-TW" to Lang.ZH, "zh-HK" to Lang.ZH, "yue-Hans-CN" to Lang.ZH, "en-HK" to Lang.EN)) {
+            assertEquals(tag, lang, Lang.of(java.util.Locale.forLanguageTag(tag)))
+        }
+        assertEquals(Lang.ZH, Lang.written("已停止。"))
+        assertEquals(Lang.EN, Lang.written("Stopped."))
+    }
 }

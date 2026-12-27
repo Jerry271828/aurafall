@@ -38,6 +38,11 @@ struct WakeName {
             .min { distance(words[start...$0]) < distance(words[start...$1]) }
     }
 
+    /// Said anywhere, whatever came before it: enough where something else has already heard a greeting, which is often taken for another word ("Say Jarvis").
+    func isIn(_ text: String) -> Bool {
+        rest(of: text) != nil || Self.words(text).contains { matches($0.text) }   // one word: "the jar is" isn't it
+    }
+
     /// "Bye Jarvis", said to it: whether nothing but "okay, thanks" comes before it, and after it. Neither is so in "write bye Jarvis in the note".
     func bye(in text: String) -> (isFirst: Bool, isLast: Bool) {
         let words = Self.words(text)
@@ -52,7 +57,7 @@ struct WakeName {
 
     /// "Bye Jarvis", or "bye" with only what people say around it, so "say bye to Maya" is still a request.
     func isGoodbye(_ text: String) -> Bool {
-        if bye(in: text).isFirst { return true }
+        if Chinese.isGoodbye(text, to: letters) || bye(in: text).isFirst { return true }
         func said(_ text: some StringProtocol) -> [String] { Self.words(String(text)).map(\.text).filter { !matches($0) } }
         let words = said(text), first = said(text.prefix { !".!?".contains($0) })
         // "Bye, Jeremy" is what a noisy "bye Jarvis" comes out as, and nothing to do in any case.

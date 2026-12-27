@@ -1,20 +1,39 @@
 import Foundation
 
-/// The languages a phone can be used in. Everything here only matters once a phone says `X-Language: zh`.
+/// The languages Jarvis uses for phone requests and replies.
 enum Language: String, Codable {
     case en, zh
+
+    /// Existing paired phones may still carry the old language code.
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        let code = try value.decode(String.self)
+        guard let language = Self.requested(code) else {
+            throw DecodingError.dataCorruptedError(in: value, debugDescription: "Unknown phone language")
+        }
+        self = language
+    }
+
+    static func requested(_ code: String) -> Language? {
+        code == "yue" ? .zh : Language(rawValue: code)
+    }
+
+    var isChinese: Bool { self != .en }
+    /// What Claude is told with a request in this language.
+    var noteForClaude: String? { isChinese ? Chinese.noteForClaude : nil }
 
     /// What `text` is really written in. App names stay as they are in Chinese and a Chinese name can be part of an English sentence, so it helps to know what to expect.
     static func of(_ text: String, expecting expected: Language = .en) -> Language {
         let han = text.unicodeScalars.count { $0.properties.isIdeographic }, words = text.matches(of: #/[A-Za-z][A-Za-z'’]*/#).map(\.output)
         if han == 0 { return words.isEmpty ? expected : .en }
-        return expected == .zh ? words.count { $0.first!.isLowercase } > han ? .en : .zh : han > 2 * words.count ? .zh : .en
+        return expected.isChinese ? words.count { $0.first!.isLowercase } > han ? .en : expected : han > 2 * words.count ? .zh : .en
     }
 
     /// One of Aurafall's own sentences in this language, or as it is if there is no translation.
     func own(_ english: String) -> String {
-        let known = Chinese.sentences[english] ?? Chinese.sentences[english.replacingOccurrences(of: AppName.current, with: AppName.original)]
-        guard self == .zh else { return known == nil ? english : AppName.put(in: english) }
+        let original = english.replacingOccurrences(of: AppName.current, with: AppName.original)
+        let known = Chinese.sentences[english] ?? Chinese.sentences[original]
+        guard isChinese else { return known == nil ? english : AppName.put(in: english) }
         if let known { return AppName.put(in: known) }
         return Chinese.beginnings.first { english.hasPrefix($0.key) }.map { $0.value + english.dropFirst($0.key.count) } ?? english
     }
@@ -31,14 +50,14 @@ enum AppName {
 }
 
 enum Chinese {
-    static let noteForClaude = "[The user speaks Chinese. For this request, write everything they will see or hear in Simplified Chinese: your replies, say, questions and what confirm_action describes. "
+    static let noteForClaude = "[The user speaks Chinese. For this request, use standard Mandarin and write everything they will see or hear in Simplified Chinese: your replies, say, questions and what confirm_action describes. "
         + "Names of apps and files stay as they are, and so does text they want in another language.]"
 
     // MARK: Yes, no and stop
 
-    private static let yes: Set<String> = ["是", "是的", "好", "好的", "可以", "确认", "同意", "继续", "发送", "批准"]
-    private static let no: Set<String> = ["不", "不是", "不要", "不行", "不可以", "取消", "算了", "别发"]
-    private static let stop: Set<String> = ["停", "停下", "停止", "停一下"]
+    private static let yes: Set<String> = ["是", "是的", "好", "好的", "可以", "确认", "同意", "继续", "发送", "批准", "好呀", "好啊", "好啦", "可以呀", "可以啊", "確認", "繼續", "發送"]
+    private static let no: Set<String> = ["不", "不是", "不要", "不行", "不可以", "取消", "算了", "别发", "別發"]
+    private static let stop: Set<String> = ["停", "停下", "停止", "停一下", "停手", "停一停"]
 
     static func isYes(_ text: String) -> Bool { yes.contains(bare(text)) }
     static func isNo(_ text: String) -> Bool { no.contains(bare(text)) }
@@ -46,12 +65,23 @@ enum Chinese {
     /// In 3400 tries with clicks, hisses, hums and coughs, "是" was heard 8 times and "好" once. So by voice they don't count as a yes; typed they do.
     static func canBeNoise(_ text: String) -> Bool { ["是", "好"].contains(bare(text)) }
     /// Only punctuation and spaces are left out, so with anything else in it a text is never just a yes.
+    /// "Bye" in Mandarin, perhaps with the name (its letters, or as Chinese speakers write Jarvis).
+    static func isGoodbye(_ text: String, to name: String = "jarvis") -> Bool {
+        let said = bare(text).lowercased().replacingOccurrences(of: name, with: "").replacing(#/[贾加佳家嘉賈][维威維]斯/#, with: "")
+        return goodbye.contains(said)
+    }
+    private static let goodbye: Set<String> = Set(["拜拜", "再见", "再見"].flatMap { bye in
+        ["", "好", "好的", "好啦", "谢谢", "谢谢你", "多谢", "行"].flatMap { first in ["", "啦", "了", "咯", "啊"].map { first + bye + $0 } }
+    })
+
     private static func bare(_ text: String) -> String { text.filter { !$0.isPunctuation && !$0.isWhitespace } }
 
     // MARK: Aurafall's own words on a phone
 
     static let beginnings = ["Opening ": "正在打开 ", "Claude stopped: ": "Claude 已停止："]
     static let sentences = [
+        "The alert has no number.": "这条提醒缺少编号。",
+        "Hands-free listening has been removed. Update Jarvis on your phone and press Talk.": "已移除免按键唤醒。请更新手机上的 Jarvis，然后按讲话按钮。",
         // What the Mac is doing
         "Ready": "就绪", "Your Mac is locked": "Mac 已锁定", "Thinking": "正在思考", "Working": "正在处理", "Looking": "正在查看", "Reconnecting": "正在重新连接",
         "Clicking": "正在点击", "Double-clicking": "正在双击", "Dragging": "正在拖动", "Scrolling": "正在滚动", "Typing": "正在输入", "Pressing keys": "正在按键",
@@ -108,9 +138,9 @@ enum Chinese {
         "Aurafall isn't allowed to see the screen yet. On your Mac, turn on Screen Recording for it in System Settings.": "Aurafall 还没有查看屏幕的权限。请在 Mac 的系统设置中为它打开“屏幕录制”。",
         "Somebody at your Mac ended this.": "有人在 Mac 上结束了观看。",
         "That reply is gone.": "这条回复已经不在了。",
-        ChineseSpeech.isOff: "这台 Mac 还没有开启中文识别。请在 Mac 上打开 Aurafall › Settings › Phone，开启“Understand Chinese”，或者打字。",
-        ChineseSpeech.isDownloading: "Mac 正在下载中文识别模型。请过一分钟再试，或者打字。",
-        ChineseSpeech.hasFailed: "Mac 没能下载中文识别模型。请在 Mac 上打开 Aurafall › Settings › Phone，点击“Try again”，或者打字。",
+        ChineseSpeech.mandarin.isOff: "这台 Mac 还没有开启中文识别。请在 Mac 上打开 Aurafall › Settings › Phone，开启“Understand Chinese”，或者打字。",
+        ChineseSpeech.mandarin.isDownloading: "Mac 正在下载中文识别模型。请过一分钟再试，或者打字。",
+        ChineseSpeech.mandarin.hasFailed: "Mac 没能下载中文识别模型。请在 Mac 上打开 Aurafall › Settings › Phone，点击“Try again”，或者打字。",
         ChineseSpeech.didNotWork: "Mac 没能识别这段录音。请再说一遍，或者打字。",
     ]
 }

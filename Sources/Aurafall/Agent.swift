@@ -67,6 +67,8 @@ final class Agent {
     the same time in the background. Pass on what you have found out, such as the error. Give each a complete, self-contained task, including preparation such as a new branch. Start independent jobs together in one call. \
     They can take minutes and the user hears when they finish, so reply as soon as they have started. Use agent_results with ids to wait for specific jobs and first=true for the earliest result. Call agent_results only if the user \
     asked for something more that needs the answers (compare, combine, write them somewhere), after your other work.
+    - When asked to message a Claude or Codex chat in an Orca workspace, use list_orca_chats and send_orca_chat. If multiple chats could be meant, ask which one. The send tool asks for approval and tracks the exact turn.
+    - When sending a request in the ChatGPT, Claude or DeepSeek Harness desktop app, prepare the message and obtain any required approval. Then call watch_chat_response with that app just before you send it. If sending needs another try, call it again just before that; the new try is tracked and announced as usual, so don't mention the first one. Chats on websites can't be tracked, so don't promise an alert for those. Don't report that the other app has finished while it is generating.
     - Use ask_sentient only when the user asks for Sentient (Sentient OS, sometimes heard as "sentinel").
     - The bar already shows what each action does. Use set_status (2–4 words), inside do_steps, only for a long wait or a long task.
     - Reply in plain text only: no markdown, bullets, headings, bold or code. Your final text message is \
@@ -145,7 +147,7 @@ final class Agent {
         let id = turn, target = stdin
         let first = Self.firstApp(in: text), before = glance
         glance = nil
-        let inChinese = early == nil && PhoneLink.shared.language == .zh ? Chinese.noteForClaude : nil   // a head start is always from the Mac's microphone
+        let inChinese = early == nil ? PhoneLink.shared.language.noteForClaude : nil   // a head start is always from the Mac's microphone
         let screenTask: Task<ToolResult?, Never>? = !look ? nil : early != nil || opening?.isOver != false ? before ?? Task { await Self.currentScreen() } : Task {
             // Better a picture of the app Aurafall is opening than of the one being left, if it's there soon.
             if await before?.value != nil { Tools.lastImageHash = nil }

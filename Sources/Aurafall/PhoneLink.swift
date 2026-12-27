@@ -31,6 +31,10 @@ final class PhoneLink: ObservableObject {
     /// What the phone was told last. Without `speech`, it reads the text itself.
     private var reply: (text: String, speech: String?)? { didSet { update() } }
 
+    private static let agentAlertsKey = "pendingAgentAlerts"
+    private var agentAlerts: [UUID: [AgentAlert]] = UserDefaults.app.data(forKey: PhoneLink.agentAlertsKey)
+        .flatMap { try? JSONDecoder().decode([UUID: [AgentAlert]].self, from: $0) } ?? [:]
+
     private var speeches: [(id: String, phone: UUID, sound: Task<Data?, Never>)] = []
     private var answers: [String: (at: Date, work: Task<PhoneAnswer, Never>)] = [:]
     private struct Stream { let connection: PhoneConnection, phone: UUID; var last: NSDictionary?, isStuck = false }
@@ -48,6 +52,8 @@ final class PhoneLink: ObservableObject {
     var hearChinese: ([Float]) async throws -> String = { try await ChineseSpeech.transcribe($0) }
     var chineseProblem: () async -> String? = { await ChineseSpeech.shared.problem() }
     var chineseVoice: () -> ((String) async throws -> [Float])? = { ChineseVoice.phoneReader() }
+    /// For phones that leave the language to the Mac.
+    var recognize: ([Float]) async throws -> Heard = { try await ChineseSpeech.recognize($0) }
 
     init() {
         phonesChange = phones.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
@@ -136,6 +142,7 @@ final class PhoneLink: ObservableObject {
     /// Forgets a phone, closes what it has open and ends what it had asked for.
     func remove(_ id: UUID) {
         phones.remove(id)
+        if agentAlerts.removeValue(forKey: id) != nil { agentAlertsChanged() }
         server.drop(id)
         ScreenWatch.shared.end(id)
         if origin == id { endItsWork() }
@@ -152,6 +159,7 @@ final class PhoneLink: ObservableObject {
     /// What can be asked for, and how large its body may be.
     private static let routes: [String: (method: String, limit: Int)] = [
         "/v1/pair": ("POST", 4096), "/v1/say": ("POST", Wave.maxBytes), "/v1/confirm": ("POST", 4096), "/v1/stop": ("POST", 4096), "/v1/unpair": ("POST", 4096),
+        "/v1/agent-alert/ack": ("POST", 512),
         "/v1/events": ("GET", 0), "/v1/state": ("GET", 0), "/v1/screen": ("GET", 0),
     ]
     private static let speechPath = "/v1/speech/"
@@ -184,8 +192,17 @@ final class PhoneLink: ObservableObject {
 
     /// The language a request says it is in, else the one its phone spoke last.
     private func language(of r: HTTPRequest) -> Language {
-        if let named = r.headers["x-language"] { return Language(rawValue: named.lowercased()) ?? .en }
-        return r.path == "/v1/say" ? .en : phones.language(of: phone(for: r)?.id)
+        if let named = r.headers["x-language"], !isAuto(r) { return Language.requested(named.lowercased()) ?? .en }
+        return r.path == "/v1/say" && !isAuto(r) ? .en : phones.language(of: phone(for: r)?.id)
+    }
+
+    private func isAuto(_ r: HTTPRequest) -> Bool { r.headers["x-language"]?.lowercased() == "auto" }
+
+    /// Recognize Mandarin first. Use the English recognizer if it did not find Mandarin words.
+    private func guess(_ samples: [Float]) async -> (language: Language, text: String?) {
+        guard await chineseProblem() == nil, let mandarin = try? await recognize(samples),
+              LanguageGuess.pick(mandarin: mandarin) == .zh else { return (.en, nil) }
+        return (.zh, mandarin.text)
     }
 
     private func translated(_ answer: PhoneAnswer, for r: HTTPRequest) -> PhoneAnswer {
@@ -203,6 +220,12 @@ final class PhoneLink: ObservableObject {
         case "/v1/events": await follow(on: connection, phone.id); return nil
         case "/v1/state": return .json(numbered(state(for: phone.id)))
         case "/v1/confirm": return confirm(r.body)
+        case "/v1/agent-alert/ack":
+            guard let id = (Self.object(r.body)?["id"] as? String).flatMap(UUID.init(uuidString:)) else {
+                return .error(400, "The alert has no number.")
+            }
+            acknowledgeAgentAlert(id, for: phone.id)
+            return .done
         case "/v1/stop": Session.shared.submit("stop", from: phone.id); return .done
         case "/v1/screen": return if let view = r.headers["x-live"] { await watch(view, r, on: connection, phone) } else { await screen(for: phone.id) }
         case "/v1/unpair":
@@ -238,17 +261,23 @@ final class PhoneLink: ObservableObject {
     }
 
     private func run(_ r: HTTPRequest, by phone: UUID) async -> PhoneAnswer {
-        let said: String, language = language(of: r)
+        if r.headers["x-name-ends"] != nil { return .error(410, "Hands-free listening has been removed. Update Jarvis on your phone and press Talk.") }
+        let said: String
+        var language = language(of: r)
         let stopsBefore = Session.shared.stops
         var byOwner = false   // typed words never unlock the Mac: anyone can type on a phone that isn't locked
         switch r.headers["content-type"]?.prefix(while: { $0 != ";" }).lowercased() {
         case "audio/wav":
             guard let samples = Wave.decode(r.body) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
-            if language == .zh { if let problem = await chineseProblem() { return .error(503, problem) } } else {
+            var known: String?
+            if isAuto(r) {
+                (language, known) = await guess(samples)
+            }
+            if known != nil {} else if language.isChinese { if let problem = await chineseProblem() { return .error(503, problem) } } else {
                 guard await canHear() else { return .error(503, "Your Mac is still getting ready to understand speech. Try again in a minute, or type.") }
             }
             async let who = whose(samples)
-            do { said = language == .zh ? try await hearChinese(samples) : await hear(samples) ?? "" } catch {
+            do { said = if let known { known } else if language.isChinese { try await hearChinese(samples) } else { await hear(samples) ?? "" } } catch {
                 NSLog("Aurafall phone: Chinese speech recognition failed: \(error)")
                 return .error(503, ChineseSpeech.didNotWork)
             }
@@ -259,10 +288,11 @@ final class PhoneLink: ObservableObject {
                 byOwner = await mayUnlock(samples)
                 guard session.stops == stopsBefore else { return .json(["status": "stopped", "heard": ""]) }   // said while this was being looked at
             }
-            if isWaiting, language == .zh, Chinese.canBeNoise(said) { return .json(["status": "nothing", "heard": ""]) }   // keeps waiting
+            if isWaiting, language.isChinese, Chinese.canBeNoise(said) { return .json(["status": "nothing", "heard": ""]) }   // keeps waiting
         case "application/json":
             guard let text = Self.object(r.body)?["text"] as? String, text.count <= Self.maxText else { return .error(400, "That text is missing or too long.") }
             said = text
+            if isAuto(r) { language = LanguageGuess.typed(text, last: language) }
         default: return .error(415, "Only speech or text can be sent.")
         }
         let trimmed = said.trimmingCharacters(in: .whitespacesAndNewlines), text = WakeName(AppSettings.shared.wakeName).rest(of: trimmed) ?? trimmed
@@ -270,13 +300,15 @@ final class PhoneLink: ObservableObject {
         guard phones.contains(phone) else { return .error(401, "This phone isn't paired with this Mac any more.") }   // removed meanwhile
         phones.noteLanguage(language, of: phone)
 
+        // Whoever is near a locked phone can say "Hi Jarvis", so a yes has to wait for its owner.
+        if r.headers["x-locked"] != nil, Session.shared.confirmID != nil, Self.isYes(text) { return .json(["status": "locked", "heard": text]) }
         if settlesConfirm(text, from: phone) { return .json(["status": "accepted", "heard": text]) }
         let session = Session.shared, isStop = session.asksToStop(text)
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it
         session.submit(text, from: phone, byOwner: byOwner)
         heard = text
         update()
-        return .json(["status": isStop ? "stopped" : "accepted", "heard": text])
+        return .json(["status": isStop ? "stopped" : Voice.isGoodbye(text) ? "bye" : "accepted", "heard": text])
     }
 
     /// While the Mac waits for a yes, anything but a yes is a no, and more than "no" is a new request. True if the text was only an answer.
@@ -343,7 +375,7 @@ final class PhoneLink: ObservableObject {
     func say(_ text: String?) {
         guard let phone = origin, let text = (text?.plainText).map(language.own), !text.isEmpty else { return }
         var speech: String?
-        let isChinese = Language.of(text, expecting: language) == .zh
+        let written = Language.of(text, expecting: language), isChinese = written.isChinese
         if let voice = isChinese ? chineseVoice() : voice() {
             let id = UUID().uuidString, spoken = Self.shortened(text, to: isChinese ? Self.maxSpokenChinese : Self.maxSpoken)
             speeches.append((id, phone, Task {
@@ -380,19 +412,23 @@ final class PhoneLink: ObservableObject {
     /// "Should I go ahead?" has been answered, so it is no longer what the phone should show.
     func questionIsOver() { reply = nil }
 
-    /// A background agent has finished. That can wait until the phone has its reply to what it is asking right now.
-    func tell(about job: AgentJob) {
-        guard let destination = origin else { return }
-        Task {
-            guard origin == destination else { return }
-            while !Session.shared.isFree {
-                try? await Task.sleep(for: .milliseconds(150))
-                guard origin == destination else { return }
-            }
-            guard phones.contains(destination) else { return }
-            AgentJobs.shared.show(job)
-            Speaker.shared.say(origin == nil ? nil : Session.shared.reply)
-        }
+    /// Alerts belong to the phone that started the job, independently of the current conversation.
+    func enqueue(_ alert: AgentAlert, for phone: UUID) {
+        guard phones.contains(phone) else { return }
+        agentAlerts[phone] = Array(((agentAlerts[phone] ?? []) + [alert]).suffix(24))
+        agentAlertsChanged()
+    }
+
+    private func acknowledgeAgentAlert(_ id: UUID, for phone: UUID) {
+        guard let kept = agentAlerts[phone], kept.contains(where: { $0.id == id }) else { return }
+        let remaining = kept.filter { $0.id != id }
+        agentAlerts[phone] = remaining.isEmpty ? nil : remaining
+        agentAlertsChanged()
+    }
+
+    private func agentAlertsChanged() {
+        if let data = try? JSONEncoder().encode(agentAlerts) { UserDefaults.app.set(data, forKey: Self.agentAlertsKey) }
+        update()
     }
 
     /// Long results, as from background agents, are only read out up to the end of a sentence.
@@ -415,8 +451,15 @@ final class PhoneLink: ObservableObject {
 
     /// Waits until the reply has been turned into sound, so the phone can ask for it at once.
     private func speech(_ id: String, for phone: UUID) async -> PhoneAnswer {
-        guard let sound = speeches.first(where: { $0.id == id && $0.phone == phone })?.sound, let wav = await sound.value else { return .error(404, "That reply is gone.") }
-        return PhoneAnswer(type: "audio/wav", body: wav)
+        if let queued = speeches.first(where: { $0.id == id && $0.phone == phone }), let wav = await queued.sound.value {
+            return PhoneAnswer(type: "audio/wav", body: wav)
+        }
+        if let alert = agentAlerts[phone]?.first(where: { $0.id.uuidString == id }),
+           let read = alert.language.isChinese ? chineseVoice() : voice(),
+           let samples = try? await read(alert.text) {
+            return PhoneAnswer(type: "audio/wav", body: Wave.encode(samples, rate: Self.speechRate))
+        }
+        return .error(404, "That reply is gone.")
     }
 
     // MARK: State
@@ -437,7 +480,12 @@ final class PhoneLink: ObservableObject {
         if !isMine, question != nil || waiting != nil { label = "Waiting for an answer at the Mac" }
         let own = phones.language(of: phone), shown = question ?? waiting?["what"] as? String ?? text.map(own.own)
         func mine(_ value: Any?) -> Any { isMine ? value ?? NSNull() : NSNull() }
-        return ["phase": phase, "label": own.own(label), "lang": mine(shown.map { Language.of($0, expecting: own).rawValue }), "heard": mine(heard), "reply": mine(text.map(own.own)), "question": mine(question), "confirm": mine(waiting), "speech": mine(reply?.speech), "away": Away.shared.isOn]
+        var state: [String: Any] = ["phase": phase, "label": own.own(label), "lang": mine(shown.map { Language.of($0, expecting: own).rawValue }), "heard": mine(heard), "reply": mine(text.map(own.own)), "question": mine(question), "confirm": mine(waiting), "speech": mine(reply?.speech), "away": Away.shared.isOn, "auto": true]
+        if let alerts = agentAlerts[phone], !alerts.isEmpty {
+            state["agentAlerts"] = alerts.map(\.json)
+            state["agentAlertsReady"] = session.canAnnounceAgentAlert
+        }
+        return state
     }
 
     private func numbered(_ state: [String: Any]) -> [String: Any] {

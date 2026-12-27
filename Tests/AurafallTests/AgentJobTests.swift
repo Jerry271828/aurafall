@@ -168,3 +168,65 @@ func e2eAgentsCodeAndChatTogether() async throws {
     #expect(AppControl.next(after: 5, in: [window(5, "A")]) == nil)
     #expect(AppControl.describe(windows) == "Windows here, front to back: Chrome: \"A\". Minimized or on other Spaces: Chrome: \"B\".")
 }
+
+@Test func theAgentAlertDescribesTheTaskAndOmitsItsOutput() {
+    let job = AgentJob(id: 1, kind: .codex, task: "Detailed input", folder: nil, state: .done, result: "Verbose result", title: "Run the tests")
+    #expect(AgentAlert(job: job).text == "Codex finished the task “Run the tests”.")
+    let failed = AgentJob(id: 2, kind: .claude, task: "检查应用\nLong instructions", folder: nil, state: .failed, result: "Private output", language: .zh)
+    #expect(AgentAlert(job: failed).text == "Claude 未能完成任务“检查应用”。")
+}
+
+extension SharedAgentTests {
+    @MainActor @Test func completedJobsReachOnlyTheStartingPhoneWithoutReplacingTheReply() async throws {
+        let scene = try await PhoneScene(voice: true), link = scene.link, jobs = AgentJobs()
+        let stub = try makeClaude("input=$(cat); case \"$input\" in fail) exit 1 ;; esac; printf 'agent output'")
+        let path = scene.settings.claudePath
+        defer {
+            scene.settings.claudePath = path
+            scene.end()
+            try? FileManager.default.removeItem(at: stub)
+        }
+        scene.settings.claudePath = stub.path
+        let owner = try scene.pair("Starting phone"), other = try scene.pair("Other phone")
+        let requests = try [
+            AgentJobs.validated(["task": "pass", "title": "Check the tests"]),
+            AgentJobs.validated(["task": "fail", "title": "Check the build"]),
+        ]
+        _ = try jobs.start(requests, requestedBy: owner.id, language: .en)
+        link.origin = other.id
+        scene.session.reply = "Keep the current reply"
+        scene.session.phase = .acting("Switching windows")
+        #expect(await AppControl.waitUntil(3) { jobs.running.isEmpty })
+        #expect(link.state(for: owner.id)["agentAlerts"] == nil)
+        jobs.checkCompletions()
+        jobs.checkCompletions()
+
+        func alerts(_ token: String) async throws -> [[String: String]] {
+            let reply = try await scene.ask("GET", "/v1/state", token)
+            return reply.json["agentAlerts"] as? [[String: String]] ?? []
+        }
+        let pending = try await alerts(owner.token)
+        #expect(pending.count == 2)
+        let spoken = pending.compactMap { $0["text"] }
+        #expect(spoken.contains("Claude finished the task “Check the tests”."))
+        #expect(spoken.contains("Claude couldn't finish the task “Check the build”."))
+        #expect(scene.session.reply == "Keep the current reply")
+        #expect(scene.session.phase == .acting("Switching windows"))
+        #expect(link.state(for: owner.id)["agentAlertsReady"] as? Bool == false)
+        #expect(try await alerts(other.token).isEmpty)
+        scene.session.phase = .idle
+        #expect(link.state(for: owner.id)["agentAlertsReady"] as? Bool == true)
+        let id = try #require(pending.first?["id"])
+        #expect(try await scene.ask("GET", "/v1/speech/\(id)", other.token).status == 404)
+        #expect(try await scene.ask("GET", "/v1/speech/\(id)", owner.token).status == 200)
+
+        let ack = try JSONEncoder().encode(["id": id])
+        #expect(try await scene.ask("POST", "/v1/agent-alert/ack", other.token, [:], ack).status == 204)
+        #expect(try await alerts(owner.token).count == 2)
+        for _ in 0..<2 {
+            #expect(try await scene.ask("POST", "/v1/agent-alert/ack", owner.token, [:], ack).status == 204)
+        }
+        #expect(try await alerts(owner.token).count == 1)
+        #expect(try await scene.ask("GET", "/v1/speech/\(id)", owner.token).status == 404)
+    }
+}
