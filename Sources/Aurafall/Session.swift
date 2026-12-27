@@ -32,10 +32,15 @@ final class Session: ObservableObject {
     @Published private(set) var replyIsRead = false
     @Published var confirmRemaining: Double = 0
     private(set) var confirmLimit: Double = 0, confirmNeedsYes = false, confirmID: UUID?
-    @Published var micOn = false
+    @Published var micOn = false { didSet { if micOn != oldValue { chime() } } }
     @Published var startedEarly = false             // Claude has a head start, but the user may still be talking
     @Published var hoveredOverlayItem: UUID?        // the text box showing its × button
     var isPointerOnBar = false
+
+    private func chime() {
+        guard AppSettings.shared.listeningSounds, BarController.isInApp else { return }   // nobody wants to hear the tests
+        Task { [micOn] in await Chime.shared.play(isListening: micOn) }
+    }
 
     private var askContinuation: CheckedContinuation<String, Never>?
     private var confirmContinuation: CheckedContinuation<Bool, Never>?
