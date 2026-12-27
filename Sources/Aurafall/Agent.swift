@@ -528,7 +528,7 @@ final class Agent {
         let mcpJSON = String(data: try JSONSerialization.data(withJSONObject: mcp), encoding: .utf8) ?? "{}"
         let guest = Tools.standIn != nil && MCPServer.shared.guestTools != nil
         var prompt = guest ? """
-        You are Aurafall. Use screenshot pixels. Act on the supplied frame immediately.
+        You are \(AppName.current). Use screenshot pixels. Act on the supplied frame immediately.
         Each action returns a new frame. Batch only predictable steps with do_steps.
         Recheck the result and stop. Retain needed values across views. Ask before unsafe actions.
         """ : AppName.put(in: Self.systemPrompt)

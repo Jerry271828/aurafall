@@ -78,3 +78,31 @@ On macOS, version 2 translates Linux Ctrl+Left and Ctrl+Right to Option for word
 .build/benchmark/osworld/.venv/bin/python scripts/localbench/replay.py build/test-comparison
 python3 scripts/localbench/report.py build/test-comparison
 ```
+
+### First 100-task comparison
+
+The first 100-case run used the compact simulator prompt and 11 guest tools for Aurafall with the Sonnet alias. The installed Mac app uses its regular system prompt and all tools. The shorter configuration removes instructions about capabilities that do not exist inside the simulated guest. Use `--agents aurafall:sonnet aurafall-full:sonnet` to compare the two prompts and catalogs in the same simulator. Both stay inside the guest. The regular OSWorld bridge retains the full configuration by default.
+
+These measurements used the benchmark changes in `ef4393e` based on `270e96a` before merging later voice changes. One trial per setup and task, seed 17, 10 steps, Chromium 159.0.8154.6. Interrupted trials without results were resumed. Comparison uses the original keyboard mapping throughout.
+
+| Setup | Correct | Median seconds | Total seconds | Reported tokens |
+|---|---:|---:|---:|---:|
+| Claude Sonnet 5.6 CLI planner | 100 | 4.12 | 489.62 | 482,773 |
+| Claude Opus 5.6 CLI planner | 100 | 4.64 | 548.15 | 480,352 |
+| Aurafall with Sonnet, compact guest | 97 | 5.28 | 628.29 | 2,438,787 |
+| GPT-6.3 Astra via Codex | 97 | 8.91 | 980.14 | 3,170,766 |
+
+The same three edits failed for both Aurafall and GPT. Chromium on macOS selected a full line instead of a word. Replaying the six affected traces with corrected key handling recovered all six. A fresh live run of all ten document tasks with the corrected adapter scored 10/10 for both. These results do not replace the first live scores. Gemini Helium and Hydrogen each completed just one full inventory trial. A separate single-request file choice succeeded for Helium and failed for Hydrogen. Neither sample is large enough to rank.
+
+Across the original eight pilot tasks, the compact guest run passed 8/8 in 49.67 seconds versus 56.05 previously. Median time increased from 5.84 to 6.11 seconds. The seven tasks reporting tokens in both runs used 158,939 versus 263,405 tokens. The earlier reference used a different prompt and did not support queued plans. The eight-case result cannot be extrapolated to the full suite. Model aliases, cache state, client startup and concurrent host activity can affect the comparison.
+
+### Compact prompt against the app's regular prompt
+
+After merging `main` at `0f4eedd`, both configurations ran the eight pilot tasks once in the same simulator with the corrected keyboard mapping (seed 17, 10 steps, Sonnet alias).
+
+| Aurafall configuration | Correct | Median seconds | Total seconds | Steps | Reported tokens |
+|---|---:|---:|---:|---:|---:|
+| Compact prompt, 11 tools | 8/8 | 5.35 | 48.32 | 33 | 212,356 |
+| Regular app prompt, all tools | 8/8 | 5.20 | 49.36 | 35 | 398,147 |
+
+The compact configuration reported 47% fewer tokens. Accuracy matched and the time difference is within what one trial can show. This does not make the 100-task score a score for the regular configuration, which has only run these eight tasks.

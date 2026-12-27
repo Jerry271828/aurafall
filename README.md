@@ -20,7 +20,7 @@
 
 **Built with** Swift · SwiftUI · Claude Code · FluidAudio (Kokoro, Cohere Transcribe) · Kotlin (Android app)
 
-[iOS companion](iOS/README.md) · [Android companion](Android/Jarvis/README.md) · [Mobile release checks](docs/mobile-release.md) · [Performance tests](docs/skydive-comparison.md) · [Local Mac benchmark](docs/localbench.md) · [OSWorld setup](docs/osworld.md)
+[iOS companion](iOS/README.md) · [Android companion](Android/Jarvis/README.md) · [Mobile release checks](docs/mobile-release.md) · [Performance tests](docs/skydive-comparison.md) · [Local benchmark with a compact simulator prompt and 11 tools](docs/localbench.md) · [OSWorld setup](docs/osworld.md)
 
 ## Install
 

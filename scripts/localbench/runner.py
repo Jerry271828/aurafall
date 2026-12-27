@@ -151,8 +151,17 @@ def agent_for(name):
         from planner import Planner
 
         return Planner(vendor, model)
-    if vendor == "aurafall" and model in ("sonnet", "opus"):
-        return Aurafall(model)
+    if vendor in ("aurafall", "aurafall-full") and model in ("sonnet", "opus"):
+        mode = "1" if vendor == "aurafall" else "0"
+        return Aurafall(
+            model,
+            [
+                "env",
+                "AURAFALL_COMPACT_GUEST=" + mode,
+                sys.executable,
+                str(HERE.parent / "osworld" / "bridge.py"),
+            ],
+        )
     if vendor in ("anthropic", "openai") and model:
         return Reference(vendor, model)
     if vendor in ("claude", "claude-notes") and model:

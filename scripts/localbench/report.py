@@ -74,6 +74,9 @@ def render(folder):
     changed = [
         (r["agent"], r["task"]) for r in replays if r["replay_1"] != r["replay_2"]
     ]
+    guest_note = ""
+    if any(a.startswith("aurafall:") for a in agents):
+        guest_note = "<p><strong>Simulator configuration</strong> · aurafall:sonnet and aurafall:opus use a short guest prompt and 11 tools. The installed Mac app uses a longer prompt and the full tool catalog. The optional aurafall-full runner keeps that prompt and catalog, with actions still confined to the simulator.</p>"
     warning = ""
     if changed:
         warning = (
@@ -129,7 +132,7 @@ def render(folder):
     <title>Aurafall local benchmark</title><style>{style}</style><header>AURAFALL &nbsp; / &nbsp; LOCAL BENCHMARK</header>
     <h1>Desktop task comparison</h1>
     <p>Seed {config['seed']} · {config['steps']} steps per task · Chromium {escape(config['browser'])} · One trial per agent per task</p>
-    <article>{''.join(cards)}</article>
+    {guest_note}<article>{''.join(cards)}</article>
     <p>Token totals cover the {len(paired)} of {len(tasks)} tasks where every agent reported usage. A task can pass at the step limit if the final state is correct.</p>
     {warning}<h2>By task family</h2>
     <div><table><thead><tr><th>Family</th>{header}</tr></thead><tbody>{''.join(groups)}</tbody></table></div>
