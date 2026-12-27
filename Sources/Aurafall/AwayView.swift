@@ -207,7 +207,7 @@ private struct AwayChip: ViewModifier {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 8).padding(.vertical, 3)
-            .frame(maxWidth: 290)
+            .frame(maxWidth: BarController.width)
             .glassEffect(.regular, in: .rect(cornerRadius: 12))
     }
 }
