@@ -107,14 +107,18 @@ final class Tailscale {
         p.arguments = arguments
         p.environment = Agent.cliEnvironment.merging(["TAILSCALE_BE_CLI": "1"]) { $1 }   // the app itself is the tool, and would open its window otherwise
         p.standardInput = FileHandle.nullDevice; p.standardOutput = out; p.standardError = err
+        let lock = NSLock()
         var printed = Data(), problems = Data()
-        Agent.follow(out) { printed.append($0) }
-        Agent.follow(err) { problems.append($0) }
+        Agent.follow(out) { data in lock.withLock { printed.append(data) } }
+        Agent.follow(err) { data in lock.withLock { problems.append(data) } }
         do { try p.run() } catch { return Output(status: -1, out: "", err: error.localizedDescription) }
-        await AppControl.waitUntil(patience) { !p.isRunning || (arguments.first == "serve" && page(in: String(decoding: printed, as: UTF8.self)) != nil) }
+        await AppControl.waitUntil(patience) {
+            !p.isRunning || (arguments.first == "serve" && page(in: lock.withLock { String(decoding: printed, as: UTF8.self) }) != nil)
+        }
         let isWaiting = p.isRunning
         if isWaiting { p.terminate() }
         await AppControl.waitUntil(1) { out.fileHandleForReading.readabilityHandler == nil && err.fileHandleForReading.readabilityHandler == nil }   // the rest of what it printed
-        return Output(status: isWaiting ? nil : p.terminationStatus, out: String(decoding: printed, as: UTF8.self), err: String(decoding: problems, as: UTF8.self))
+        let (outText, errText) = lock.withLock { (String(decoding: printed, as: UTF8.self), String(decoding: problems, as: UTF8.self)) }
+        return Output(status: isWaiting ? nil : p.terminationStatus, out: outText, err: errText)
     }
 }

@@ -1,0 +1,106 @@
+[
+  {
+    "metadataOutputVersion" : "3.0",
+    "storagePrecision" : "Mixed (Float32, Int8)",
+    "outputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 257 × 376)",
+        "shortDescription" : "",
+        "shape" : "[257, 376]",
+        "name" : "spectrum",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 32 × 2 × 64 × 298)",
+        "shortDescription" : "",
+        "shape" : "[32, 2, 64, 298]",
+        "name" : "keys",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 32 × 2 × 298 × 64)",
+        "shortDescription" : "",
+        "shape" : "[32, 2, 298, 64]",
+        "name" : "values",
+        "type" : "MultiArray"
+      }
+    ],
+    "modelParameters" : [
+
+    ],
+    "specificationVersion" : 9,
+    "mlProgramOperationTypeHistogram" : {
+      "Ios18.expandDims" : 5,
+      "Ios18.mul" : 5,
+      "Ios18.constexprBlockwiseShiftScale" : 42,
+      "Ios18.matmul" : 1,
+      "Ios18.batchNorm" : 28,
+      "Ios16.reduceMean" : 5,
+      "Ios18.realDiv" : 1,
+      "Ios18.sigmoid" : 3,
+      "Split" : 3,
+      "Tile" : 1,
+      "Ios18.add" : 24,
+      "Ios18.reshape" : 2,
+      "Pad" : 1,
+      "Ios18.maximum" : 1,
+      "Ios18.linear" : 10,
+      "Ios18.conv" : 30,
+      "Ios18.clip" : 1,
+      "Ios18.sub" : 3,
+      "Ios18.concat" : 4,
+      "Ios18.log" : 1,
+      "Ios18.pow" : 4,
+      "Ios18.sqrt" : 1,
+      "Ios18.transpose" : 4,
+      "Ios18.relu" : 31,
+      "Ios18.sliceByIndex" : 9,
+      "Ios16.reduceL2Norm" : 1
+    },
+    "computePrecision" : "Mixed (Float32, Int32)",
+    "isUpdatable" : "0",
+    "stateSchema" : [
+
+    ],
+    "availability" : {
+      "macOS" : "15.0",
+      "tvOS" : "18.0",
+      "visionOS" : "2.0",
+      "watchOS" : "11.0",
+      "iOS" : "18.0",
+      "macCatalyst" : "18.0"
+    },
+    "modelType" : {
+      "name" : "MLModelType_mlProgram"
+    },
+    "userDefinedMetadata" : {
+      "com.github.apple.coremltools.conversion_date" : "2026-12-26",
+      "com.github.apple.coremltools.source" : "torch==2.7.1",
+      "com.github.apple.coremltools.version" : "9.0",
+      "com.github.apple.coremltools.source_dialect" : "TorchScript"
+    },
+    "inputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 48000)",
+        "shortDescription" : "",
+        "shape" : "[1, 48000]",
+        "name" : "sample",
+        "type" : "MultiArray"
+      }
+    ],
+    "generatedClassName" : "enroll_int8",
+    "method" : "predict"
+  }
+]

@@ -90,6 +90,8 @@ final class PhoneServer {
     var deadlines = Deadlines()   // tests are less patient
     private(set) var port: UInt16 = 0
     private var listener: NWListener?
+    private var starting: NWListener?
+    private var ready: CheckedContinuation<Void, Error>?
     private var connections: [PhoneConnection] = []
 
     /// Called before any of the body is read. Returns a refusal, or how large the body may be.
@@ -101,31 +103,49 @@ final class PhoneServer {
     var connectionCount: Int { connections.count }
 
     func start(port wanted: UInt16) async throws {
+        stop()
         let options = NWProtocolTCP.Options()
         options.noDelay = true
         let params = NWParameters(tls: nil, tcp: options)
         params.allowLocalEndpointReuse = true   // or a restarted Aurafall would have to wait for its old connections to expire
         params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: wanted) ?? .any)
         let listener = try NWListener(using: params)
-        listener.newConnectionHandler = { conn in MainActor.assumeIsolated { self.accept(conn) } }
-        let failure: NWError? = await withCheckedContinuation { c in
-            var isDecided = false   // only touched on the main queue
-            listener.stateUpdateHandler = { state in
-                guard !isDecided else { return }
-                switch state {
-                case .ready: isDecided = true; c.resume(returning: nil)
-                case .failed(let error), .waiting(let error): isDecided = true; c.resume(returning: error)
-                default: break
+        starting = listener
+        listener.newConnectionHandler = { [weak self, weak listener] conn in
+            MainActor.assumeIsolated {
+                guard let self, let listener, self.listener === listener else { return conn.cancel() }
+                self.accept(conn)
+            }
+        }
+        try await withCheckedThrowingContinuation { continuation in
+            ready = continuation
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                MainActor.assumeIsolated {
+                    guard let self, let listener, self.starting === listener, let ready = self.ready else { return }
+                    switch state {
+                    case .ready: ready.resume()
+                    case .failed(let error), .waiting(let error):
+                        self.starting = nil
+                        listener.cancel()
+                        ready.resume(throwing: error)
+                    default: return
+                    }
+                    self.ready = nil
                 }
             }
             listener.start(queue: .main)
         }
-        if let failure { listener.cancel(); throw failure }
+        guard starting === listener else { throw CancellationError() }
+        starting = nil
         self.listener = listener
         port = listener.port?.rawValue ?? wanted
     }
 
     func stop() {
+        starting?.cancel()
+        starting = nil
+        ready?.resume(throwing: CancellationError())
+        ready = nil
         listener?.cancel()
         listener = nil
         connections.forEach { $0.close() }

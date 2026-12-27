@@ -29,3 +29,31 @@ import Testing
         #expect(URL(string: preset.keyPage)?.scheme == "https")
     }
 }
+
+@Test func serviceKeysAreScopedToTheEndpoint() throws {
+    let addresses = ["http://localhost:8080/a", "http://localhost:8081/a", "http://localhost:8080/b", "https://localhost:8080/a"]
+    let accounts = try addresses.map { address in try #require(Service(address: address, model: "m")).keyAccount }
+    #expect(Set(accounts).count == addresses.count)
+    let preset = try #require(Provider.deepseek.preset)
+    #expect(Service(address: preset.address, model: "m")?.keyAccount == "api.deepseek.com")
+    #expect(Service(address: preset.address + "/other", model: "m")?.keyAccount != "api.deepseek.com")
+    #expect(Service(address: "http://[::1]:11434", model: "m")?.isLocal == true)
+    for address in ["https://user:pass@example.org", "https://example.org/?key=x", "https://example.org/#fragment"] {
+        #expect(Service(address: address, model: "m") == nil)
+    }
+}
+
+@MainActor @Test func legacyServiceKeysMoveOnlyToTheChosenAddress() throws {
+    let host = UUID().uuidString.lowercased() + ".invalid"
+    let first = try #require(Service(address: "https://\(host)/one", model: "m"))
+    let second = try #require(Service(address: "https://\(host)/two", model: "m"))
+    let old = try #require(first.legacyKey)
+    defer { try? old.save(""); try? first.save(key: ""); try? second.save(key: "") }
+    try old.save("legacy")
+    #expect(!first.hasKey && !second.hasKey)
+    try second.save(key: "existing")
+    #expect(throws: (any Error).self) { try old.move(to: second.keyAccount) }
+    #expect(old.exists && second.key == "existing")
+    try old.move(to: first.keyAccount)
+    #expect(!old.exists && first.key == "legacy" && second.key == "existing")
+}

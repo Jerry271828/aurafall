@@ -131,7 +131,7 @@ func e2eAgentsCodeAndChatTogether() async throws {
     ]
     for (text, want) in expected { #expect(route(text) == want, "\(text)") }
     let inputs: [(String, QuickRoute)] = [
-        ("zoom in", .press("cmd+=", done: "Zoomed in.")), ("Undo that.", .press("cmd+z", done: "Undid that.")),
+        ("zoom in", .press("cmd+=", done: "Zoomed in.")), ("Undo that.", .press("cmd+z", done: "Undid that.")), ("Undo that,", .press("cmd+z", done: "Undid that.")),
         ("Press Command Shift T", .press("command+shift+t", done: "Pressed command+shift+t.")), ("hit enter", .press("enter", done: "Pressed enter.")),
         ("press cmd+l please", .press("cmd+l", done: "Pressed cmd+l.")), ("double click", .clickHere(.left, count: 2)),
         ("Right-click here.", .clickHere(.right, count: 1)), ("click", .clickHere(.left, count: 1)),
@@ -152,9 +152,9 @@ func e2eAgentsCodeAndChatTogether() async throws {
 }
 
 @MainActor @Test func pausesFitTheSentence() {
-    #expect(Voice.pause(after: "Go to Chrome", instant: true) < 0.5)
-    #expect(Voice.pause(after: "summarize this page.", instant: false) == 0.7)
-    for text in ["ask ChatGPT what this means", "tell Claude Code yes", "tell Claude yes", "message Maya that I'm late", "open Notes", "undo that"] { #expect(Voice.pause(after: text, instant: false) == 0.7, "\(text)") }
+    #expect(Voice.pause(after: "Go to Chrome", instant: true) < 0.5 && Voice.pause(after: "Go to Chrome,", instant: true) > 1)
+    #expect(Voice.pause(after: "summarize this page.", instant: false) == 1.1)
+    for text in ["ask ChatGPT what this means", "tell Claude Code yes", "tell Claude yes", "message Maya that I'm late", "open Notes", "undo that"] { #expect(Voice.pause(after: text, instant: false) == 1.1, "\(text)") }
     for text in ["or other window for um", "open Notes and", "write an email to...", "Ask ChatGPT.", "Okay, tell Claude Code", "Tell Claude Code 2.", "Tell Claude Cog too.", "Open Cursor and ask Claude", "Commit it with the message", "Make a branch called"] { #expect(Voice.pause(after: text, instant: false) > 1.5) }
 }
 
@@ -187,7 +187,7 @@ extension SharedAgentTests {
             try? FileManager.default.removeItem(at: stub)
         }
         scene.settings.claudePath = stub.path
-        let owner = try scene.pair("Starting phone"), other = try scene.pair("Other phone")
+        let owner = try scene.pair("Starting phone", platform: "android"), other = try scene.pair("Other phone", platform: "android")
         let requests = try [
             AgentJobs.validated(["task": "pass", "title": "Check the tests"]),
             AgentJobs.validated(["task": "fail", "title": "Check the build"]),
@@ -229,4 +229,52 @@ extension SharedAgentTests {
         #expect(try await alerts(owner.token).count == 1)
         #expect(try await scene.ask("GET", "/v1/speech/\(id)", owner.token).status == 404)
     }
+
+    @MainActor @Test func aFinishedJobIsNewsEverywhere() async throws {
+        let scene = try await PhoneScene(voice: true), link = scene.link, session = scene.session
+        defer { scene.end() }
+        Away.isUserGone = { false }
+        let phone = try scene.pair(platform: "ios"), alert = AgentAlert(agent: "Codex", place: .background, title: "Run the tests", language: .en, outcome: .finished)
+        // The iPhone and web apps don't know alerts, so it comes as a reply, after the one that is under way.
+        #expect(try await scene.say("make a haiku", phone.token).status == 200)
+        link.enqueue(alert, for: phone.id)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(link.state(for: phone.id)["reply"] is NSNull && link.state(for: phone.id)["agentAlerts"] == nil)
+        scene.claudeReplies("Here it is.")
+        #expect(link.state(for: phone.id)["reply"] as? String == "Here it is.")
+        #expect(await AppControl.waitUntil(4) { link.state(for: phone.id)["reply"] as? String == alert.text })
+        #expect(link.state(for: phone.id)["speech"] is String)
+        // They have gone on at the Mac: it is told there, in the bar if replies aren't spoken.
+        link.origin = nil
+        session.reply = nil
+        link.enqueue(alert, for: phone.id)
+        try await Task.sleep(for: .milliseconds(100))
+        AgentJobs.shared.checkCompletions()
+        #expect(session.reply == alert.text)
+    }
+}
+
+@Test func agentDrainsOutputBeforeTheChildReadsItsPrompt() async throws {
+    let process = Process(), input = Pipe(), output = Pipe(), errors = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", "head -c 262144 /dev/zero >&2 && cat"]
+    (process.standardInput, process.standardOutput, process.standardError) = (input, output, errors)
+    try process.run()
+    let limit = Task { try await Task.sleep(for: .seconds(5)); if process.isRunning { process.terminate() } }
+    defer { limit.cancel() }
+    let prompt = String(repeating: "x", count: 262144)
+    let (reply, detail) = await AgentJobs.collect(process, Data(prompt.utf8), input, output, errors)
+    #expect(reply == prompt && detail.utf8.count == 262144)
+}
+
+/// It stops before it has read its task. The app must live on and show what it printed.
+@Test func anAgentThatStopsAtOnceSaysWhy() async throws {
+    signal(SIGPIPE, SIG_IGN)   // as the app does when it starts
+    let process = Process(), input = Pipe(), output = Pipe(), errors = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", "echo Not signed in >&2; exit 1"]
+    (process.standardInput, process.standardOutput, process.standardError) = (input, output, errors)
+    try process.run()
+    let (reply, detail) = await AgentJobs.collect(process, Data(count: 262_144), input, output, errors)
+    #expect(reply.isEmpty && detail == "Not signed in\n" && process.terminationStatus == 1)
 }

@@ -23,14 +23,14 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         guard AppSettings.shared.speakReplies, !Away.isUserGone(), let text = text?.plainText, !text.isEmpty else { return }
         if Session.shared.micOn, !Session.shared.input.isEmpty { return }   // never talk over the user
         stop()
-        // shortcut: the mic is deaf while Aurafall talks, so "stop" can't be said over it. Listening anyway finds it at most 7 times in 12; that needs echo cancellation.
-        Voice.shared.setMuted(true)
         let spoken = language ?? Language.of(text)
         guard spoken == .en, let voice = NaturalVoice.id(chosen: AppSettings.shared.voiceID), NaturalVoice.shared.state == .ready else { return speakWithMacVoice(text, language: spoken) }
+        Voice.shared.setMuted(true, saying: text)
         playback = Task {
             do {
                 try await NaturalVoice.shared.play(text, voice: voice)
                 try await Task.sleep(for: Self.echoTail)
+                await Voice.shared.heardOut()
             } catch {
                 guard !Task.isCancelled else { return }
                 NSLog("Aurafall voice: Kokoro failed, using the Mac's voice: \(error)")
@@ -44,6 +44,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     private func speakWithMacVoice(_ text: String, language: Language) {
+        Voice.shared.setMuted(true)   // shortcut: its sound isn't known here, so it can't be talked over. Play it through `NaturalVoice` if people use these voices.
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = (language.isChinese ? ChineseVoice.macVoice : nil) ?? Self.voice(chosen: AppSettings.shared.voiceID)   // an English voice can't read Chinese
         current = utterance

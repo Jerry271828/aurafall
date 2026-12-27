@@ -90,6 +90,7 @@ struct ServiceSettings: View {
     @EnvironmentObject var settings: AppSettings
     @State private var key = ""
     @State private var hasKey = false
+    @State private var canMoveKey = false
     @State private var problem: String?
 
     var body: some View {
@@ -102,11 +103,21 @@ struct ServiceSettings: View {
             TextField("Address", text: $settings.serviceAddress, prompt: Text(verbatim: "http://localhost:11434"))
                 .onChange(of: settings.serviceAddress) { refresh() }
             TextField("Model", text: $settings.serviceModel, prompt: Text(verbatim: "qwen3.5"))
+                .onChange(of: settings.serviceModel) { checkKeys() }
         }
         if settings.provider != .claude {
             HStack {
                 SecureField("API key", text: $key, prompt: Text(hasKey ? "Saved" : settings.service?.isLocal == true ? "Not needed" : "Paste it here")).onSubmit(save)
-                Button(key.isEmpty && hasKey ? "Remove" : "Save", action: save).disabled(settings.service == nil || key.isEmpty && !hasKey)
+                Button(key.isEmpty && hasKey ? "Remove" : "Save", action: save).disabled(!canSave)
+            }
+            if canMoveKey, key.isEmpty, let service = settings.service, let legacy = service.legacyKey {
+                Text("An older key was saved for \(legacy.account). Move it only if it belongs to \(service.url.absoluteString).").font(.caption)
+                Button("Move saved key to this address") {
+                    do {
+                        try legacy.move(to: service.keyAccount)
+                        keyChanged()
+                    } catch { showKeyError(error) }
+                }
             }
             if let page = settings.provider.preset.flatMap({ URL(string: $0.keyPage) }) { Link("Get a key", destination: page).font(.caption) }
             Text(problem ?? note).font(.caption).foregroundStyle(problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
@@ -114,21 +125,39 @@ struct ServiceSettings: View {
     }
 
     private var note: String {
-        guard let service = settings.service else { return "Needs a model that can see pictures, and an address that takes the same requests as Anthropic: https, or http on this Mac." }
+        guard let service = settings.service else { return "Needs a model that can see pictures, and an Anthropic-compatible HTTPS base URL without credentials, query or fragment. HTTP works on this Mac." }
         if service.isLocal { return "Pictures of your screen go to \(service.model) on this Mac." }
         return "Pictures of your screen and what you ask go to \(service.url.host() ?? ""), and they bill you, not Claude. The key is kept in your Keychain."
     }
 
-    private func refresh() { (key, problem, hasKey) = ("", nil, settings.service?.key != nil) }
+    private func checkKeys() {
+        hasKey = settings.service?.hasKey ?? false
+        canMoveKey = !hasKey && settings.service?.legacyKey?.exists == true
+    }
+
+    private func refresh() { (key, problem) = ("", nil); checkKeys() }
+
+    private func keyChanged() {
+        refresh()
+        Agent.shared.interrupt()
+        Agent.shared.prewarm()
+    }
+
+    private func showKeyError(_ error: Error) {
+        problem = "Couldn't save the key: \((error as? ToolError)?.message ?? error.localizedDescription)"
+    }
+
+    private var canSave: Bool {
+        guard settings.service != nil else { return false }
+        return key.isEmpty ? hasKey : !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     private func save() {
-        guard let service = settings.service, !key.isEmpty || hasKey else { return }
+        guard canSave, let service = settings.service else { return }
         do {
             try service.save(key: key)
-            refresh()
-            Agent.shared.interrupt()   // it still has the old key
-            Agent.shared.prewarm()
-        } catch { problem = "Couldn't save the key: \((error as? ToolError)?.message ?? error.localizedDescription)" }
+            keyChanged()
+        } catch { showKeyError(error) }
     }
 }
 

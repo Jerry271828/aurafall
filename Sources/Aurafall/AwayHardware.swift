@@ -224,8 +224,8 @@ final class AwaySenses {
         stop()
         self.tell = tell
         let me = Unmanaged.passUnretained(self).toOpaque()   // `Away.shared` keeps this object for as long as the app runs
-        guard listenToLid(me) else { return "Couldn't watch the lid, so this isn't safe here." }
-        guard let power = IOPSNotificationCreateRunLoopSource({ AwaySenses.from($0).tell?(.power) }, me)?.takeRetainedValue() else { return "Couldn't watch the charger, so this isn't safe here." }
+        guard listenToLid(me) else { stop(); return "Couldn't watch the lid, so this isn't safe here." }
+        guard let power = IOPSNotificationCreateRunLoopSource({ AwaySenses.from($0).tell?(.power) }, me)?.takeRetainedValue() else { stop(); return "Couldn't watch the charger, so this isn't safe here." }
         add(power)
         let workspace = NSWorkspace.shared.notificationCenter
         observe(NotificationCenter.default, NSApplication.didChangeScreenParametersNotification, .displays)
@@ -233,7 +233,7 @@ final class AwaySenses {
         observe(workspace, NSWorkspace.willSleepNotification, .slept)
         observe(workspace, NSWorkspace.didWakeNotification, .slept)
         if attention == .little { return nil }
-        guard attention == .time || listenToTouches(me) else { return "Couldn't watch for touches. Allow \(AppName.current) under Accessibility in System Settings, then try again." }
+        guard attention == .time || listenToTouches(me) else { stop(); return "Couldn't watch for touches. Allow \(AppName.current) under Accessibility in System Settings, then try again." }
         let timer = Timer(timeInterval: Self.tickEvery, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tell?(.tick) } }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer

@@ -14,6 +14,7 @@ final class SpeechDetector {
     private static let step = 512, overlap = 64, enough: Float = 0.3
 
     private var sound = [Float](repeating: 0, count: overlap)   // what it hasn't heard yet, and the bit before that
+    private var readOffset = 0
     private var memory = (hidden: MLShapedArray<Float>(repeating: 0, shape: [1, 128]), cell: MLShapedArray<Float>(repeating: 0, shape: [1, 128]))
     private(set) var hearsVoice = false
 
@@ -26,14 +27,24 @@ final class SpeechDetector {
         guard let model = Self.model else { return false }
         sound += samples
         var heard = false
-        while sound.count >= Self.overlap + Self.step {
-            let next = MLShapedArray(scalars: sound.prefix(Self.overlap + Self.step), shape: [1, Self.overlap + Self.step])
-            sound.removeFirst(Self.step)
-            guard let result = try? model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["audio_input": MLMultiArray(next), "hidden_state": MLMultiArray(memory.hidden), "cell_state": MLMultiArray(memory.cell)])),
-                  let voice = result.featureValue(for: "vad_output")?.multiArrayValue, let hidden = result.featureValue(for: "new_hidden_state")?.multiArrayValue, let cell = result.featureValue(for: "new_cell_state")?.multiArrayValue else { return heard }
-            memory = (MLShapedArray(converting: hidden), MLShapedArray(converting: cell))
-            hearsVoice = voice[0].floatValue >= Self.enough
-            heard = heard || hearsVoice
+        while sound.count - readOffset >= Self.overlap + Self.step {
+            let windowEnd = readOffset + Self.overlap + Self.step
+            let next = MLShapedArray(scalars: sound[readOffset..<windowEnd], shape: [1, Self.overlap + Self.step])
+            readOffset += Self.step
+            do {
+                let result = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["audio_input": MLMultiArray(next), "hidden_state": MLMultiArray(memory.hidden), "cell_state": MLMultiArray(memory.cell)]))
+                guard let voice = result.featureValue(for: "vad_output")?.multiArrayValue, let hidden = result.featureValue(for: "new_hidden_state")?.multiArrayValue, let cell = result.featureValue(for: "new_cell_state")?.multiArrayValue else { continue }
+                memory = (MLShapedArray(converting: hidden), MLShapedArray(converting: cell))
+                hearsVoice = voice[0].floatValue >= Self.enough
+                heard = heard || hearsVoice
+            } catch {
+                NSLog("Aurafall voice: speech detector prediction failed: \(error)")
+                break
+            }
+        }
+        if readOffset >= 4096 {
+            sound.removeFirst(readOffset)
+            readOffset = 0
         }
         return heard
     }

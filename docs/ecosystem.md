@@ -10,7 +10,7 @@ Everyone works on a branch of their own and adds it to `main` through a pull req
 | 1 | Phone link: the Mac serves a small web app to your own phones, paired by QR code | `eco/phone-link` | in |
 | 2 | Android app: headset button, works with the screen off | `eco/android` | in |
 | 3 | Away mode: keeps working with the lid closed, locks when someone opens it | `eco/away` | in |
-| 4 | Only my voice: ignores other people and leaves out what they say meanwhile | `eco/voice-check`, `feat/hears-you-better` | in |
+| 4 | Listens to everyone, only the owner, or people added by name: leaves out what others say meanwhile, and Claude knows who said what | `eco/voice-check`, `feat/hears-you-better`, `feat/voices` | in |
 | 5 | Teach it: about 30 examples of what you want reported, and how briefly | `eco/teach` | in |
 | 6 | Long conversations cost about half | the Mac app itself | in |
 | 7 | Carries on by itself when the internet drops or the network changes, and does nothing twice | 1, 2 and the Mac app itself | in |
@@ -54,7 +54,7 @@ Requests that Tailscale marks as coming from the open internet (Funnel) get 403.
 
 Requests from older phones marked with `X-Name-Ends` return HTTP 410. `bye` means the user is finished. A spoken confirmation marked `X-Locked: 1` cannot approve an action.
 
-Completed background jobs that the phone started appear separately from the conversation in the optional `agentAlerts` list. Each item contains `id`, `text`, and `lang`. Wait for `agentAlertsReady` and for local microphone or playback activity to finish. Fetch audio at `GET /v1/speech/<id>`, with text-to-speech on the phone as a fallback. After playback, send `POST /v1/agent-alert/ack` with the alert's ID as `{"id":"..."}`. The server retains unacknowledged alerts for their original phone, up to 24. The same acknowledgement can be retried.
+Completed background jobs that the phone started appear separately from the conversation in the optional `agentAlerts` list. Each item contains `id`, `text`, and `lang`. Wait for `agentAlertsReady` and for local microphone or playback activity to finish. Fetch audio at `GET /v1/speech/<id>`, with text-to-speech on the phone as a fallback. After playback, send `POST /v1/agent-alert/ack` with the alert's ID as `{"id":"..."}`. The server retains unacknowledged alerts for their original phone, up to 24. The same acknowledgement can be retried. A phone that didn't pair with the platform `android` gets the same sentence as a `reply` instead, once the Mac is free.
 
 
 State is always complete, so a missed event never matters. `seq` only ever rises, and `label` is ready to show ("Ready", "Opening Chrome", "Your Mac is locked"):
@@ -81,7 +81,8 @@ Rules
   Clicks and knocks can be heard as 是 or 好, so those two only count when typed; spoken, the answer is `nothing` and the Mac keeps waiting.
 - Once the user has left the Mac (away mode, screen black), the Mac ignores voices and says nothing aloud, and nothing goes ahead without a yes. The phone used last is then told
   what comes of what was asked at the Mac, just as if it had asked itself.
-- With "Only my voice" on, a recording that isn't clearly the owner's gets `notYou`, unless it says "stop", or "no" to a waiting confirmation.
+- If the Mac listens only to the owner or to people they added, a recording that isn't clearly from one of them gets `notYou`, unless it says "stop", or "no" to a waiting confirmation.
+  With several of them in one recording, `heard` has a line for each turn: `Me: …` for the owner, `Sam: …` for others.
 - "Too long" and the like while a confirmation waits is kept for later and answers nothing: the Mac keeps waiting.
 - Only the phone that asked sees `heard`, `lang`, `reply`, `question`, `confirm` and `speech`; for other phones they are null, and `phase` says whether the Mac is busy.
 
@@ -89,6 +90,6 @@ Rules
 
 - New features live in their own files; touch shared files (`Session`, `Voice`, `Agent`, `App`, `SettingsView`) with as few lines as possible. Each setting page is its own view.
 - Everything here is off until the user turns it on.
-- `VoiceCheck.shared.verdict(_ samples: [Float]) async -> Verdict` (`.owner`, `.unsure`, `.someoneElse`, `.off`), 16 kHz mono, says who is speaking, and its `isObeyed` whether to do it. `OwnWords` does the same for a request that is still being spoken, without what others say meanwhile.
+- `VoiceCheck.shared.verdict(_ samples: [Float]) async -> Verdict` (`.owner`, `.guest`, `.several`, `.unsure`, `.someoneElse`, `.off`), 16 kHz mono, says who is speaking, and its `isObeyed` whether to do it. `OwnWords` does the same for a request that is still being spoken, without what others say meanwhile, also at the same moment.
 - `Away.shared.isOn` says whether away mode is on, and `Away.isUserGone()` whether the user has left. Anything that listens, speaks or goes ahead by itself at the Mac has to ask the second.
 - Each branch opens a pull request into `main` with its tests green and what was and wasn't checked.

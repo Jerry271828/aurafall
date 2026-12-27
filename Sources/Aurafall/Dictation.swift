@@ -68,7 +68,8 @@ actor Dictation {
             // Rarely, it writes the same letters over and over. Nobody says that much in the time.
             let most = 20 + Int(Double(recording.count) / Self.sampleRate * Self.mostTokensPerSecond)
             let result = try await pipeline.transcribeLong(audio: recording, models: model, maxNewTokens: most, chunking: .pauseAligned())
-            return result.text.isEmpty || result.cappedWindows > 0 ? nil : HeardNames.correct(result.text)
+            // Of a noise it sometimes only writes a full stop.
+            return !result.text.contains { $0.isLetter || $0.isNumber } || result.cappedWindows > 0 ? nil : HeardNames.correct(result.text)
         } catch {
             NSLog("Aurafall voice: transcription failed: \(error)")
             return nil
@@ -76,9 +77,11 @@ actor Dictation {
     }
     private static let mostTokensPerSecond = 12.0
 
+    private static let resampleFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+
     /// Resamples any PCM buffer to 16 kHz mono float32 samples for the model.
     static func resample(_ buffer: AVAudioPCMBuffer) -> [Float] {
-        guard let out = convert(buffer, to: AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!),
+        guard let out = convert(buffer, to: resampleFormat),
               let ch = out.floatChannelData else { return [] }
         return Array(UnsafeBufferPointer(start: ch[0], count: Int(out.frameLength)))
     }

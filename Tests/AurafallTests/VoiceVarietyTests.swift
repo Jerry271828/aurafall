@@ -144,6 +144,9 @@ func e2eVoicesAndRooms() async throws {
 /// People stop to think in the middle of a sentence. The whole live pipeline, without Claude: is it still one request? Opt-in: AURAFALL_E2E=1 swift test --filter e2eHesitantSpeakers
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eHesitantSpeakers() async throws {
+    let locked = Voice.isScreenLocked
+    Voice.isScreenLocked = { false }
+    defer { Voice.isScreenLocked = locked }
     let session = Session.shared, voice = Voice.shared, settings = AppSettings.shared, path = settings.claudePath, silentClaude = try makeSilentClaude()
     (Agent.sharesScreen, settings.speakReplies, settings.claudePath) = (false, false, silentClaude.path)
     let mac = PretendMac()

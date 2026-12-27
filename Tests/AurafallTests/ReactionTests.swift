@@ -302,6 +302,26 @@ extension SharedAgentTests {
         #expect(s.log.entries.last?.ok == false && s.log.entries.last?.reward == -0.8)
     }
 
+    @MainActor @Test func aPartiallyUnreadableLogIsPreserved() throws {
+        let s = Scene()
+        defer { s.end() }
+        s.ask("Open Safari")
+        s.say("Perfect")
+        let first = try s.file()
+        s.ask("Open Notes")
+        s.say("Perfect")
+        let second = try s.file().dropFirst(first.count)
+        let damaged = first + "invalid line\n" + second + "truncated"
+        try damaged.write(to: s.log.file, atomically: true, encoding: .utf8)
+        s.start(s.again())
+        #expect(s.log.problem != nil && s.log.entries.count == 2)
+        #expect(try s.file() == damaged)
+        s.ask("Open Mail")
+        s.say("Perfect")
+        s.start(s.again())
+        #expect(s.log.entries.count == 3)
+    }
+
     @MainActor @Test func theLogIsSealedAndGoesAfterNinetyDays() throws {
         let s = Scene()
         defer { s.end() }

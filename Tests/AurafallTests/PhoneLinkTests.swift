@@ -197,7 +197,7 @@ struct Answer {
         Voice.isScreenLocked = { false }
         link.canHear = { true }
         link.hear = { _ in nil }
-        link.whose = { _ in .off }
+        link.words = { (try await $1($0), .off) }
         link.voice = { voice ? { text in [Float](repeating: 0.1, count: text.count) } : nil }
         _ = await link.tailscale.connect()   // so it knows the Mac's name
         try await link.open(port: 0)
@@ -212,9 +212,9 @@ struct Answer {
         try? FileManager.default.removeItem(at: silentClaude)
     }
 
-    func pair(_ name: String = "Phone") throws -> (id: UUID, token: String) {
+    func pair(_ name: String = "Phone", platform: String = "web") throws -> (id: UUID, token: String) {
         link.phones.newCode()
-        guard case .paired(let token, let phone) = link.phones.pair(code: link.phones.code!.text, name: name, platform: "web") else { throw POSIXError(.EACCES) }
+        guard case .paired(let token, let phone) = link.phones.pair(code: link.phones.code!.text, name: name, platform: platform) else { throw POSIXError(.EACCES) }
         return (phone.id, token)
     }
 
@@ -531,7 +531,7 @@ extension SharedAgentTests {
         defer { scene.end() }
         let token = try scene.pair().token, sound = Wave.encode([Float](repeating: 0.1, count: 1600), rate: 16_000)
         for (said, who, status) in [("send it to everyone", VoiceCheck.Verdict.someoneElse, "notYou"), ("send it", .unsure, "notYou"), ("stop", .someoneElse, "stopped"), ("make a haiku", .owner, "accepted")] {
-            (scene.link.hear, scene.link.whose) = ({ _ in said }, { _ in who })
+            (scene.link.hear, scene.link.words) = ({ _ in said }, { (try await $1($0), who) })
             let answer = try await scene.ask("POST", "/v1/say", token, ["X-Request-ID": UUID().uuidString, "Content-Type": "audio/wav"], sound)
             #expect(answer.json["status"] as? String == status, "\(said)")
         }
@@ -750,4 +750,15 @@ extension SharedAgentTests {
         let picture = try await scene.ask("GET", "/v1/screen", try scene.pair().token)
         #expect(picture.status == 200 && picture.head.contains("image/jpeg") && picture.body.prefix(2) == Data([0xFF, 0xD8]))
     }
+}
+
+@MainActor @Test func stoppingDuringStartupDoesNotReopenThePhoneServer() async throws {
+    let server = PhoneServer()
+    defer { server.stop() }
+    let stop = Task { @MainActor in server.stop() }
+    do { try await server.start(port: 0) } catch is CancellationError {}
+    await stop.value
+    #expect(!server.isRunning)
+    try await server.start(port: 0)
+    #expect(server.isRunning && server.port != 0)
 }

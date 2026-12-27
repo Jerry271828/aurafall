@@ -74,11 +74,16 @@ struct Routine {
     }
 
     @MainActor static func replay(_ request: String) -> Routine? {
-        guard let routine = find(request), routine.isSafe, routine.steps.count <= Tools.maxSteps else { return nil }
+        let said = words(request)
+        guard !said.isEmpty, let match = saved.first(where: { $0["words"] == said }),
+              let json = match["steps"], let say = match["say"],
+              let steps = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[String: Any]] else { return nil }
+        let routine = Routine(request: request, steps: steps, say: say)
+        guard routine.isSafe, routine.steps.count <= Tools.maxSteps else { return nil }
         if routine.dependsOnFront {
             guard let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
                   !PasswordApps.matches(front),
-                  saved.first(where: { $0["words"] == words(request) })?["front"] == front else { return nil }
+                  match["front"] == front else { return nil }
         }
         return routine
     }

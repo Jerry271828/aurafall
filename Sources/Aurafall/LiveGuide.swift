@@ -71,7 +71,11 @@ final class LiveGuide: ObservableObject {
             try Task.checkCancellation()
             guard socket === task, !Voice.isScreenLocked(), !Away.shared.isAway else { return }
             let shot = try await ScreenCapture.shared.capture(updateMapping: false)
-            guard socket === task, !shot.hidPasswords, !Voice.isScreenLocked(), !Away.shared.isAway,
+            if shot.hidPasswords {
+                Session.shared.reply = "Live view stopped because a password app is on screen."
+                return
+            }
+            guard socket === task, !Voice.isScreenLocked(), !Away.shared.isAway,
                   mapping == nil || mapping == shot.mapping else { return }
             mapping = shot.mapping
             if shot.jpeg != previous {

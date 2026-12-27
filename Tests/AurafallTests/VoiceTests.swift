@@ -171,6 +171,12 @@ func e2eSoundDeviceChangesAreSurvived() async throws {
     let disturbed = try await playing.value
     print("DEVICE reply: \(whole) undisturbed, \(disturbed) disturbed")
     #expect(disturbed > whole && disturbed < whole * 2)
+    for _ in 0..<3 {   // stopping a reply once froze the whole app
+        let stopped = Task { try await NaturalVoice.shared.play(text, voice: "af_heart", volume: 0) }
+        try await Task.sleep(for: .seconds(1.5))
+        stopped.cancel()
+        _ = await stopped.result
+    }
 
     try Voice.shared.openMicrophone()
     defer { Voice.shared.stop() }
@@ -236,8 +242,12 @@ private func sound(_ level: Float) throws -> AVAudioPCMBuffer {
     try await Task.sleep(for: .milliseconds(200))
     tap.ingest(try sound(0.01))   // room noise
     #expect(tap.quietTime >= 0.2)
+    let start = tap.lastStart
     tap.ingest(try sound(0.3))
-    #expect(tap.quietTime < 0.1)
+    #expect(tap.quietTime < 0.1 && tap.lastStart == start)
+    try await Task.sleep(for: .seconds(AudioTap.longPause))
+    tap.ingest(try sound(0.3))
+    #expect(tap.lastStart > start && tap.lastStart == tap.lastLoud)   // though nobody looked during the pause
 }
 
 /// The end of a sentence is often mumbled. That still belongs to it, unless it may be others in the background.
@@ -405,6 +415,9 @@ func e2eSpokenChainIsDoneQuickly() async throws {
 /// Short spoken commands and "stop", which must not wait for the live text, and noises, which must do nothing. Opt-in: AURAFALL_E2E=1 swift test --filter e2eShortCommands
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
 func e2eShortCommandsActAtOnce() async throws {
+    let locked = Voice.isScreenLocked
+    Voice.isScreenLocked = { false }
+    defer { Voice.isScreenLocked = locked }
     Agent.sharesScreen = false
     AppSettings.shared.speakReplies = false
     let mac = PretendMac(), session = Session.shared, voice = Voice.shared, command = "check my notes"

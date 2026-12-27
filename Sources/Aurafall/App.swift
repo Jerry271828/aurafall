@@ -24,13 +24,14 @@ struct AurafallApp: App {
             let ok = MainActor.assumeIsolated { AppIcon.writePNG(to: url) }
             exit(ok ? 0 : 1)
         }
+        signal(SIGPIPE, SIG_IGN)   // or a request sent to a Claude that has just stopped would end the app without a word; the programs it starts don't inherit this
     }
 
     /// Exercise the shipped resources before starting input monitors, accounts or network services.
     @MainActor private static func checkBundle() throws {
         let config = MLModelConfiguration()
         config.computeUnits = .cpuOnly
-        for name in ["VoiceCheck", "SpeechDetector"] {
+        for name in ["VoiceCheck", "SpeechDetector", "VoiceFilter", "VoiceFilterKey"] {
             guard let url = Bundle.main.url(forResource: name, withExtension: "mlmodelc") else {
                 throw ToolError.failed("Missing bundled model \(name)")
             }
@@ -50,7 +51,7 @@ struct AurafallApp: App {
               LiveGuide.question("/live check") == "check" else {
             throw ToolError.failed("Tool registration or local routing failed")
         }
-        print("Bundle OK. \(tools.count) tools, local command chain, live command, phone assets and two Core ML models.")
+        print("Bundle OK. \(tools.count) tools, local command chain, live command, phone assets and four Core ML models.")
     }
 
     var body: some Scene {

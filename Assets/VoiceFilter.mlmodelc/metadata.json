@@ -1,0 +1,159 @@
+[
+  {
+    "metadataOutputVersion" : "3.0",
+    "storagePrecision" : "Mixed (Float16, Int8)",
+    "outputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 25 × 512)",
+        "shortDescription" : "",
+        "shape" : "[1, 25, 512]",
+        "name" : "frames",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 6 × 32 × 256)",
+        "shortDescription" : "",
+        "shape" : "[6, 32, 256]",
+        "name" : "newHidden",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 6 × 32 × 256)",
+        "shortDescription" : "",
+        "shape" : "[6, 32, 256]",
+        "name" : "newCell",
+        "type" : "MultiArray"
+      }
+    ],
+    "modelParameters" : [
+
+    ],
+    "specificationVersion" : 9,
+    "mlProgramOperationTypeHistogram" : {
+      "Ios18.expandDims" : 19,
+      "Ios18.mul" : 40,
+      "Ios18.softmax" : 2,
+      "Ios18.constexprBlockwiseShiftScale" : 73,
+      "Ios18.matmul" : 16,
+      "Ios18.square" : 6,
+      "Ios18.tanh" : 2,
+      "Ios16.reduceMean" : 24,
+      "Ios18.realDiv" : 14,
+      "Ios18.sigmoid" : 5,
+      "Tile" : 1,
+      "Ios16.reduceSum" : 1,
+      "Ios18.add" : 55,
+      "Ios18.layerNorm" : 6,
+      "Ios18.reshape" : 86,
+      "Ios18.maximum" : 1,
+      "Ios18.conv" : 1,
+      "Ios18.concat" : 6,
+      "Ios18.sqrt" : 13,
+      "Ios18.cast" : 9,
+      "Ios18.pow" : 8,
+      "Stack" : 1,
+      "Ios18.transpose" : 66,
+      "Ios18.sub" : 17,
+      "Ios18.linear" : 16,
+      "Ios18.lstm" : 12,
+      "Ios18.sliceByIndex" : 59,
+      "Ios18.squeeze" : 12,
+      "Ios16.reduceL2Norm" : 2
+    },
+    "computePrecision" : "Mixed (Float16, Float32, Int32)",
+    "isUpdatable" : "0",
+    "stateSchema" : [
+
+    ],
+    "availability" : {
+      "macOS" : "15.0",
+      "tvOS" : "18.0",
+      "visionOS" : "2.0",
+      "watchOS" : "11.0",
+      "iOS" : "18.0",
+      "macCatalyst" : "18.0"
+    },
+    "modelType" : {
+      "name" : "MLModelType_mlProgram"
+    },
+    "userDefinedMetadata" : {
+      "com.github.apple.coremltools.conversion_date" : "2026-12-26",
+      "com.github.apple.coremltools.source" : "torch==2.7.1",
+      "com.github.apple.coremltools.version" : "9.0",
+      "com.github.apple.coremltools.source_dialect" : "TorchScript"
+    },
+    "inputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 3584)",
+        "shortDescription" : "",
+        "shape" : "[1, 3584]",
+        "name" : "sound",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 257 × 376)",
+        "shortDescription" : "",
+        "shape" : "[257, 376]",
+        "name" : "spectrum",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 32 × 2 × 64 × 298)",
+        "shortDescription" : "",
+        "shape" : "[32, 2, 64, 298]",
+        "name" : "keys",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 32 × 2 × 298 × 64)",
+        "shortDescription" : "",
+        "shape" : "[32, 2, 298, 64]",
+        "name" : "values",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 6 × 32 × 256)",
+        "shortDescription" : "",
+        "shape" : "[6, 32, 256]",
+        "name" : "hidden",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 6 × 32 × 256)",
+        "shortDescription" : "",
+        "shape" : "[6, 32, 256]",
+        "name" : "cell",
+        "type" : "MultiArray"
+      }
+    ],
+    "generatedClassName" : "chunk25_int8",
+    "method" : "predict"
+  }
+]

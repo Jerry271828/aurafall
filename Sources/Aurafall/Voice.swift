@@ -16,16 +16,20 @@ final class Voice {
 
     /// How long a pause ends the request: short for a complete instant command, long when the sentence is clearly unfinished.
     static func pause(after text: String, instant: Bool) -> TimeInterval {
-        if instant { return 0.35 }
-        return unfinishedEndings.contains(words(text).last ?? "") || isOnlyAddressed(text) ? unfinishedPause : 0.7
+        if instant, !text.hasSuffix(",") { return 0.35 }
+        return unfinishedEndings.contains(words(text).last ?? "") || isOnlyAddressed(text) ? unfinishedPause : usualPause
     }
+    /// People stop this long after a whole sentence and then go on. Claude already works on what was said, so little of it is lost.
+    private static let usualPause: TimeInterval = 1.1
     /// "Ask ChatGPT…", "Tell Claude Code…", "commit it with the message…": what to say to them is still to come. A last "to" is often heard as "2".
     private static func isOnlyAddressed(_ text: String) -> Bool {
         QuickRoute.core(text).range(of: #"(?:^|\b(?:and|then)\s+)(?:ask|tell|message|text|email|have)\s+(?:claude\s+code|\w+|\w+(?:\s+\w+)?\s+(?:too|two|2))$|\bwith\s+the\s+message$"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
     private static let unfinishedPause: TimeInterval = 1.8
     /// How often to look at whose voice it is while someone keeps talking.
-    private static let earEvery: TimeInterval = 0.6
+    private static let earEvery: TimeInterval = 0.4
+    /// What is said this soon after a request that ended while others were talking is the rest of their sentence.
+    private static let breath: TimeInterval = 1
     /// How long it has to be quiet for each look at the words. The first gives Claude a head start, but can miss a soft last letter
     /// ("tests" → "test"); the second is what counts.
     private static let looks: [TimeInterval] = [0.1, 0.25]
@@ -52,6 +56,7 @@ final class Voice {
     private var isForName = false             // the microphone was opened to wait for its name
     private var farWords = 0                  // how much of the live text was said by others in the room
     private var ear = OwnWords()              // whose the current request is
+    private var othersGoOnAt = Date.distantPast   // when a request last ended while others were talking
 
     /// Remain quiet during dictation, including the pause before the final words are submitted.
     var hasVoiceInProgress: Bool { follower != nil || tap.quietTime < 0.7 }
@@ -87,12 +92,13 @@ final class Voice {
         let input = engine.inputNode
         if forName, let own = Microphone.builtInInsteadOfBluetooth() { try input.auAudioUnit.setDeviceID(own) }
         guard input.outputFormat(forBus: 0).sampleRate > 0 else { throw ToolError.failed("no microphone is connected") }
-        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [tap] buffer, _ in
-            tap.ingest(buffer)
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [tap] buffer, when in
+            tap.ingest(buffer, at: when.isHostTimeValid ? AVAudioTime.seconds(forHostTime: when.hostTime) : nil)
         }
         engine.prepare()
         try engine.start()
         self.engine = engine
+        VoiceCheck.shared.microphone = Microphone.name(of: input.auAudioUnit.deviceID)
         // macOS stops the microphone whenever a sound device changes, such as AirPods connecting.
         deviceChange = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { _ in
             Task { @MainActor in await Voice.shared.reopenMicrophone() }
@@ -108,6 +114,7 @@ final class Voice {
     private func reopenMicrophone() async {
         try? await Task.sleep(for: Speaker.deviceSettles)
         guard let engine, !engine.isRunning else { return }
+        tap.talkOver.forget()
         do { try openMicrophone(forName: isForName) } catch {
             guard Session.shared.micOn else { return closeMicrophone() }   // the standby task tries again
             stop()
@@ -127,8 +134,38 @@ final class Voice {
         return true
     }
 
-    /// Ignores the microphone while Aurafall talks, so it never answers itself.
-    func setMuted(_ muted: Bool) { tap.setMuted(muted) }
+    /// While Aurafall talks, what the microphone hears is no request, so it never answers itself.
+    /// `reply`: what it says, if its sound is known to `tap.talkOver`. Then talking over it stops it.
+    func setMuted(_ muted: Bool, saying reply: String? = nil) {
+        (self.reply, interruption) = (Session.shared.micOn ? reply : nil, .init())
+        if self.reply != nil { tap.onTalkOver = { Task { @MainActor in await Voice.shared.talkedOver() } } }
+        tap.setMuted(muted, overhearing: self.reply != nil)
+    }
+    private var reply: String?   // nil once somebody has talked over it
+    var canBeTalkedOver: Bool { reply != nil }
+    private var isLookingWhoTalks = false, hasTalkedOver = false, interruption = TalkOver.Interruption()
+
+    /// Somebody seems to talk over the reply. If they do, it stops, and what they have said so far is the beginning of a request.
+    private func talkedOver() async {
+        guard let reply, !isLookingWhoTalks else { return }
+        isLookingWhoTalks = true
+        defer { isLookingWhoTalks = false }
+        let heard = await OwnWords().words(in: tap.talkOver.words())
+        guard self.reply == reply, Session.shared.micOn, let text = heard.text.map(HeardNames.correct) else { return }
+        let isStop = Session.shared.asksToStop(text)
+        guard heard.who != .someoneElse || isStop, interruption.isReal(Self.words(text), over: Self.words(reply), isStop: isStop, isSure: tap.talkOver.knowsTheRoom) else { return }
+        letThemTalk()
+        Speaker.shared.stop()
+    }
+    private func letThemTalk() {
+        (reply, hasTalkedOver) = (nil, true)
+        tap.takeOver()
+    }
+    /// The reply is over. Somebody may have begun to talk in its last moment.
+    func heardOut() async {
+        while isLookingWhoTalks { try? await Task.sleep(for: .milliseconds(15)) }
+        if reply != nil, interruption.isLikely() { letThemTalk() }
+    }
 
     func stop() {
         ear = OwnWords()
@@ -186,13 +223,14 @@ final class Voice {
     func waitForName() { tap.onVoice = { Task { @MainActor in Voice.shared.follow() } } }
 
     /// Follows what is being said until there is a pause. It is only ever turned into text on this Mac, and forgotten unless the name is in it.
-    /// With "Only my voice" on, what others say isn't even turned into text.
+    /// If only some people count, what others say isn't even turned into text.
     private func listenForName() async {
         var lookedAt: Date?, nextLook = Date().addingTimeInterval(Self.nameLookEvery)   // when the voice looked at last had ended
-        while tap.quietTime < Self.nameGivenUp || lookedAt != tap.lastLoud {
+        var givenUp = AudioTap.longPause, heardOwner = Date()
+        while tap.quietTime < givenUp || lookedAt != tap.lastLoud {
             try? await Task.sleep(for: .milliseconds(30))
             guard !Task.isCancelled else { return }
-            let voiceEnd = tap.lastLoud
+            let voiceStart = tap.lastStart, voiceEnd = tap.lastLoud
             let isPause = tap.quietTime >= Self.looks[1]
             guard isPause ? lookedAt != voiceEnd : Date() > nextLook else { continue }
             nextLook = Date().addingTimeInterval(Self.nameLookEvery)
@@ -200,25 +238,25 @@ final class Voice {
             tap.keepLast(isLocked ? Self.unlockWindow : Self.nameWindow)
             guard isPause || !isLocked else { continue }   // there only the whole request counts
             lookedAt = voiceEnd
-            let heard = tap.samplesSoFar(), near = AudioTap.nearVoice(in: heard, latest: true)
-            var who = mayWake ? await VoiceCheck.shared.verdict(near.samples) : .someoneElse
-            if isLocked, mayWake, who == .someoneElse { who = await VoiceCheck.shared.verdict(heard) }   // the last words may be too few to tell
+            let check = VoiceCheck.shared, heard = tap.samplesSoFar(), near = AudioTap.nearVoice(in: heard, latest: true)
+            var who = mayWake ? await check.verdict(near.samples) : .someoneElse
+            // The last words may be too few to tell. But after a longer pause somebody else may be speaking, for whom the owner's "Hey Jarvis" doesn't count.
+            if isLocked, mayWake, who == .someoneElse, voiceStart < heardOwner { who = await check.verdict(heard) }
+            if who.isObeyed { heardOwner = voiceEnd }
             guard !Task.isCancelled else { return }
             if isLocked, mayWake { Self.unlockLog.notice("Heard a voice: \(String(describing: who), privacy: .public)") }
-            if who == .someoneElse {
-                tap.keepLast(Self.nameOnset)   // the owner may be the next to speak
-                continue
-            }
             // When others are talking too, the name is easily lost among their words, so then also on its own.
-            for (start, samples) in isPause && near.start > AudioTap.onset ? [(0, heard), near] : [(0, heard)] {
+            for (start, samples) in who == .someoneElse ? [] : isPause && near.start > AudioTap.onset ? [(0, heard), near] : [(0, heard)] {
                 let text = await Dictation.shared.transcribe(samples)
                 guard !Task.isCancelled else { return }
                 guard let text else { continue }
-                let bye = Self.name.bye(in: text)
-                // The bar may be there without listening. Without the name, "bye" could be the beginning of something else.
-                if bye.isFirst || bye.isLast || isPause && Self.isGoodbye(text), Session.shared.isOpen, !Self.isScreenLocked() { return Session.shared.leave() }
+                if isLeaving(text, atPause: isPause) { return Session.shared.leave() }
                 guard let rest = Self.name.rest(of: text) else { continue }
                 if Self.isScreenLocked() {   // also if it only just was
+                    if who.isObeyed {
+                        Session.shared.unlocker.wake()
+                        givenUp = Self.unlockWait
+                    }
                     Self.unlockLog.notice("Heard its name; asked to unlock: \(Unlock.asks(rest), privacy: .public)")
                     guard isPause, Unlock.asks(rest) else { continue }
                     while tap.lastLoud == voiceEnd, tap.quietTime < Self.unlockPause { try? await Task.sleep(for: .milliseconds(30)) }
@@ -233,15 +271,28 @@ final class Voice {
                 tap.drop(start)   // also if it isn't sure who that was: "hi Jarvis" is short, and whatever is asked for then is looked at again
                 return await wake(saying: rest)
             }
+            // Somebody who counts may have said it at the same time as others said something.
+            let isMixed = mayWake && !isLocked && check.isOn ? await check.mayBeMixed(heard) : false
+            for share in isMixed ? await OwnWords().pick(from: heard).shares : [] {
+                let text = await Dictation.shared.transcribe(share.sound) ?? ""
+                guard !Task.isCancelled else { return }
+                if isLeaving(text, atPause: isPause) { return Session.shared.leave() }
+                if let rest = Self.name.rest(of: text), !Self.isScreenLocked() { return await wake(saying: rest) }
+            }
+            if who == .someoneElse, !isMixed { tap.keepLast(Self.nameOnset) }   // the owner may be the next to speak
         }
         follower = nil
         _ = tap.takeSamples()
     }
+    /// "Bye Jarvis" also puts away a bar that isn't listening. Without the name, "bye" could be the beginning of something else.
+    private func isLeaving(_ text: String, atPause isPause: Bool) -> Bool {
+        let bye = Self.name.bye(in: text)
+        return (bye.isFirst || bye.isLast || isPause && Self.isGoodbye(text)) && Session.shared.isOpen && !Self.isScreenLocked()
+    }
     /// While someone keeps talking: how often to look for the name, and how far back.
     private static let nameLookEvery: TimeInterval = 1.5, nameWindow: TimeInterval = 4, nameOnset: TimeInterval = 0.5
-    private static let nameGivenUp: TimeInterval = 0.8
-    /// On a locked Mac the name and the whole request are said in one breath.
-    private static let unlockWindow: TimeInterval = 10, unlockPause: TimeInterval = 0.7
+    /// On a locked Mac the name and the request are looked at together. In between, the owner may wait for the screen to light up.
+    private static let unlockWindow: TimeInterval = 10, unlockWait: TimeInterval = 5, unlockPause: TimeInterval = 0.7
 
     /// Nobody should be able to use a locked Mac by talking to it. It only listens for its owner asking to unlock it, if that is set up.
     /// Also while it can't be told, or a locked Mac might do what anyone asks.
@@ -295,7 +346,8 @@ final class Voice {
         if tap.isOnlyNear, follower == nil { farWords = count; return }
         let near = farWords == 0 ? words : words.split(separator: " ").dropFirst(farWords).joined(separator: " ")
         let text = withoutName(HeardNames.correct(near))
-        guard !text.isEmpty || words.isEmpty else { return }   // only its name
+        guard !Self.words(text).isEmpty || words.isEmpty else { return }   // only its name, or a full stop
+        guard follower != nil || tap.isAudible else { return }   // it finds a "yeah" in the noise of a silent room too
         let session = Session.shared
         if isOwner { session.input = text }
         if Self.isStopCommand(text), session.isWorking {
@@ -327,7 +379,7 @@ final class Voice {
     /// The pause itself is used to transcribe and to let Claude begin; talking again takes that back.
     private func followRequest() async {
         let session = Session.shared, began = Date()
-        ear = OwnWords()
+        ear = OwnWords(isRest: began.timeIntervalSince(othersGoOnAt) < Self.breath)
         var transcript: String?, isInstant = false, looked = 0, hasBegun = false, who = VoiceCheck.Verdict.off, nextEar = began + Self.earEvery
         func startOver() {
             (transcript, isInstant, looked, hasBegun, who) = (nil, false, 0, false, .off)
@@ -343,7 +395,10 @@ final class Voice {
                 if VoiceCheck.shared.isOn, Date() > nextEar {
                     let wasOwner = isOwner, isOver = await ear.pick(from: tap.samplesSoFar()).isOver
                     guard !Task.isCancelled else { return }
-                    if isOver { return await endRequest(nil) }   // no need to wait until the others are quiet too
+                    if isOver {   // no need to wait until the others are quiet too
+                        othersGoOnAt = Date()
+                        return await endRequest(nil)
+                    }
                     if isOwner, !wasOwner, !liveText.isEmpty {
                         session.input = liveText
                         openAhead(liveText)
@@ -383,7 +438,7 @@ final class Voice {
             // A noise can be transcribed as "Okay.", so before Apple's recognizer has heard words too only a known command counts.
             if let transcript, who.isObeyed, !hasBegun, !liveText.isEmpty, Self.pause(after: transcript, instant: false) < Self.unfinishedPause {
                 hasBegun = true
-                session.startEarly(transcript, alsoHeard: ear.isCut ? nil : Self.other(liveText, than: transcript))
+                session.startEarly(transcript, note: note(on: transcript, live: liveText, by: who, ear))
             }
             guard looked == Self.looks.count else { continue }
             // Of a mumbled short command, Apple's recognizer may get what the model didn't. With fewer words it may only be the beginning.
@@ -418,6 +473,12 @@ final class Voice {
         Agent.shared.startOpening(app)
     }
 
+    /// What Claude should know about it besides the words. The live text has everybody's.
+    private func note(on text: String, live: String, by who: VoiceCheck.Verdict, _ ear: OwnWords) -> String? {
+        if let speakers = who.note { return speakers }
+        return ear.isCut ? nil : Self.other(live, than: text).map { "[A second speech recognizer heard: \"\($0)\". Either can be right in part.]" }
+    }
+
     /// Apple's live text, if it says something else: each hears some of what the other misses. Half a sentence is only late.
     static func other(_ live: String, than transcript: String) -> String? {
         sameWords(live, transcript) || words(live).count * 2 < words(transcript).count || live.isEmpty ? nil : live
@@ -437,7 +498,7 @@ final class Voice {
         liveText = ""
         let listening = Task {
             let fresh = await makePartials()
-            guard session.micOn else { fresh?.cancel(); return }   // the request was "stop" or "bye"
+            guard !Task.isCancelled, session.micOn else { fresh?.cancel(); return }   // the request was "stop" or "bye"
             partials = fresh
             tap.reset(sink: partials, keepSamples: true)
         }
@@ -447,14 +508,20 @@ final class Voice {
             if text == nil { text = await finished?.finish().map(HeardNames.correct) } else { finished?.cancel() }
         }
         let heard = withoutName(text ?? live).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard session.micOn else { return }
-        if Self.isScreenLocked(), !session.asksToStop(heard) { return stop() }   // locked while they were talking
+        guard session.micOn else { listening.cancel(); return }
+        if Self.isScreenLocked(), !session.asksToStop(heard) { listening.cancel(); return stop() }   // locked while they were talking
         if ear.isOwner || !VoiceCheck.shared.isOn { session.input = "" }   // what others say never got there
-        let isIgnored = !who.isObeyed && !session.asksToStop(heard) && !(who == .unsure && Self.isGoodbye(heard))
-        if isIgnored, !heard.isEmpty { VoiceCheck.shared.turnedAway(who) }
-        if heard.isEmpty || isIgnored { Agent.shared.cancelEarly() } else { session.submit(heard, alsoHeard: ear.isCut ? nil : Self.other(live, than: heard)) }
+        let isHush = hasTalkedOver && session.isFree && Self.onlyAsksForQuiet(heard)
+        hasTalkedOver = false
+        let isIgnored = isHush || !who.isObeyed && !session.asksToStop(heard) && !(who == .unsure && Self.isGoodbye(heard))
+        if isIgnored, !isHush, !heard.isEmpty { VoiceCheck.shared.turnedAway(who) }
+        if heard.isEmpty || isIgnored { Agent.shared.cancelEarly() } else { session.submit(heard, note: note(on: heard, live: live, by: who, ear)) }
         await listening.value
     }
+
+    /// "Wait", "hold on a second": said over a reply it did what it was for, and Claude would only start talking again.
+    static func onlyAsksForQuiet(_ text: String) -> Bool { !words(text).isEmpty && words(text).allSatisfy(quietWords.contains) }
+    private static let quietWords: Set<String> = ["wait", "hold", "on", "hey", "enough", "be", "quiet", "shut", "up", "a", "second", "sec", "minute", "moment", "just", "uh", "um", "oh"]
 
     /// Only "stop" and what people say around it, so "stop the music" is still a request.
     static func isStopCommand(_ text: String) -> Bool {
@@ -479,9 +546,11 @@ final class AudioTap: @unchecked Sendable {
     private let lock = NSLock()
     private var samples: [Float] = []
     private var sink: PartialRecognizer?
-    private var muted = false
+    /// `deaf` and `overhearing`: Aurafall talks. `echoing`: it was just stopped by somebody, and its last words are still in the room.
+    private enum Ear: Equatable { case open, deaf, overhearing, takingOver, echoing(until: Date) }
+    private var ear = Ear.open
     private var loudness: Float = 0
-    private var lastLoudAt = Date.distantPast
+    private var lastLoudAt = Date.distantPast, startedAt = Date.distantPast
     private var isWaiting = true   // nothing said yet, so old silence can go
     private var isAnnounced = false     // onVoice was called for what is being said now
     private var background: Float = 1   // how loud it is when nobody talks
@@ -527,25 +596,70 @@ final class AudioTap: @unchecked Sendable {
         return (start, [Float](repeating: 0, count: second / 5) + samples[start..<end] + [Float](repeating: 0, count: second / 2))
     }
     static func levels(_ samples: [Float]) -> [Float] { stride(from: 0, to: samples.count - frame, by: frame).map { level(samples[$0..<$0 + frame]) } }
-    private static func level(_ samples: some Collection<Float>) -> Float { sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(max(1, samples.count))) }
+    static func level(_ samples: some Collection<Float>) -> Float { sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(max(1, samples.count))) }
 
     /// Called on the audio thread when someone starts talking.
     var onVoice: (@Sendable () -> Void)?
+    /// Called on the audio thread when someone seems to talk while Aurafall does.
+    var onTalkOver: (@Sendable () -> Void)?
+    let talkOver = TalkOver()
+    /// The room and the speakers go on for a moment after a reply was stopped.
+    private static let echoTail: TimeInterval = 0.6
 
+    /// Whether anybody can have been talking, even far away.
+    var isAudible: Bool { Self.levels(samplesSoFar()).contains { $0 > Self.voiceLevel / 2 } }
     /// Seconds since the microphone last heard anything close to the speaker's own loudness.
     var quietTime: TimeInterval { Date().timeIntervalSince(lastLoud) }
     var lastLoud: Date { lock.withLock { lastLoudAt } }
+    /// After this long somebody else may be the next to speak. `lastStart` is when anybody last did, noted here as whoever listens may be busy just then.
+    static let longPause: TimeInterval = 0.8
+    var lastStart: Date { lock.withLock { startedAt } }
     func keepEverything() { lock.withLock { isWaiting = false } }
-    func waitForVoice() { lock.withLock { (isWaiting, isAnnounced) = (true, false) } }
+    func waitForVoice() { lock.withLock { (isWaiting, isAnnounced) = (true, false); past = [] } }
 
     init() { DispatchQueue.global().async { SpeechDetector.prepare() } }   // or the first word would wait for it
 
-    func setMuted(_ value: Bool) { lock.lock(); muted = value; lock.unlock() }
+    func setMuted(_ value: Bool, overhearing: Bool = false) {
+        if value, overhearing { talkOver.begin() }
+        lock.withLock {
+            if value { ear = overhearing ? .overhearing : .deaf } else if ear == .deaf || ear == .overhearing { ear = .open }
+        }
+    }
+    /// Goes on with what was said over the reply, as if it was being said now. The audio thread does it, so everything stays in order.
+    func takeOver() { lock.withLock { ear = .takingOver } }
 
-    func ingest(_ buffer: AVAudioPCMBuffer) {
-        lock.lock(); let skip = muted; lock.unlock()
-        if skip { return }
+    /// `time` is when it began, by the clock that `AVAudioTime` uses.
+    func ingest(_ buffer: AVAudioPCMBuffer, at time: TimeInterval? = nil) {
+        let ear = lock.withLock { self.ear }
+        if ear == .deaf { return }
         let resampled = Dictation.resample(buffer)
+        guard ear != .open else { return take(resampled, buffer) }
+        let (sound, isTalking) = talkOver.hear(resampled, at: time ?? AVAudioTime.seconds(forHostTime: mach_absolute_time()))
+        switch ear {
+        case .takingOver:
+            passOn(talkOver.words(), as: buffer)
+            change(from: ear, to: .echoing(until: Date() + Self.echoTail))
+        case .echoing(let end):
+            passOn(sound, as: buffer)
+            guard Date() > end else { return }
+            passOn(talkOver.rest(), as: buffer)
+            change(from: ear, to: .open)
+        default: if isTalking { onTalkOver?() }
+        }
+    }
+    private func change(from old: Ear, to new: Ear) { lock.withLock { if ear == old { ear = new } } }   // unless the next reply has begun
+
+    /// In parts as long as the microphone's, and in its format, as the live recognizer expects.
+    private func passOn(_ sound: [Float], as buffer: AVAudioPCMBuffer) {
+        let step = max(1, Int(Double(buffer.frameLength) / buffer.format.sampleRate * Dictation.sampleRate))
+        for start in stride(from: 0, to: sound.count, by: step) {
+            let part = Array(sound[start..<min(sound.count, start + step)])
+            guard let whole = ChineseSpeech.buffer(part, rate: Dictation.sampleRate) else { continue }
+            take(part, Dictation.convert(whole, to: buffer.format) ?? whole)
+        }
+    }
+
+    private func take(_ resampled: [Float], _ buffer: AVAudioPCMBuffer) {
         let level = Self.level(resampled)
         lock.lock()
         samples += resampled
@@ -554,7 +668,11 @@ final class AudioTap: @unchecked Sendable {
         let isLoud = level > max(loudness * Self.quietShare, nearLevel, background * Self.talkOverBackground)
         if !isWaiting { past.append((level, detector.hear(resampled))) }
         softLeft = isLoud ? Self.softEnd : softLeft - resampled.count
-        if isLoud || detector.hearsVoice && softLeft > 0 && level > loudness * Self.softShare && !isAmongOthers(resampled.count) { lastLoudAt = Date() }
+        if isLoud || detector.hearsVoice && softLeft > 0 && level > loudness * Self.softShare && !isAmongOthers(resampled.count) {
+            let now = Date()
+            if now.timeIntervalSince(lastLoudAt) >= Self.longPause { startedAt = now }
+            lastLoudAt = now
+        }
         if level > 0 { background = min(level, background * Self.backgroundRise) }
         let isVoice = isLoud && isWaiting && !isAnnounced && level > max(Self.voiceLevel, background * Self.voiceOverBackground)
         if isVoice {
@@ -578,6 +696,7 @@ final class AudioTap: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         let taken = samples
         samples = []
+        past = []
         (isWaiting, isAnnounced) = (true, false)
         return taken
     }
@@ -585,7 +704,7 @@ final class AudioTap: @unchecked Sendable {
     func reset(sink: PartialRecognizer?, keepSamples: Bool = false) {
         lock.lock(); defer { lock.unlock() }
         self.sink = sink
-        if !keepSamples { (samples, isWaiting, isAnnounced, nearLevel) = ([], true, false, 0) }
+        if !keepSamples { (samples, past, isWaiting, isAnnounced, nearLevel) = ([], [], true, false, 0) }
     }
 }
 
@@ -612,8 +731,13 @@ final class AnalyzerPartials: PartialRecognizer, @unchecked Sendable {
         self.analyzer = analyzer; self.format = format; self.input = input; self.results = results
     }
 
-    static func make(onText: @escaping @Sendable (String) -> Void) async -> AnalyzerPartials? {
+    /// `wordByWord`: each word a quarter of a second after it was said, not several once a second, but without punctuation.
+    static func make(wordByWord: Bool = false, onText: @escaping @Sendable (String) -> Void) async -> AnalyzerPartials? {
         await claimed.value
+        if wordByWord, await DictationTranscriber.installedLocales.contains(where: { $0.identifier(.bcp47) == "en-US" }) {
+            let dictation = DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [], reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [])
+            if let ready = await start(dictation, text: { $0.text }, onText: onText) { return ready }
+        }
         // Without fastResults the last words show up about 3 s after they were said.
         let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
         let status = await AssetInventory.status(forModules: [transcriber])
@@ -623,9 +747,13 @@ final class AnalyzerPartials: PartialRecognizer, @unchecked Sendable {
             NSLog("Aurafall voice: SpeechTranscriber en-US model is \(status), not installed; using SFSpeechRecognizer for live text")
             return nil
         }
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { return nil }
+        return await start(transcriber, text: { $0.text }, onText: onText)
+    }
+
+    private static func start<Module: SpeechModule>(_ module: Module, text textOf: @escaping @Sendable (Module.Result) -> AttributedString, onText: @escaping @Sendable (String) -> Void) async -> AnalyzerPartials? {
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else { return nil }
         let (stream, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let analyzer = SpeechAnalyzer(modules: [module])
         do { try await analyzer.start(inputSequence: stream) } catch {
             NSLog("Aurafall voice: SpeechAnalyzer failed to start: \(error)")
             return nil
@@ -633,8 +761,8 @@ final class AnalyzerPartials: PartialRecognizer, @unchecked Sendable {
         let results = Task {
             var final = "", volatile = ""
             do {
-                for try await result in transcriber.results {
-                    let text = String(result.text.characters)
+                for try await result in module.results {
+                    let text = String(textOf(result).characters)
                     if result.isFinal { final += text; volatile = "" } else { volatile = text }
                     onText((final + volatile).trimmingCharacters(in: .whitespaces))
                 }
@@ -667,15 +795,19 @@ final class SFPartials: PartialRecognizer, @unchecked Sendable {
     private var task: SFSpeechRecognitionTask?
     private let lock = NSLock()
     private var latest: String?
+    private let completion = AsyncStream<Void>.makeStream()
 
     init?(onText: @escaping @Sendable (String) -> Void) {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), recognizer.isAvailable else { return nil }
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition   // audio stays on the Mac
-        task = recognizer.recognitionTask(with: request) { [weak self] result, _ in
-            guard let text = result?.bestTranscription.formattedString else { return }
-            self?.lock.withLock { self?.latest = text }
-            onText(text)
+        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            guard let self else { return }
+            if let text = result?.bestTranscription.formattedString {
+                self.lock.withLock { self.latest = text }
+                onText(text)
+            }
+            if result?.isFinal == true || error != nil { self.completion.continuation.finish() }
         }
     }
 
@@ -683,9 +815,19 @@ final class SFPartials: PartialRecognizer, @unchecked Sendable {
 
     func finish() async -> String? {
         request.endAudio()
+        // A recognizer may never deliver a final callback. End the stream even in that case.
+        let timeout = Task { [completion] in
+            try await Task.sleep(for: .milliseconds(300))
+            completion.continuation.finish()
+        }
+        for await _ in completion.stream {}
+        timeout.cancel()
         task?.cancel()
         return lock.withLock { latest }
     }
 
-    func cancel() { task?.cancel() }
+    func cancel() {
+        completion.continuation.finish()
+        task?.cancel()
+    }
 }
