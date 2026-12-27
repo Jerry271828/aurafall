@@ -23,10 +23,51 @@ class Claude:
         self.model = model
         self.history = []
         self.tokens = 0
+        self.cost = 0
         self.actual = set()
 
     def close(self):
         pass
+
+    def command(self):
+        return [
+            "claude",
+            "-p",
+            "--model",
+            self.model,
+            "--effort",
+            "low",
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "project",
+            "--disable-slash-commands",
+            "--no-session-persistence",
+            "--system-prompt",
+            self.prompt,
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+        ]
+
+    def count(self, reply):
+        if reply.get("is_error"):
+            raise RuntimeError("Claude CLI model error")
+        self.actual.update(reply.get("modelUsage", {}))
+        self.cost += reply.get("total_cost_usd", 0)
+        self.tokens += sum(
+            reply["usage"].get(k, 0)
+            for k in (
+                "input_tokens",
+                "output_tokens",
+                "cache_creation_input_tokens",
+                "cache_read_input_tokens",
+            )
+        )
+        return reply["result"].strip()
 
     def request(self, instruction, obs):
         with Image.open(io.BytesIO(obs["screenshot"])) as image:
@@ -54,28 +95,7 @@ class Claude:
         request = dict(type="user", message=dict(role="user", content=content))
         with tempfile.TemporaryDirectory() as work:
             proc = subprocess.run(
-                [
-                    "claude",
-                    "-p",
-                    "--model",
-                    self.model,
-                    "--effort",
-                    "low",
-                    "--tools",
-                    "",
-                    "--strict-mcp-config",
-                    "--setting-sources",
-                    "project",
-                    "--disable-slash-commands",
-                    "--no-session-persistence",
-                    "--system-prompt",
-                    self.prompt,
-                    "--input-format",
-                    "stream-json",
-                    "--output-format",
-                    "stream-json",
-                    "--verbose",
-                ],
+                self.command(),
                 cwd=work,
                 input=json.dumps(request) + "\n",
                 text=True,
@@ -89,19 +109,7 @@ class Claude:
             for o in map(json.loads, proc.stdout.splitlines())
             if o.get("type") == "result"
         )
-        if reply.get("is_error"):
-            raise RuntimeError("Claude CLI model error")
-        self.actual.update(reply.get("modelUsage", {}))
-        self.tokens += sum(
-            reply["usage"].get(k, 0)
-            for k in (
-                "input_tokens",
-                "output_tokens",
-                "cache_creation_input_tokens",
-                "cache_read_input_tokens",
-            )
-        )
-        raw = reply["result"].strip()
+        raw = self.count(reply)
         self.history.append(raw[:1500])
         return raw
 

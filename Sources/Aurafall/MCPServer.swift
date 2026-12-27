@@ -35,6 +35,14 @@ final class MCPServer {
         self.listener = listener
     }
 
+    private static let turnEndPath = "/turn-end"
+    /// Settings that have Claude Code ask here, after a tool that can finish a request, whether to go on.
+    func turnEnd() throws -> String {
+        let hook: [String: Any] = ["type": "http", "url": "http://127.0.0.1:\(port)\(Self.turnEndPath)", "headers": ["Authorization": "Bearer \(token)"]]
+        let hooks = ["hooks": ["PostToolUse": [["matcher": "mcp__aurafall__(do_steps|annotate|start_agents)", "hooks": [hook]]]]]
+        return String(decoding: try JSONSerialization.data(withJSONObject: hooks), as: UTF8.self)
+    }
+
     private func handle(_ conn: NWConnection) {
         conn.start(queue: .global())
         receive(conn, buffer: Data())
@@ -62,17 +70,20 @@ final class MCPServer {
         }
         guard req.method == "POST" else { return send(conn, status: "405 Method Not Allowed", body: nil) }
         guard let msg = try? JSONSerialization.jsonObject(with: req.body) as? [String: Any],
-              let method = msg["method"] as? String else {
+              req.path == Self.turnEndPath || msg["method"] is String else {
             return send(conn, status: "400 Bad Request", body: nil)
         }
+        guard req.path != Self.turnEndPath else {
+            return send(conn, status: "200 OK", body: try? JSONSerialization.data(withJSONObject: Agent.shared.isFinished ? ["continue": false, "stopReason": "finished"] : [:]))
+        }
         guard let id = msg["id"] else { return send(conn, status: "202 Accepted", body: nil) }   // notification
-        let result = await Self.result(for: method, params: msg["params"] as? [String: Any] ?? [:])
+        let result = await Self.result(for: msg["method"] as? String ?? "", params: msg["params"] as? [String: Any] ?? [:])
         var reply: [String: Any] = ["jsonrpc": "2.0", "id": id]
         switch result {
         case .success(let r): reply["result"] = r
         case .failure(let e): reply["error"] = ["code": -32601, "message": e.message]
         }
-        send(conn, status: "200 OK", body: try? JSONSerialization.data(withJSONObject: reply))
+        send(conn, status: "200 OK", body: try? JSONSerialization.data(withJSONObject: reply, options: .sortedKeys))   // the same tools in another order would not be found in Claude's cache
     }
 
     static func result(for method: String, params: [String: Any]) async -> Result<[String: Any], ToolError> {
@@ -87,9 +98,9 @@ final class MCPServer {
             return .success([:])
         case "tools/list":
             if Tools.standIn != nil, let guestTools = shared.guestTools {
-                return .success(["tools": Tools.definitions.filter { guestTools.contains($0["name"] as? String ?? "") }])
+                return .success(["tools": Tools.listed(guestTools.contains)])
             }
-            return .success(["tools": Tools.definitions + ReactionLog.shared.tools])
+            return .success(["tools": Tools.listed() + ReactionLog.shared.tools])
         case "tools/call":
             guard let name = params["name"] as? String else { return .failure(.invalid("missing tool name")) }
             guard await Agent.shared.mayAct() else {

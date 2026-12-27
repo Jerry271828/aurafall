@@ -151,6 +151,10 @@ def agent_for(name):
         from planner import Planner
 
         return Planner(vendor, model)
+    if vendor == "claude-warm" and model:
+        from planner import WarmPlanner
+
+        return WarmPlanner(model)
     if vendor in ("aurafall", "aurafall-full") and model in ("sonnet", "opus"):
         mode = "1" if vendor == "aurafall" else "0"
         return Aurafall(
@@ -169,7 +173,7 @@ def agent_for(name):
 
         return Claude(model, notes=vendor == "claude-notes")
     raise ValueError(
-        "Expected aurafall:sonnet, aurafall:opus, claude:MODEL, claude-notes:MODEL, claude-plan:MODEL, codex:MODEL, gemini:MODEL, openai:MODEL or anthropic:MODEL"
+        "Expected aurafall:sonnet, aurafall:opus, claude:MODEL, claude-notes:MODEL, claude-plan:MODEL, claude-warm:MODEL, codex:MODEL, gemini:MODEL, openai:MODEL or anthropic:MODEL"
     )
 
 
@@ -177,6 +181,9 @@ def trial(browser, task, name, budget, adapter=2):
     agent = agent_for(name)
     page = workspace(browser, task)
     trace = []
+    solved = None
+    if hasattr(agent, "start"):
+        agent.start()  # assistants that stay open are timed from the request
     start = time.monotonic()
     answer = None
     finished = False
@@ -197,16 +204,21 @@ def trial(browser, task, name, budget, adapter=2):
                 break
             for action in actions:
                 dispatch(page, action, adapter)
+            if solved is None and score(page, task):
+                solved = round(time.monotonic() - start, 2)
         return dict(
             success=score(page, task),
             done=finished,
             steps=len(trace),
             seconds=round(time.monotonic() - start, 2),
+            solved=solved,
             tokens=(
                 agent.tokens
                 if (finished or not isinstance(agent, Aurafall)) and agent.tokens
                 else None
             ),
+            startup=getattr(agent, "startup", None),
+            cost=round(getattr(agent, "cost", 0), 5) or None,
             models=sorted(getattr(agent, "actual", [])),
             trace=trace,
             outcome=page.evaluate("window.events"),
@@ -247,6 +259,7 @@ def main():
         output.mkdir(parents=True, exist_ok=options.resume)
         config = dict(
             adapter=2,
+            start="ready",
             seed=options.seed,
             tasks=list(tasks),
             agents=options.agents,

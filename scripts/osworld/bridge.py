@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,19 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKER = Path(__file__).resolve()
 
 
+def answer(proc, action):
+    deadline = time.monotonic() + 300
+    while not action.exists():
+        if proc.poll() is not None and not action.exists():
+            raise RuntimeError("Swift worker ended without a response")
+        if time.monotonic() >= deadline:
+            raise TimeoutError("No response from Aurafall")
+        time.sleep(0.01)
+    data = action.read_text()
+    action.unlink()
+    return data
+
+
 def worker(tier):
     """One fresh, isolated Swift test process per phase. Stdout is JSONL only."""
     with tempfile.TemporaryDirectory(prefix="aurafall-guest-") as temp:
@@ -24,33 +38,27 @@ def worker(tier):
         action = directory / "action.json"
         frame = directory / "frame.json"
         env = dict(os.environ, AURAFALL_OSWORLD_DIR=temp, AURAFALL_OSWORLD_TIER=tier)
+        # AURAFALL_TEST_RUNNER measures another build, such as an optimized or an older one.
+        runner = shlex.split(os.getenv("AURAFALL_TEST_RUNNER", "swift test --skip-build"))
         proc = subprocess.Popen(
-            ["swift", "test", "--skip-build", "--filter", "osworldGuestBridge"],
+            [*runner, "--filter", "osworldGuestBridge"],
             cwd=ROOT,
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=sys.stderr,
         )
         try:
+            print(answer(proc, action), flush=True)  # started and ready, like the app in daily use
             for line in sys.stdin:
                 tmp = directory / "next"
                 tmp.write_text(line)
                 tmp.replace(frame)
-                deadline = time.monotonic() + 300
-                while not action.exists():
-                    if proc.poll() is not None and not action.exists():
-                        raise RuntimeError("Swift worker ended without a response")
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("No response from Aurafall")
-                    time.sleep(0.01)
-                data = action.read_text()
-                action.unlink()
+                data = answer(proc, action)
+                print(data, flush=True)
                 if json.loads(data)["tool"] == "done":
                     if proc.wait(timeout=30):
                         raise RuntimeError("Swift bridge failed")
-                    print(data, flush=True)
                     break
-                print(data, flush=True)
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -127,7 +135,10 @@ class Aurafall:
     def __init__(self, tier, command=None):
         self.command = (command or [sys.executable, str(WORKER)]) + [tier]
         self.proc = None
+        self.asked = False
+        self.startup = 0
         self.tokens = 0
+        self.cost = 0
         self.calls = 0
 
     def reset(self, *args):
@@ -143,6 +154,25 @@ class Aurafall:
                 self.proc.wait()
             self.proc.stdout.close()
             self.proc = None
+            self.asked = False
+
+    def read(self):
+        if not select.select([self.proc.stdout], [], [], 340)[0]:
+            raise TimeoutError("No reply from the Mac bridge")
+        line = self.proc.stdout.readline()
+        if not line:
+            raise RuntimeError("Aurafall worker disconnected. Check its stderr.")
+        return json.loads(line)
+
+    def start(self):
+        """Start Aurafall and Claude ahead of the first request, as the app does when it opens."""
+        self.proc = subprocess.Popen(
+            self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        )
+        ready = self.read()
+        if ready["tool"] != "ready":
+            raise RuntimeError("Unexpected first message from the Mac bridge")
+        self.startup = ready["tokens"]
 
     def predict(self, instruction, obs):
         from PIL import Image
@@ -156,21 +186,16 @@ class Aurafall:
             "jpeg": base64.b64encode(buf.getvalue()).decode(),
         }
         if not self.proc:
+            self.start()
+        if not self.asked:
             frame["instruction"] = instruction
-            self.proc = subprocess.Popen(
-                self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
-            )
+            self.asked = True
         if "user_response" in obs:
             frame["answer"] = obs["user_response"]
         for _ in range(4):
             self.proc.stdin.write(json.dumps(frame) + "\n")
             self.proc.stdin.flush()
-            if not select.select([self.proc.stdout], [], [], 340)[0]:
-                raise TimeoutError("No reply from the Mac bridge")
-            line = self.proc.stdout.readline()
-            if not line:
-                raise RuntimeError("Aurafall worker disconnected. Check its stderr.")
-            message = json.loads(line)
+            message = self.read()
             tool, args = message["tool"], message["args"]
             self.calls += 1
             try:
@@ -184,6 +209,7 @@ class Aurafall:
                 continue
             if tool == "done":
                 self.tokens += message["tokens"]
+                self.cost += message["cost"]
             return args.get("question") or args.get("description") or tool, actions
         raise RuntimeError("Repeated invalid actions")
 

@@ -30,13 +30,14 @@ final class PretendMac {
     private var buttons: [(label: String, press: () -> Void)] = []
 
     static let apps = ["Cursor", "Terminal", "Google Chrome", "Slack", "Notes", "Finder", "Visual Studio Code", "Safari", "Docker", "Notion", "ChatGPT", "Claude"]
+    private static let bundleIDs = ["ChatGPT": "com.openai.chat", "Claude": "com.anthropic.claudefordesktop", "Slack": "com.tinyspeck.slackmacgap"]
     private static let looking: Set<String> = ["screenshot", "wait", "set_status", "ui_tree", "list_apps", "list_windows", "browser_tabs", "browser_read", "agent_results", "confirm_action"]
 
     var page: String { get { tabs.isEmpty ? "" : tabs[tab] } set { if tabs.isEmpty { tabs = [newValue]; tab = 0 } else { tabs[tab] = newValue } } }
 
     func run(_ name: String, _ a: [String: Any]) async -> ToolResult {
-        if name == "front_app" { return ToolResult(text: front) }
-        if name == "front_text" { return ToolResult(text: contents(of: a["app"] as? String, asText: true).joined(separator: "\n")) }
+        if name == "front_app" { return ToolResult(text: Self.bundleIDs[front] ?? front) }
+        if name == "front_text" { return ToolResult(text: contents(of: Self.bundleIDs.first { $0.value == a["app"] as? String }?.key ?? a["app"] as? String, asText: true).joined(separator: "\n")) }
         let detail = a.sorted { $0.key < $1.key }.map { "\($0.value)" }.joined(separator: " ").replacingOccurrences(of: "\n", with: "⏎")
         log.append(Action(name: name, detail: String(detail.prefix(60)), at: Date()))
         func s(_ key: String) -> String { a[key] as? String ?? "" }
@@ -44,6 +45,7 @@ final class PretendMac {
             switch name {
             case "screenshot": break
             case "set_status", "quick": return ToolResult(text: "ok")
+            case "watch_chat_response": return ToolResult(text: "Tracking armed. Send the message once. Only a response the app can verify will be announced as finished.")
             case "annotate": pointed.append(a); return ToolResult(text: "Drawn.")
             case "remember", "show_text", "clear_annotations", "move_mouse", "scroll", "set_reply_style": return ToolResult(text: "Done.")
             case "open_app", "activate_app": try await open(s("name") + s("app"))
@@ -156,6 +158,7 @@ final class PretendMac {
             switch keys {
             case "cmd+n", "cmd+shift+o": return chats[openChat]!.clear()
             case "escape": return chats[openChat]!.stop()
+            case "shift+return": return chats[openChat]!.type("\n")
             case "cmd+shift+c": clipboard = chats[openChat]!.lastAnswer ?? ""; return
             default: break
             }
@@ -172,6 +175,7 @@ final class PretendMac {
         case ("Cursor", "cmd+p"): (focus, typed) = ("files", "")
         case ("Cursor", "cmd+l"), ("Cursor", "cmd+i"): focus = "chat"
         case ("Cursor", "ctrl+`"): focus = focus == "terminal" ? "" : "terminal"
+        case ("Slack", "shift+return") where focus.isEmpty: draft += "\n"
         case ("Slack", "cmd+k"): (focus, typed) = ("switcher", "")
         case ("Google Chrome", "cmd+l"): (focus, typed) = ("address", "")
         case ("Google Chrome", "cmd+t"): tabs.append("chrome://newtab"); tab = tabs.count - 1; (focus, typed) = ("address", "")

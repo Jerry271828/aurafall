@@ -59,6 +59,11 @@ def summary(spec, results):
             matched_tokens=(
                 sum(results[k][name]["tokens"] for k in paired) if paired else None
             ),
+            cost=(
+                round(sum(r["cost"] for r in rows), 4)
+                if all(r.get("cost") for r in rows)
+                else None
+            ),
             reached_limit=sum(not r["done"] for r in rows),
             versions=sorted({m for r in rows for m in r.get("models", [])}),
         )
