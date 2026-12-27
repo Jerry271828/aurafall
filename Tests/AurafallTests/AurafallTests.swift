@@ -170,6 +170,9 @@ private func fakeInfo(_ n: FakeNode, _ layer: String?) -> UIElementInfo {
     #expect(WindowLayout.frame("tile_left", in: vf) == CGRect(x: 0, y: 25, width: 720, height: 875))
     #expect(WindowLayout.frame("tile_right", in: vf) == CGRect(x: 720, y: 25, width: 720, height: 875))
     #expect(WindowLayout.frame("nope", in: vf) == nil)
+    let left = CGRect(x: 0, y: 25, width: 720, height: 875)
+    #expect(WindowLayout.isAt(left, CGRect(x: 0, y: 25, width: 800, height: 870)))        // an app that can't get narrower
+    #expect(!WindowLayout.isAt(left, CGRect(x: 0, y: 25, width: 1440, height: 875)) && !WindowLayout.isAt(left, CGRect(x: 90, y: 25, width: 720, height: 875)))
     #expect(WindowLayout.topLeft(CGRect(x: 0, y: 0, width: 1440, height: 875), primaryHeight: 900) == CGRect(x: 0, y: 25, width: 1440, height: 875))
 }
 
@@ -465,6 +468,33 @@ func e2eEarlyStartWaitsForTheUser() async throws {
         #expect(await AppControl.waitUntil(6) { session.phase == .idle })
         let heard = try String(contentsOfFile: claude.path + ".heard", encoding: .utf8).split(separator: "\n")
         #expect(heard.count == 2 && heard[0].contains("starting up") && heard[1].contains("haiku"), "\(heard)")
+    }
+
+    /// Claude keeps a conversation for an hour, so a word now and then saves starting again; nobody sees it, and it ends once it doesn't help.
+    @MainActor @Test func claudeIsKeptReadyWhileNobodyAsks() async throws {
+        let agent = Agent.shared, session = Session.shared, settings = AppSettings.shared, usual = Agent.refreshAfter
+        let claude = try makeClaude("""
+        n=0; while read -r line; do printf '%s\\n' "$line" >> "$0.heard"; n=$((n+1))
+        [ $n -lt 4 ] && read=7000 || read=0
+        [ $n -eq 2 ] && read=0 && failed=true || failed=false   # once without a connection
+        echo "{\\"type\\":\\"result\\",\\"is_error\\":$failed,\\"usage\\":{\\"cache_read_input_tokens\\":$read}}"; done
+        """)
+        agent.interrupt()
+        (settings.claudePath, settings.speakReplies, Agent.sharesScreen, Agent.refreshAfter, session.phase, session.reply) = (claude.path, false, false, 0.3, .idle, nil)
+        defer {
+            agent.interrupt(); Agent.clearHistory()
+            (settings.claudePath, settings.speakReplies, Agent.sharesScreen, Agent.refreshAfter, session.phase, session.reply) = ("", true, true, usual, .idle, nil)
+            for file in [claude.path, claude.path + ".heard"] { try? FileManager.default.removeItem(atPath: file) }
+        }
+        func heard() -> [Substring] { ((try? String(contentsOfFile: claude.path + ".heard", encoding: .utf8)) ?? "").split(separator: "\n") }
+        session.submit("Write a haiku about rain.")
+        #expect(await AppControl.waitUntil(6) { heard().count == 4 && !agent.warming })
+        #expect(heard()[0].contains("haiku") && heard()[1...].allSatisfy { $0.contains("keeps you ready") }, "\(heard())")
+        #expect(session.phase == .idle && session.reply == nil && agent.isRunning)
+        try await Task.sleep(for: .seconds(1))
+        #expect(heard().count == 4)   // the last one had to read everything again
+        session.submit("Another one.")
+        #expect(await AppControl.waitUntil(6) { heard().count == 5 && session.phase == .idle })
     }
 
     /// Without a connection the request isn't lost: it carries on by itself, for a while.

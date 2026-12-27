@@ -127,6 +127,10 @@ func e2eVibeCoding(_ chain: Chain) async throws {
     #expect(chain("Open Cursor and Terminal.") == [.openApp("Cursor"), .openApp("Terminal")])
     #expect(chain("open Cursor, then go to localhost 3000 and scroll down") == [.openApp("Cursor"), local, .scroll(ComputerControl.pageScroll)])
     #expect(chain("Open localhost:3000") == [local])
+    let beside: [QuickRoute] = [.window(.left, app: "Cursor"), .window(.right, app: "Google Chrome")]
+    for text in ["Put Cursor on the left and Chrome on the right.", "put Cursor and Chrome side by side", "Can you open the Cursor and Chrome windows next to each other?"] { #expect(chain(text) == beside, "\(text)") }
+    #expect(chain("put Chrome on the right and open a new tab") == [.window(.right, app: "Google Chrome"), .press("cmd+t", done: "New tab.")])
+    for text in ["put Cursor and Foo side by side", "put Cursor and Cursor side by side", "put Cursor on the left and Foo on the right", "open Cursor and Terminal side by side and start the dev server"] { #expect(chain(text) == nil, "\(text)") }
     #expect(chain("go to Chrome and open a new tab") == [.openApp("Google Chrome"), .press("cmd+t", done: "New tab.")])
     #expect(chain("Go to the terminal, type npm run dev and then press enter") == [.openApp("Terminal"), .type("npm run dev"), .press("enter", done: "Pressed enter.")])
     for text in ["open Notes and write a list", "open Cursor and ask the chat to fix it", "type salt and pepper", "search google for salt and notes",

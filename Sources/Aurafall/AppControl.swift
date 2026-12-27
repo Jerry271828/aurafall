@@ -29,6 +29,11 @@ enum WindowLayout {
         }
     }
 
+    /// Some apps can't get as narrow as half the screen, and terminals only fit whole letters.
+    static func isAt(_ place: CGRect, _ window: CGRect) -> Bool {
+        abs(window.minX - place.minX) <= 2 && window.width < place.width * 1.5
+    }
+
     /// NSScreen rects are bottom-left based; AX/CG use top-left from the primary display.
     static func topLeft(_ r: CGRect, primaryHeight: CGFloat) -> CGRect {
         CGRect(x: r.minX, y: primaryHeight - r.maxY, width: r.width, height: r.height)
@@ -340,6 +345,32 @@ enum AppControl {
             AX.setFrame(win, target)
         }
         return "\(action) applied to \(app.localizedName ?? "window")."
+    }
+
+    enum Arrangement: String { case left = "tile_left", right = "tile_right", minimized = "minimize", fullScreen, notFullScreen }
+
+    /// For requests done without Claude, who would see if it hadn't worked: this looks itself, and throws so that Claude takes over.
+    static func arrange(_ app: NSRunningApplication, _ arrangement: Arrangement) async throws -> String {
+        let win = try window(app: app, title: nil), name = app.localizedName ?? "The window"
+        var isFullScreen: Bool { AX.attr(win, "AXFullScreen") as? Bool ?? false }
+        let isDone: () -> Bool, done: String
+        var action = arrangement.rawValue
+        switch arrangement {
+        case .minimized:
+            (isDone, done) = ({ AX.attr(win, kAXMinimizedAttribute) as? Bool == true }, "Minimized \(name).")
+        case .fullScreen, .notFullScreen:
+            let wanted = arrangement == .fullScreen
+            (isDone, done) = ({ isFullScreen == wanted }, wanted ? "\(name) is full screen." : "\(name) is no longer full screen.")
+            if isDone() { return done }
+            action = "fullscreen"   // switches back and forth
+        case .left, .right:
+            guard !isFullScreen, let place = WindowLayout.frame(arrangement.rawValue, in: visibleFrame(of: win)) else { throw ToolError.failed("\(name) is full screen, so it can't be put beside another window") }
+            isDone = { AX.frame(win).map { WindowLayout.isAt(place, $0) } ?? false }
+            done = "\(name) is on the \(arrangement == .left ? "left" : "right")."
+        }
+        _ = try windowAction(app: app, title: nil, action: action, frame: nil)
+        guard await waitUntil(2, isDone) else { throw ToolError.failed("\(name)'s window didn't change as asked (\(action))") }
+        return done
     }
 
     /// Visible frame (minus menu bar and Dock) of the screen holding the window, in global top-left coordinates.

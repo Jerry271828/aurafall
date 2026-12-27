@@ -9,6 +9,7 @@ enum QuickRoute: Equatable {
     case type(String)
     case clickHere(CGMouseButton, count: Int) // wherever the pointer is
     case otherWindow(app: String?)            // nil = the front app
+    case window(AppControl.Arrangement, app: String?)   // nil = the front app
     case stayAwake(StayAwakeRequest)
 
     private static let sentientName = #"(?:os\s+)?senti(?:ent|ant|nel|nal)(?:\s+os)?"#
@@ -58,7 +59,8 @@ enum QuickRoute: Equatable {
         "find next": .press("cmd+g", done: "Next match."),
         "find previous": .press("cmd+shift+g", done: "Previous match."),
         "reset zoom": .press("cmd+0", done: "Reset zoom."),
-        "open a new window": .press("cmd+n", done: "New window.")
+        "open a new window": .press("cmd+n", done: "New window."),
+        "close tab": .press("cmd+w", done: "Closed the tab.")
     ]
 
     private static func exact(_ text: String, browser: Bool) -> QuickRoute? {
@@ -92,6 +94,7 @@ enum QuickRoute: Equatable {
             }
         }
         return away(s) ?? move(s, inBrowser: inBrowser, appNamed: appNamed) ?? input(s, lastScroll: lastScroll) ?? open(s, appNamed: appNamed)
+            ?? arrange(s, inBrowser: inBrowser, appNamed: appNamed)
     }
 
     /// The request without the "hey, can you" and "please" around it.
@@ -123,16 +126,18 @@ enum QuickRoute: Equatable {
     /// Everything asked for, in order, if each part is simple enough; else nil and Claude does all of it.
     static func chain(_ text: String, inBrowser: Bool = false, lastScroll: Int? = nil, appNamed: (String) -> String?) -> [QuickRoute]? {
         if let one = parse(text, inBrowser: inBrowser, lastScroll: lastScroll, appNamed: appNamed) { return [one] }
+        if let pair = sideBySide(text, appNamed: appNamed) { return pair }
         let parts = parts(text)
         guard parts.count > 1 else { return nil }
         var routes: [QuickRoute] = [], inBrowser = inBrowser
         for part in parts {
             var route = parse(part, inBrowser: inBrowser, appNamed: appNamed)
             if route == nil, case .openApp = routes.last { route = parse("open " + part, appNamed: appNamed) }   // "open Cursor and Terminal"
+            if route == nil, case .window = routes.last { route = parse("put " + part, appNamed: appNamed) }    // "put Cursor on the left and Chrome on the right"
             switch route {
             case nil, .askSentient: return nil
             case .openURL: inBrowser = true
-            case .openApp(let name): inBrowser = Browser.allCases.contains { $0.name == name }
+            case .openApp(let name), .window(_, app: let name?): inBrowser = Browser.allCases.contains { $0.name == name }
             default: break
             }
             routes.append(route!)
@@ -161,6 +166,32 @@ enum QuickRoute: Equatable {
         return nil
     }
 
+    /// The window in front, or an app's place on the screen.
+    private static func arrange(_ s: String, inBrowser: Bool, appNamed: (String) -> String?) -> QuickRoute? {
+        let fullScreen = #"full[\s-]?screen(?:\s+mode)?"#, thisWindow = #"(?:the|this|my)\s+window"#
+        if matches(#"^minimi[sz]e(?:\s+(?:it|this|that|"# + thisWindow + "))?$", s) { return .window(.minimized, app: nil) }
+        if matches(#"^(?:make|put)\s+"# + thisWindow + #"\s+(?:in(?:to)?\s+)?"# + fullScreen + "$", s) { return .window(.fullScreen, app: nil) }
+        // In a browser this may be about the video on the page, and "save" about a form.
+        if !inBrowser {
+            if matches(#"^(?:(?:go|enter|switch)\s+(?:(?:to|into)\s+)?|(?:make|put)\s+(?:it|this)\s+(?:in(?:to)?\s+)?)?"# + fullScreen + "$", s) { return .window(.fullScreen, app: nil) }
+            if matches(#"^(?:exit|leave)\s+"# + fullScreen + "$", s) { return .window(.notFullScreen, app: nil) }
+            if matches(#"^save(?:\s+(?:(?:the|this|my)\s+)?(?:file|document))?$"#, s) { return .press("cmd+s", done: "Pressed command S.") }
+        }
+        let side = #"\s+(?:on|to)\s+(?:the\s+)?(left|right)(?:\s+(?:side|half))?(?:\s+of\s+(?:the|my)\s+screen)?$"#
+        guard let end = capture(side, s)?.lowercased() else { return nil }
+        let place: AppControl.Arrangement = end == "left" ? .left : .right
+        if matches(#"^(?:put|move)\s+"# + thisWindow + side, s) { return .window(place, app: nil) }
+        return capture(#"^(?:put|move)\s+(?:the\s+)?(.+?)(?:\s+window)?"# + side, s).flatMap(appNamed).map { .window(place, app: $0) }
+    }
+
+    /// "Put Cursor and Chrome side by side."
+    private static func sideBySide(_ text: String, appNamed: (String) -> String?) -> [QuickRoute]? {
+        let s = core(text), verb = #"^(?:put|open|show)\s+(?:the\s+)?"#, end = #"(?:\s+(?:apps|windows))?\s+(?:side\s+by\s+side|next\s+to\s+each\s+other)$"#
+        guard let left = capture(verb + #"(.+?)\s+and\s+.+?"# + end, s).flatMap(appNamed),
+              let right = capture(verb + #".+?\s+and\s+(?:the\s+)?(.+?)"# + end, s).flatMap(appNamed), left != right else { return nil }
+        return [.window(.left, app: left), .window(.right, app: right)]
+    }
+
     /// Keys, clicks and short typing, only when the whole request is that and nothing is left to work out.
     private static func input(_ s: String, lastScroll: Int?) -> QuickRoute? {
         if let last = lastScroll {
@@ -170,6 +201,7 @@ enum QuickRoute: Equatable {
         for (pattern, keys, done) in [
             (#"zoom\s+in"#, "cmd+=", "Zoomed in."), (#"zoom\s+out"#, "cmd+-", "Zoomed out."),
             (#"undo(?:\s+(?:that|it|this))?"#, "cmd+z", "Undid that."), (#"redo(?:\s+(?:that|it|this))?"#, "cmd+shift+z", "Redid that."),
+            (#"paste(?:\s+(?:it|that|this))?(?:\s+here)?"#, "cmd+v", "Pasted."),
         ] where matches("^(?:\(pattern))$", s) { return .press(keys, done: done) }
         if let said = capture(#"^(?:press|hit)\s+(?:the\s+)?(.+?)(?:\s+key)?$"#, s), let keys = keyCombo(said) { return .press(keys, done: "Pressed \(keys).") }
         if let kind = capture(#"^((?:(?:double|right|left)[\s-]+)?click)(?:\s+(?:here|there|it|that|this))?$"#, s)?.lowercased() {
@@ -216,6 +248,7 @@ enum QuickRoute: Equatable {
             (#"(?:open\s+)?(?:an?\s+|the\s+)?new\s+ta[bg]"#, "cmd+t", "New tab."),
             (#"go\s+back(?:\s+a\s+page)?|previous\s+page"#, "cmd+[", "Went back."),
             (#"go\s+forward(?:\s+a\s+page)?"#, "cmd+]", "Went forward."),
+            (#"close\s+(?:(?:the|this|that)\s+)?(?:current\s+)?tab"#, "cmd+w", "Closed the tab."),
             (#"(?:refresh|reload)(?:\s+(?:the|this))?(?:\s+(?:page|tab))?"#, "cmd+r", "Reloaded."),
         ] where matches("^(?:\(pattern))$", s) { return .press(keys, done: done) }
         return nil
@@ -228,10 +261,14 @@ enum QuickRoute: Equatable {
     }()
 
     private static func open(_ s: String, appNamed: (String) -> String?) -> QuickRoute? {
-        if let query = capture(#"^(?:search\s+(?:google|the\s+web|online)\s+for|google\s+search(?:\s+for)?)\s+(.+)$"#, s),
-           !matches(#"\b(?:and|then)\b"#, query) {   // "… and open the first one" is more than a search
-            var url = URLComponents(string: "https://www.google.com/search")!
-            url.queryItems = [URLQueryItem(name: "q", value: query)]
+        for (pattern, page, field) in [
+            (#"^(?:search\s+(?:google|the\s+web|online)\s+for|google\s+search(?:\s+for)?)\s+(.+)$"#, "https://www.google.com/search", "q"),
+            (#"^(?:search\s+(?:on\s+)?you\s?tube\s+for|you\s?tube\s+search(?:\s+for)?)\s+(.+)$"#, "https://www.youtube.com/results", "search_query"),
+            (#"^(?:search\s+for|look\s+up)\s+(.+)\s+on\s+you\s?tube$"#, "https://www.youtube.com/results", "search_query"),
+        ] {
+            guard let query = capture(pattern, s), !matches(#"\b(?:and|then)\b"#, query) else { continue }   // "… and open the first one" is more than a search
+            var url = URLComponents(string: page)!
+            url.queryItems = [URLQueryItem(name: field, value: query)]
             // Form-style query parsers read a raw plus as a space (e.g. C++).
             url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
             return url.url.map(QuickRoute.openURL)
@@ -308,6 +345,9 @@ enum QuickRoute: Equatable {
             return "Clicked."
         case .otherWindow(let app):
             return try await AppControl.otherWindow(of: try AppControl.find(app))
+        case .window(let arrangement, let app):
+            if let app { try await AppControl.open(app) }
+            return try await AppControl.arrange(try AppControl.find(app), arrangement)
         case .stayAwake(let request):
             return try request.carryOut()
         }
@@ -334,7 +374,7 @@ enum QuickRoute: Equatable {
     var claudeCanRetry: Bool { switch self { case .askSentient, .stayAwake: false; default: true } }
 
     /// Scrolling and tabs show their own result; announcing each one would only slow down the next command.
-    var isSpoken: Bool { switch self { case .scroll, .press, .type, .clickHere, .otherWindow: false; default: true } }
+    var isSpoken: Bool { switch self { case .scroll, .press, .type, .clickHere, .otherWindow, .window: false; default: true } }
 
     var label: String {
         switch self {
@@ -346,6 +386,7 @@ enum QuickRoute: Equatable {
         case .type: "Typing"
         case .clickHere: "Clicking"
         case .otherWindow: "Switching window"
+        case .window: "Arranging windows"
         case .stayAwake(let request): request.kind == .off ? "Letting your Mac sleep" : "Keeping your Mac awake"
         }
     }
