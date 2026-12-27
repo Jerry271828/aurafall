@@ -26,6 +26,8 @@ final class Voice {
     private static let unfinishedPause: TimeInterval = 1.8
     /// How often to look at whose voice it is while someone keeps talking.
     private static let earEvery: TimeInterval = 0.4
+    /// What is said this soon after a request that ended while others were talking is the rest of their sentence.
+    private static let breath: TimeInterval = 1
     /// How long it has to be quiet for each look at the words. The first gives Claude a head start, but can miss a soft last letter
     /// ("tests" → "test"); the second is what counts.
     private static let looks: [TimeInterval] = [0.1, 0.25]
@@ -52,6 +54,7 @@ final class Voice {
     private var isForName = false             // the microphone was opened to wait for its name
     private var farWords = 0                  // how much of the live text was said by others in the room
     private var ear = OwnWords()              // whose the current request is
+    private var othersGoOnAt = Date.distantPast   // when a request last ended while others were talking
 
     func toggle() {
         if Session.shared.micOn { stop() } else { Task { await start() } }
@@ -334,7 +337,7 @@ final class Voice {
     /// The pause itself is used to transcribe and to let Claude begin; talking again takes that back.
     private func followRequest() async {
         let session = Session.shared, began = Date()
-        ear = OwnWords()
+        ear = OwnWords(isRest: began.timeIntervalSince(othersGoOnAt) < Self.breath)
         var transcript: String?, isInstant = false, looked = 0, hasBegun = false, who = VoiceCheck.Verdict.off, nextEar = began + Self.earEvery
         func startOver() {
             (transcript, isInstant, looked, hasBegun, who) = (nil, false, 0, false, .off)
@@ -350,7 +353,10 @@ final class Voice {
                 if VoiceCheck.shared.isOn, Date() > nextEar {
                     let wasOwner = isOwner, isOver = await ear.pick(from: tap.samplesSoFar()).isOver
                     guard !Task.isCancelled else { return }
-                    if isOver { return await endRequest(nil) }   // no need to wait until the others are quiet too
+                    if isOver {   // no need to wait until the others are quiet too
+                        othersGoOnAt = Date()
+                        return await endRequest(nil)
+                    }
                     if isOwner, !wasOwner, !liveText.isEmpty {
                         session.input = liveText
                         openAhead(liveText)

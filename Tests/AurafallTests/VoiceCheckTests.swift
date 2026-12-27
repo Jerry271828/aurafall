@@ -167,6 +167,24 @@ extension SharedAgentTests {
         #expect(heard.who == .off && heard.shares.isEmpty && ear.isOwner)
     }
 
+    /// The owner's request has ended, and somebody else is in the middle of a sentence. This one sounds a little like the owner, and the less of it is left, the more.
+    @MainActor @Test func theRestOfTheirSentenceIsNoRequest() async throws {
+        let before = VoiceCheck.shared, remark = "did you see the game last night, it was really good and then we went home", requests = ["scroll down", "open the calendar for next week"]
+        VoiceCheck.shared = try await ownersCheck()
+        AppSettings.shared.onlyMyVoice = true
+        defer {
+            for profile in VoiceCheck.shared.profiles { try? VoiceCheck.shared.forget(profile) }
+            (VoiceCheck.shared, AppSettings.shared.onlyMyVoice) = (before, false)
+        }
+        await record([(others[0], 175, remark)] + requests.map { (owner, 175, $0) })
+        let theirs = try spoken(remark, by: others[0])
+        for left in [0.7, 1, 1.3, 1.6, 2, 3] {
+            let ear = OwnWords(isRest: true), heard = await ear.pick(from: Array(theirs.suffix(Int(left * 16_000))))
+            #expect(!heard.who.isObeyed && !ear.isOwner && !heard.isOver, "\(left) s")
+        }
+        for request in requests { #expect(await OwnWords(isRest: true).pick(from: try spoken(request, by: owner)).who == .owner) }   // the owner can ask for more right away
+    }
+
     /// Two people talk at the same time: only the words of those who count are heard, and it is known who says what.
     @MainActor @Test func voicesAreToldApartWhileTheyTalkAtOnce() async throws {
         let before = VoiceCheck.shared, request = "open the calendar for next week", remark = "did you see the game last night, it was really good", guest = others[2]
@@ -382,8 +400,8 @@ func e2eTellsRealPeopleApart() async throws {
     }
     func speech(_ samples: [Float]) -> [Float] { VoiceCheck.stretches(in: samples).flatMap { samples[$0] } }
     /// As while listening: looked at every 0.4 s. `shown` is when the words appear, `end` when it noticed that somebody else goes on.
-    func follow(_ samples: [Float]) async -> (heard: OwnWords.Heard, isCut: Bool, shown: Double?, end: Double?) {
-        let ear = OwnWords()
+    func follow(_ samples: [Float], isRest: Bool = false) async -> (heard: OwnWords.Heard, isCut: Bool, shown: Double?, end: Double?) {
+        let ear = OwnWords(isRest: isRest)
         var heard = OwnWords.Heard(), shown: Double?, end: Double?
         for upTo in Array(stride(from: 6_400, to: samples.count, by: 6_400)) + [samples.count] {
             heard = await ear.pick(from: Array(samples.prefix(upTo)))
@@ -401,7 +419,7 @@ func e2eTellsRealPeopleApart() async throws {
     defer { (VoiceCheck.shared, AppSettings.shared.onlyMyVoice) = (before, false) }
     var refused: [Double: [Bool]] = [:], sameSex: [Double: [Bool]] = [:], otherSex: [Double: [Bool]] = [:], alone: [(isObeyed: Bool, isCut: Bool, shown: Double?)] = [], strangersAlone: [(isObeyed: Bool, isShown: Bool, isUnsure: Bool)] = []
     var ownerUnlocks: [Double: [Bool]] = [:], othersUnlock: [Double: [Bool]] = [:], addedUnlocks: [Bool] = []
-    var obeyed: [Double: [Bool]] = [:], ended: [Double: [Double]] = [:], ownCut: [Double: [Double]] = [:], othersCut: [Double: [Double]] = [:]
+    var obeyed: [Double: [Bool]] = [:], ended: [Double: [Double]] = [:], ownCut: [Double: [Double]] = [:], othersCut: [Double: [Double]] = [:], rests: [Bool] = []
     for room in ProcessInfo.processInfo.environment["AURAFALL_SPEECH"]!.split(separator: ",").map({ URL(fileURLWithPath: String($0)) }) {
         let list = (try? String(contentsOf: room.deletingLastPathComponent().appendingPathComponent("SPEAKERS.TXT"), encoding: .utf8))?.split(separator: "\n").map { $0.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) } }
         var people: [Person] = [], voices: [String: [Double: [[Float]]]] = [:]
@@ -456,6 +474,7 @@ func e2eTellsRealPeopleApart() async throws {
                 for pause in pauses {
                     let own = Array(owner.said[k].prefix(40_000)), next = own.count + Int(pause * 16_000), all = own + [Float](repeating: 0, count: next - own.count) + stranger.said[k].prefix(56_000)
                     let (heard, _, _, end) = await follow(all)
+                    for left in [1.0, 1.5, 2] where end.map({ Double(all.count) / 16_000 - $0 >= left }) == true { rests.append(await follow(Array(all.suffix(Int(left * 16_000))), isRest: true).heard.who.isObeyed) }
                     func cut(_ range: Range<Int>) -> Double {
                         let voiced = VoiceCheck.stretches(in: all).flatMap { Array($0.clamped(to: range)) }
                         guard let kept = heard.shares.first?.sound else { return 1 }
@@ -481,6 +500,8 @@ func e2eTellsRealPeopleApart() async throws {
         let ends = ended[pause]!.sorted()
         print("REQUEST and somebody else \(pause) s later: obeyed \(share(obeyed[pause]!)), left out: owner's \(percent(ownCut[pause]!)), other's \(percent(othersCut[pause]!)), ended \(String(format: "%.1f", ends[ends.count / 2])) s after they began, too early \(share(ends.map { $0 < 0 }))")
     }
+    print("REQUEST the rest of what somebody else says after it has ended: obeyed \(share(rests))")
+    #expect(Double(rests.filter { $0 }.count) / Double(max(1, rests.count)) < 0.02)
     #expect(Double(alone.filter { !$0.isObeyed }.count) / Double(alone.count) < 0.06)
     #expect(Double(sameSex[3]!.filter { $0 }.count) / Double(sameSex[3]!.count) < 0.05)
 }
@@ -523,7 +544,8 @@ func e2eOnlyTheOwnerIsObeyed() async throws {
         return (at, isShown)
     }
     func requests() -> [String] { session.transcript.filter { $0.hasPrefix("You:") } }
-    let other = others[0], long = "make the text on this page bigger", remark = "did you see the game last night, it was really good"
+    let other = "Rocko (English (US))"   // as different from the owner as people are, and easy to understand
+    let long = "make the text on this page bigger", remark = "did you see the game last night, it was really good"
     var did: [(what: String, at: Double?, isShown: Bool, isExpected: Bool)] = []
     func listen(_ what: String, _ parts: [(String, String, Double)], isExpected: Bool, until isDone: () -> Bool) async throws {
         let (at, isShown) = try await say(parts, until: isDone)

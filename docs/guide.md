@@ -118,7 +118,7 @@ This is new, and has worked on the real lock screen of one Mac so far (macOS 27.
   - Each of you reads four sentences aloud once, which takes about 20 seconds. You can whisper or mumble afterwards.
   - Everybody else is left out, even while you talk, except when they say "stop". If they talk the whole time, a few of their words can still slip in. With several people, Claude is told who said what.
   - If it isn't sure it was one of you, it does nothing and says so. "Hi Jarvis" and "bye Jarvis" still work then.
-  - It isn't a lock: someone who sounds like you, a recording or an AI copy of your voice can get through.
+  - It isn't a lock: someone who sounds like you, a recording or an AI copy of your voice can get through, and now and then so can a word or two from somebody else.
   - Your Mac keeps numbers that describe each voice and three seconds of its sound, and sends them nowhere. **Delete** removes them.
 - **It can make mistakes.** Keep an eye on it, especially with anything important.
 - Memory and settings stay on your Mac. Usage counts toward your Claude plan, or is billed by the other AI you chose, and toward your ChatGPT plan if you use Codex.

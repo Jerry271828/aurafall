@@ -21,6 +21,8 @@ final class OwnWords {
     private enum Kind { case original, own, rest }
 
     private let check: VoiceCheck
+    /// Others were in the middle of a sentence when this began. A second of the rest can sound like somebody who counts, so then they have to be recognized for sure.
+    private let isRest: Bool
     private var ears: [Ear]?
     private var known: [Part: [Float]] = [:]   // how parts of the recording sound
     /// Somebody who counts has been recognized, or everyone counts.
@@ -42,7 +44,7 @@ final class OwnWords {
     /// So much of others' talking makes a difference, and so long a silence of one's own ends a request while they go on.
     private static let someTalk = 0.3, ownPause = 1.2
 
-    init(_ check: VoiceCheck? = nil) { self.check = check ?? .shared }
+    init(_ check: VoiceCheck? = nil, isRest: Bool = false) { (self.check, self.isRest) = (check ?? .shared, isRest) }
 
     func pick(from samples: [Float]) async -> Heard {
         guard check.isOn, await check.load() else { isOwner = true; return Heard() }
@@ -70,6 +72,7 @@ final class OwnWords {
             return Heard(who: isUnsure ? .unsure : .someoneElse)
         }
         if speaking.contains(where: \.isSure) { isOwner = true }
+        guard isOwner || !isRest else { return Heard(who: .someoneElse) }
         isCut = speaking.contains(where: \.isCut)
         let kept = shares.map { AudioTap.levels($0.sound) }, end = shares.compactMap(\.stretches.last?.upperBound).max() ?? 0
         let goOn = levels.indices.filter { i in i * frame > end && levels[i] > loud && kept.allSatisfy { $0[i] < levels[i] * Self.gone } && found.allSatisfy { $0.strangers.contains { $0.contains(i * frame) } } }.count * frame
@@ -124,7 +127,7 @@ final class OwnWords {
         func verdict(_ parts: [Speech]) -> (who: VoiceCheck.Verdict, isSure: Bool) {
             guard !parts.isEmpty else { return (.someoneElse, false) }
             let voice = average(parts), said = Double(parts.reduce(0) { $0 + $1.count }) / Dictation.sampleRate, seconds = max(said, min(total, Self.long))
-            return (check.verdict(on: voice, lasting: seconds, of: ear.guest), said >= Self.long || check.likeness(voice, to: ear.guest) >= VoiceCheck.needed(for: seconds) + Self.sure)
+            return (check.verdict(on: voice, lasting: seconds, of: ear.guest), said >= Self.long && !isRest || check.likeness(voice, to: ear.guest) >= VoiceCheck.needed(for: seconds) + Self.sure)
         }
         var (who, isSure) = verdict(own)
         if who == .someoneElse, verdict(others).who != .someoneElse { who = .unsure }
