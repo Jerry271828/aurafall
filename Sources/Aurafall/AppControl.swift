@@ -168,7 +168,9 @@ enum AppControl {
     }
 
     private static let appFolders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities",
-                                     "/System/Library/CoreServices", NSHomeDirectory() + "/Applications"]
+                                     NSHomeDirectory() + "/Applications"]
+    /// Mostly parts of macOS that have nothing to show, such as "ControlCenter" and "Dock".
+    private static let systemFolder = "/System/Library/CoreServices"
 
     private static var diskNames: (until: ContinuousClock.Instant, names: [String])?
 
@@ -183,20 +185,22 @@ enum AppControl {
         return bestName(name, among: regularApps().compactMap(\.localizedName) + onDisk)
     }
 
-    private static let nicknames = ["vscode": "visualstudiocode"]
+    private static let nicknames = ["vscode": "visualstudiocode", "code": "visualstudiocode", "settings": "systemsettings"]
+    /// People leave these out.
+    private static let makers = ["google", "microsoft", "adobe"]
     private static func joined(_ name: String) -> String { name.lowercased().filter { $0.isLetter || $0.isNumber } }
 
-    /// The exact name, give or take spaces ("chat GPT"), else the only one ending in that word ("chrome" → "Google Chrome").
+    /// The exact name, give or take spaces ("chat GPT") and its maker ("chrome" → "Google Chrome").
+    /// Not any other last word: "show me the desktop" isn't about GitHub Desktop, nor "the time" about Screen Time.
     static func bestName(_ name: String, among names: [String]) -> String? {
         let q = name.lowercased(), said = joined(q)
         if let exact = names.first(where: { $0.lowercased() == q }) { return exact }
-        if !said.isEmpty, let same = names.first(where: { joined($0) == (nicknames[said] ?? said) }) { return same }
-        let endings = Set(names.filter { $0.lowercased().hasSuffix(" " + q) })
-        return endings.count == 1 ? endings.first : nil
+        guard !said.isEmpty else { return nil }
+        return ([nicknames[said] ?? said] + makers.map { $0 + said }).lazy.compactMap { full in names.first { joined($0) == full } }.first
     }
 
     private static func locate(_ name: String) throws -> URL {
-        let dirs = appFolders
+        let dirs = appFolders + [systemFolder]
         let target = name.hasSuffix(".app") ? name : name + ".app"
         let fm = FileManager.default
         if let url = dirs.map({ URL(fileURLWithPath: $0).appendingPathComponent(target) }).first(where: { fm.fileExists(atPath: $0.path) }) {

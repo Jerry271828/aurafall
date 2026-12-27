@@ -183,7 +183,9 @@ func e2eVibeCoding(_ chain: Chain) async throws {
     }
     func chat(_ s: String) -> String? { QuickRoute.chatApp(in: s) { apps[$0.lowercased()] } }
     #expect(chat("Ask ChatGPT what a git rebase is.") == "ChatGPT" && chat("Tell the dev channel on Slack that the fix is live") == "Slack")
-    for text in ["Ask ChatGPT.", "Ask ChatGPT what this error means", "Summarize this page on Slack", "Ask Claude what a rebase is", "Slack is slow, tell me why"] { #expect(chat(text) == nil, "\(text)") }
+    #expect(chat("Tell Sam on Slack about the email") == "Slack")
+    for text in ["Ask ChatGPT.", "Ask ChatGPT what this error means", "Summarize this page on Slack", "Ask Claude what a rebase is", "Slack is slow, tell me why",
+                 "Ask ChatGPT in Chrome what a rebase is", "Ask ChatGPT on its website to write a poem", "Write an email to Sam about the party on Slack", "Write a note on what we said on Slack"] { #expect(chat(text) == nil, "\(text)") }
 }
 
 @MainActor @Test func aRoutineLeavesOutTheSiteAurafallOpens() {

@@ -93,8 +93,8 @@ final class Voice {
         closeMicrophone()
         isForName = forName
         let engine = AVAudioEngine()   // a used one keeps the last device's format, which crashes with another device
-        let input = engine.inputNode
-        if forName, let own = Microphone.builtInInsteadOfBluetooth() { try input.auAudioUnit.setDeviceID(own) }
+        let input = engine.inputNode, own = forName ? Microphone.builtInInsteadOfBluetooth() : nil
+        if let own { try input.auAudioUnit.setDeviceID(own) }
         guard input.outputFormat(forBus: 0).sampleRate > 0 else { throw ToolError.failed("no microphone is connected") }
         input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [tap] buffer, when in
             tap.ingest(buffer, at: when.isHostTimeValid ? AVAudioTime.seconds(forHostTime: when.hostTime) : nil)
@@ -102,7 +102,7 @@ final class Voice {
         engine.prepare()
         try engine.start()
         self.engine = engine
-        VoiceCheck.shared.microphone = Microphone.name(of: input.auAudioUnit.deviceID)
+        VoiceCheck.shared.microphone = Microphone.name(of: own)
         // macOS stops the microphone whenever a sound device changes, such as AirPods connecting.
         deviceChange = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { _ in
             Task { @MainActor in await Voice.shared.reopenMicrophone() }
