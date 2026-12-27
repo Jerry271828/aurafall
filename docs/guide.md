@@ -88,7 +88,7 @@ Hold the button to talk, or tap to start and tap to send. You can also type, sto
 
 ## Unlocking by voice
 
-Say "Hey Jarvis, unlock my Mac" in one breath, into your paired phone or at the locked Mac. Add "and open Notes" to go straight on. Set it up in **Settings › My voice**:
+Say "Hey Jarvis, unlock my Mac" in one breath, into your paired phone or at the locked Mac. At the Mac you can also say "Hey Jarvis", wait for the screen to light up, and then ask. Add "and open Notes" to go straight on. Set it up in **Settings › My voice**:
 
 1. Choose **Only me** or **People I add**, and read the sentences aloud.
 2. Under **Unlock with my voice**, type your Mac's password and click **Save**. macOS checks it first.

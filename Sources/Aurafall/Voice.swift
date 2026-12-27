@@ -190,9 +190,11 @@ final class Voice {
     /// If only some people count, what others say isn't even turned into text.
     private func listenForName() async {
         var lookedAt: Date?, nextLook = Date().addingTimeInterval(Self.nameLookEvery)   // when the voice looked at last had ended
-        while tap.quietTime < Self.nameGivenUp || lookedAt != tap.lastLoud {
+        var givenUp = Self.nameGivenUp, isAfterPause = false
+        while tap.quietTime < givenUp || lookedAt != tap.lastLoud {
             try? await Task.sleep(for: .milliseconds(30))
             guard !Task.isCancelled else { return }
+            if tap.quietTime >= Self.nameGivenUp { isAfterPause = true }
             let voiceEnd = tap.lastLoud
             let isPause = tap.quietTime >= Self.looks[1]
             guard isPause ? lookedAt != voiceEnd : Date() > nextLook else { continue }
@@ -203,7 +205,9 @@ final class Voice {
             lookedAt = voiceEnd
             let check = VoiceCheck.shared, heard = tap.samplesSoFar(), near = AudioTap.nearVoice(in: heard, latest: true)
             var who = mayWake ? await check.verdict(near.samples) : .someoneElse
-            if isLocked, mayWake, who == .someoneElse { who = await check.verdict(heard) }   // the last words may be too few to tell
+            // The last words may be too few to tell. But after a longer pause somebody else may be speaking, for whom the owner's "Hey Jarvis" doesn't count.
+            if isLocked, mayWake, who == .someoneElse, !isAfterPause { who = await check.verdict(heard) }
+            if who.isObeyed { isAfterPause = false }
             guard !Task.isCancelled else { return }
             if isLocked, mayWake { Self.unlockLog.notice("Heard a voice: \(String(describing: who), privacy: .public)") }
             // When others are talking too, the name is easily lost among their words, so then also on its own.
@@ -214,7 +218,10 @@ final class Voice {
                 if isLeaving(text, atPause: isPause) { return Session.shared.leave() }
                 guard let rest = Self.name.rest(of: text) else { continue }
                 if Self.isScreenLocked() {   // also if it only just was
-                    if who.isObeyed { Session.shared.unlocker.wake() }
+                    if who.isObeyed {
+                        Session.shared.unlocker.wake()
+                        givenUp = Self.unlockWait
+                    }
                     Self.unlockLog.notice("Heard its name; asked to unlock: \(Unlock.asks(rest), privacy: .public)")
                     guard isPause, Unlock.asks(rest) else { continue }
                     while tap.lastLoud == voiceEnd, tap.quietTime < Self.unlockPause { try? await Task.sleep(for: .milliseconds(30)) }
@@ -250,8 +257,8 @@ final class Voice {
     /// While someone keeps talking: how often to look for the name, and how far back.
     private static let nameLookEvery: TimeInterval = 1.5, nameWindow: TimeInterval = 4, nameOnset: TimeInterval = 0.5
     private static let nameGivenUp: TimeInterval = 0.8
-    /// On a locked Mac the name and the whole request are said in one breath.
-    private static let unlockWindow: TimeInterval = 10, unlockPause: TimeInterval = 0.7
+    /// On a locked Mac the name and the request are looked at together. In between, the owner may wait for the screen to light up.
+    private static let unlockWindow: TimeInterval = 10, unlockWait: TimeInterval = 5, unlockPause: TimeInterval = 0.7
 
     /// Nobody should be able to use a locked Mac by talking to it. It only listens for its owner asking to unlock it, if that is set up.
     /// Also while it can't be told, or a locked Mac might do what anyone asks.

@@ -341,6 +341,14 @@ extension SharedAgentTests {
         #expect(mac.locked == false && mac.entered == 1 && mac.leaked.isEmpty)
         #expect(scene.requests.map { $0.lowercased() }.contains { $0.contains("haiku") && !$0.contains("unlock") }, "\(scene.requests)")
 
+        // The owner may also wait for the screen to light up before asking. Then nobody else can ask instead.
+        for (speaker, opens) in [(others[0], false), (owner, true)] {
+            session.phase = .idle
+            _ = try await say([("Hey Jarvis", silence: 1.2)], by: owner)
+            let mac = try await say([("unlock my Mac", silence: 1.6)], by: speaker)
+            #expect(await AppControl.waitUntil(5) { mac.locked == !opens } && mac.keys.isEmpty == !opens, "\(speaker) asks after a pause")
+        }
+
         // A loud fan is no reason to wait for the end of the request forever, nor to take somebody else for the owner.
         scene.agent.interrupt()
         for (speaker, opens) in [(others[0], false), (owner, true)] {
