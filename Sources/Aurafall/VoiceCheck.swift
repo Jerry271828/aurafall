@@ -173,7 +173,7 @@ final class VoiceCheck: ObservableObject {
     /// Where somebody speaks, with pauses of 0.2 s or more between: silence says nothing about who it is.
     /// `known`: how loud speech is there. Then every sound that loud counts, as `OwnWords` asks several times a second and goes by the voice anyway.
     nonisolated static func stretches(in samples: [Float], over known: Float? = nil) -> [Range<Int>] {
-        let levels = AudioTap.levels(samples), loud = known ?? Self.loud(samples), margin = 5
+        let levels = AudioTap.levels(samples), loud = known ?? Self.loud(levels: levels), margin = 5
         let hum = levels.isEmpty || known != nil ? 0 : levels.sorted()[levels.count / 5], detector = 2 * hum > loud ? SpeechDetector() : nil
         // A loud fan isn't somebody speaking. What doesn't stand out from it has to sound like a voice.
         let isSpeech = levels.indices.map { i in
@@ -184,7 +184,8 @@ final class VoiceCheck: ObservableObject {
         return IndexSet(voiced).rangeView.map { $0.lowerBound * AudioTap.frame..<$0.upperBound * AudioTap.frame }
     }
     /// How loud speech is at least in this recording.
-    nonisolated static func loud(_ samples: [Float]) -> Float { max(0.002, (AudioTap.levels(samples).max() ?? 0) * 0.1) }
+    nonisolated static func loud(_ samples: [Float]) -> Float { loud(levels: AudioTap.levels(samples)) }
+    nonisolated static func loud(levels: [Float]) -> Float { max(0.002, (levels.max() ?? 0) * 0.1) }
 
     // MARK: Turned away
 
@@ -241,7 +242,7 @@ final class VoiceCheck: ObservableObject {
     /// The three seconds by which the filter recognizes the rest best: by some of them, it takes the same person for somebody else.
     private func bestSample(of speech: [Float]) async throws -> [Float]? {
         guard let filter else { return nil }
-        let length = VoiceFilter.sampleLength, loud = Self.loud(speech), levels = AudioTap.levels(speech)
+        let length = VoiceFilter.sampleLength, levels = AudioTap.levels(speech), loud = Self.loud(levels: levels)
         var best: (sample: [Float], left: Int)?
         for start in stride(from: 0, through: max(0, speech.count - length), by: length) {
             let sample = Self.sound(of: Self.data(of: Array(speech[start..<min(speech.count, start + length)])))
