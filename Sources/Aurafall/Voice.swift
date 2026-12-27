@@ -731,8 +731,13 @@ final class AnalyzerPartials: PartialRecognizer, @unchecked Sendable {
         self.analyzer = analyzer; self.format = format; self.input = input; self.results = results
     }
 
-    static func make(onText: @escaping @Sendable (String) -> Void) async -> AnalyzerPartials? {
+    /// `wordByWord`: each word a quarter of a second after it was said, not several once a second, but without punctuation.
+    static func make(wordByWord: Bool = false, onText: @escaping @Sendable (String) -> Void) async -> AnalyzerPartials? {
         await claimed.value
+        if wordByWord, await DictationTranscriber.installedLocales.contains(where: { $0.identifier(.bcp47) == "en-US" }) {
+            let dictation = DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [], reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [])
+            if let ready = await start(dictation, text: { $0.text }, onText: onText) { return ready }
+        }
         // Without fastResults the last words show up about 3 s after they were said.
         let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
         let status = await AssetInventory.status(forModules: [transcriber])
@@ -742,9 +747,13 @@ final class AnalyzerPartials: PartialRecognizer, @unchecked Sendable {
             NSLog("Aurafall voice: SpeechTranscriber en-US model is \(status), not installed; using SFSpeechRecognizer for live text")
             return nil
         }
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { return nil }
+        return await start(transcriber, text: { $0.text }, onText: onText)
+    }
+
+    private static func start<Module: SpeechModule>(_ module: Module, text textOf: @escaping @Sendable (Module.Result) -> AttributedString, onText: @escaping @Sendable (String) -> Void) async -> AnalyzerPartials? {
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else { return nil }
         let (stream, input) = AsyncStream.makeStream(of: AnalyzerInput.self)
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let analyzer = SpeechAnalyzer(modules: [module])
         do { try await analyzer.start(inputSequence: stream) } catch {
             NSLog("Aurafall voice: SpeechAnalyzer failed to start: \(error)")
             return nil
@@ -752,8 +761,8 @@ final class AnalyzerPartials: PartialRecognizer, @unchecked Sendable {
         let results = Task {
             var final = "", volatile = ""
             do {
-                for try await result in transcriber.results {
-                    let text = String(result.text.characters)
+                for try await result in module.results {
+                    let text = String(textOf(result).characters)
                     if result.isFinal { final += text; volatile = "" } else { volatile = text }
                     onText((final + volatile).trimmingCharacters(in: .whitespaces))
                 }
