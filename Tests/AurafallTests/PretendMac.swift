@@ -201,7 +201,7 @@ final class PretendMac {
 
     private func read(_ url: String) -> (title: String, text: String, links: [(String, String)]) {
         let repo = "https://github.com/acme/shop"
-        switch url {
+        switch url.lowercased() {
         case let u where u.contains("localhost:3000"):
             return shell.isServing ? ("Acme Shop", "Acme Shop. Cart: 3 items. Total $5. Checkout", []) : ("localhost", "This site can't be reached. localhost refused to connect. ERR_CONNECTION_REFUSED", [])
         case let u where u.hasPrefix(repo + "/issues/42"):

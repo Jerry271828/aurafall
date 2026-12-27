@@ -183,6 +183,12 @@ enum QuickRoute: Equatable {
             ?? capture(#"^(?:tell|message|ask|let|write|send|post|reply)\b.*?\s(?:on|in)\s+(slack|discord|whatsapp|telegram|messages|teams)\b"#, s)).flatMap(appNamed)
     }
 
+    /// "Check on Vercel whether…": it begins by looking something up elsewhere, so where that is can be opened before the rest is said.
+    static func looksUp(_ text: String) -> Bool {
+        let s = core(text)
+        return matches(#"^(?:go\s+(?:and\s+)?)?(?:check|look|find|search|see|read|compare)\b"#, s) && !matches(#"\b(?:this|these|here)\b"#, s)
+    }
+
     var isSite: Bool { if case .openURL = self { true } else { false } }
     /// The app or site this opens.
     var place: String? {

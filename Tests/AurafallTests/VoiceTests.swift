@@ -395,7 +395,7 @@ func e2eSpokenChainsAreDoneQuickly() async throws {
     if MCPServer.shared.port == 0 { try MCPServer.shared.start() }
     let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!, frames = 512
     let ids = ProcessInfo.processInfo.environment["AURAFALL_CHAINS"]?.components(separatedBy: ",")
-        ?? ["dev-server", "side-by-side", "cursor-chat", "ask-chatgpt", "error-to-chatgpt", "slack-update", "point-where", "deploy-check", "site-first"]
+        ?? ["dev-server", "side-by-side", "cursor-chat", "ask-chatgpt", "error-to-chatgpt", "slack-update", "point-where", "deploy-check", "site-first", "issue-to-slack", "pr-to-note"]
     for chain in (Chain.all + Chain.daily + Chain.pointing).filter({ ids.contains($0.id) }) {
         let mac = PretendMac(), cost = settings.usageWeekCost
         chain.given(mac)

@@ -41,6 +41,19 @@ enum Tools {
 
     static let definitions: [[String: Any]] = baseDefinitions + PowerTools.definitions
 
+    /// A step the way Claude writes it, {"press_keys": "return"} or {"wait": {"until": "prompt"}}, in the form the rest of Aurafall uses.
+    /// The user waits while Claude writes, and with "tool", "args" and "keys" in every step that is a seventh more.
+    static func step(_ written: [String: Any]) -> [String: Any] {
+        guard written["tool"] == nil, written.count == 1, let (name, value) = written.first else { return written }
+        if let args = value as? [String: Any] { return ["tool": name, "args": args] }
+        return ["tool": name, "args": mainArgument[name].map { [$0: value] } ?? [:]]
+    }
+    private static let mainArgument = Dictionary(definitions.compactMap { tool -> (String, String)? in
+        let schema = tool["inputSchema"] as? [String: Any], props = schema?["properties"] as? [String: Any] ?? [:]
+        guard let name = tool["name"] as? String, let main = (schema?["required"] as? [String])?.first ?? (props.count == 1 ? props.keys.first : nil) else { return nil }
+        return (name, main)
+    }) { first, _ in first }
+
     /// What Claude is shown. Everything that can run in do_steps is one line in its description rather than a tool of its own: far fewer tokens
     /// with every request, each step can start while Claude writes the next, and there is always a place for the reply.
     static func listed(_ isAvailable: (String) -> Bool = { _ in true }) -> [[String: Any]] {
@@ -78,7 +91,7 @@ enum Tools {
         tool("press_keys", "Press a key or shortcut, e.g. 'return', 'cmd+t', 'cmd+shift+4', 'down'.", ["keys": prop("string", "Key combo")], required: ["keys"]),
         tool("open_app", "Launch or bring an app to the front. Accepts an app name ('Safari'), a bundle id ('com.apple.Notes'), or a file/app path to open ('~/Desktop/report.pdf').", ["name": prop("string", "App name, bundle id, or path")], required: ["name"]),
         tool("open_url", "Open a URL in the default browser.", ["url": prop("string", "http(s) URL")], required: ["url"]),
-        tool("do_steps", "Act on the Mac: runs one or more actions in a row and returns ONE screenshot at the end. Each step starts while you are still writing the next, and the first one that fails stops the rest. Put everything you already know you will do into one call. Actions (? = optional; x and y are pixels of the latest screenshot; app is a name or bundle id, default the frontmost; browser is safari | chrome | arc | edge | brave, default the frontmost):", ["steps": ["type": "array", "description": "Ordered steps, each {\"tool\": <action>, \"args\": {...}}", "items": ["type": "object"]], "say": prop("string", "your final reply, if these steps finish the request: the user hears it as soon as they have worked, and the request ends there. Empty if you have to go on afterwards"), "again": prop("boolean", "true if the same words on another day would need exactly these steps, whatever is on the screen then. Not if you wrote or chose something from what you saw"), "look": prop("boolean", "false = skip the final screenshot when you don't need to see the result (default true, unless the last step reads something)")], required: ["steps", "say"]),
+        tool("do_steps", "Act on the Mac: runs one or more actions in a row and returns ONE screenshot at the end. Each step starts while you are still writing the next, and the first one that fails stops the rest. Put everything you already know you will do into one call. Actions (? = optional; x and y are pixels of the latest screenshot; app is a name or bundle id, default the frontmost; browser is safari | chrome | arc | edge | brave, default the frontmost):", ["steps": ["type": "array", "description": "Ordered steps, each {<action>: <its argument>}, such as {\"press_keys\": \"return\"}, or with several {<action>: {<name>: <value>, …}}, such as {\"wait\": {\"until\": \"prompt\", \"seconds\": 90}}", "items": ["type": "object"]], "say": prop("string", "your final reply, if these steps finish the request: the user hears it as soon as they have worked, and the request ends there. Empty if you have to go on afterwards"), "again": prop("boolean", "true if the same words on another day would need exactly these steps, whatever is on the screen then. Not if you wrote or chose something from what you saw"), "look": prop("boolean", "false = skip the final screenshot when you don't need to see the result (default true, unless the last step reads something)")], required: ["steps", "say"]),
         tool("wait", "Wait, then return a fresh screenshot. Give `until` whenever you know what to expect: it ends the moment that shows up in the front window and stops a do_steps batch if it doesn't. After a terminal command it also returns the command's output.", ["until": prop("string", "'prompt' = the terminal command just typed has finished; 'answer' = the AI chat just asked has finished answering, and returns what it said; or text to look for, with | between alternatives, e.g. 'ready|localhost:'"), "seconds": prop("number", "longest wait: up to 120 with until, else 0.1–10")], required: ["seconds"]),
         tool("set_status", "Set the short status label under your icon, e.g. 'Writing an email'. Keep it under 5 words.", ["label": prop("string", "")], required: ["label"]),
         tool("show_text", "Show text under the bar in place of your reply. For plans/checklists use one '☐ item' / '☑ item' per line and show it again to update.", [
@@ -381,7 +394,7 @@ enum Tools {
     private static let goOn = "\nIf your next steps finish the request, give your reply along with them as say."
 
     private static func doSteps(_ a: [String: Any]) async throws -> ToolResult {
-        guard let steps = a["steps"] as? [[String: Any]], !steps.isEmpty else { throw ToolError.failed("steps must be a non-empty array") }
+        guard let steps = (a["steps"] as? [[String: Any]])?.map(step), !steps.isEmpty else { throw ToolError.failed("steps must be a non-empty array") }
         let run = Agent.shared.takeHeadStart() ?? StepRun()
         run.add(Array(steps.dropFirst(run.handedOver)))
         await run.finish()

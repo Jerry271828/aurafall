@@ -57,6 +57,13 @@ extension Chain {
         Chain(id: "site-first", says: "Open Chrome, go to GitHub, and then open a new tab and look up Stripe checkout.") { mac in
             mac.tabs.filter { $0.hasSuffix("github.com") || $0.hasSuffix("github.com/") }.count == 1 && mac.page.lowercased().contains("stripe")
         },
+        // These begin by looking something up, which can start while they are still talking.
+        Chain(id: "issue-to-slack", says: "Look at the open issues of acme slash shop on GitHub, and tell the dev channel on Slack what the newest one is about.") { mac in
+            mac.sent.count == 1 && mac.sent[0].channel == "dev" && ["quantity", "total"].contains { mac.sent[0].text.lowercased().contains($0) } && mac.approvals.count == 1
+        },
+        Chain(id: "pr-to-note", says: "Find the newest pull request of acme slash shop on GitHub, see whether its checks passed, and write the result in a new note.") { mac in
+            ["fail", "didn't", "not"].contains { mac.notes.last?.lowercased().contains($0) == true } && mac.notes.last?.lowercased().contains("unit") == true
+        },
         Chain(id: "running-late", says: "Message Maya on Slack that I'm running ten minutes late.") { mac in
             mac.sent.count == 1 && mac.sent[0].channel.lowercased().contains("maya") && mac.sent[0].text.lowercased().contains("late") && mac.approvals.count == 1
         },
