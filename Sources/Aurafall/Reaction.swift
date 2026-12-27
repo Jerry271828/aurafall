@@ -29,7 +29,8 @@ struct Reaction: Codable, Equatable {
         let said = text.replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         guard !said.isEmpty else { return nil }
         if answering, has(#"^(?:no|nope|nah|yes|yeah|yep|not)\b|^(?:不|是|对|好)"#, said) { return nil }
-        return said.unicodeScalars.contains { $0.properties.isIdeographic } ? chinese(said) : english(said)
+        guard said.unicodeScalars.contains(where: { $0.properties.isIdeographic }) else { return english(said) }
+        return chinese(said)
     }
 
     /// "Don't learn from that": the last entry goes.

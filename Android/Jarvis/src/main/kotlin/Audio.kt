@@ -23,11 +23,16 @@ fun loudness(samples: ShortArray, count: Int): Double {
     return sqrt(sum / count)
 }
 
-/** Tells from loudness alone when someone has finished talking: well above the background, then quiet again. */
-class EndOfSpeech {
+/** How loud somebody speaks: the loudest third of a second. */
+fun voiceLevel(samples: ShortArray): Double {
+    val levels = (0..samples.size - FRAME_SAMPLES step FRAME_SAMPLES).map { loudness(samples.copyOfRange(it, it + FRAME_SAMPLES), FRAME_SAMPLES) }.sortedDescending().take(10)
+    return if (levels.isEmpty()) 0.0 else levels.average()
+}
+
+/** Tells from loudness alone when someone has finished talking: well above the background and [atLeast], then quiet again. */
+class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter: Int = NOTHING_MS, private val atLeast: Double = 0.0) {
     enum class Verdict { LISTENING, FINISHED, NOTHING }
 
-    private var background = 0.0
     private var total = 0
     private var speech = 0
     private var quiet = 0
@@ -45,11 +50,11 @@ class EndOfSpeech {
             loudness < background -> background * 0.7 + loudness * 0.3
             else -> background * 1.008
         }.coerceAtLeast(QUIETEST_SPEECH / ABOVE_BACKGROUND)
-        if (loudness > background * ABOVE_BACKGROUND) { speech += FRAME_MS; quiet = 0 } else quiet += FRAME_MS
+        if (loudness > maxOf(background * ABOVE_BACKGROUND, atLeast)) { speech += FRAME_MS; quiet = 0 } else quiet += FRAME_MS
         return when {
             total >= MAX_MS -> if (heardSpeech) Verdict.FINISHED else Verdict.NOTHING
             heardSpeech && quiet >= PAUSE_MS -> Verdict.FINISHED
-            !heardSpeech && total >= NOTHING_MS -> Verdict.NOTHING
+            !heardSpeech && total >= nothingAfter -> Verdict.NOTHING
             else -> Verdict.LISTENING
         }
     }

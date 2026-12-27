@@ -84,7 +84,17 @@ enum Tools {
             "text": prop("string", "name or #RRGGBB or 'default'"),
         ]),
         tool("ask_user", "Ask the user a question and wait for their typed or spoken answer.", ["question": prop("string", "")], required: ["question"]),
-        tool("start_agents", "Start Claude Code or Codex jobs in the background, all at the same time, and return immediately. With a folder the agent codes there: it can read, edit and run tests (the user gets a moment to cancel). Without one it just answers a question.", ["agents": ["type": "array", "description": "1–4 jobs", "items": ["type": "object", "properties": ["agent": prop("string", "claude (default, fastest) or codex (ChatGPT's coding agent)"), "task": prop("string", "complete, self-contained instructions"), "folder": prop("string", "project folder for coding work, e.g. ~/code/app; omit for a question")], "required": ["task"]]], "say": prop("string", "your final reply, when starting these finishes the request")], required: ["agents"]),
+        tool("start_agents", "Start Claude Code or Codex jobs in the background, all at the same time, and return immediately. With a folder the agent codes there: it can read, edit and run tests (the user gets a moment to cancel). Without one it just answers a question.", ["agents": ["type": "array", "description": "1–4 jobs", "items": ["type": "object", "properties": ["agent": prop("string", "claude (default, fastest) or codex (ChatGPT's coding agent)"), "task": prop("string", "complete, self-contained instructions"), "title": prop("string", "a short task label in the user’s language, up to six words, for the spoken completion alert. Omit paths and private details"), "folder": prop("string", "project folder for coding work, e.g. ~/code/app; omit for a question")], "required": ["task"]]], "say": prop("string", "your final reply, when starting these finishes the request")], required: ["agents"]),
+        tool("list_orca_chats", "List local Orca chats with their workspace, title and address. Use this when asked to message a chat in an Orca workspace. Ask which chat if several match."),
+        tool("send_orca_chat", "Send a message to a specific Orca chat and track that message until the agent finishes. Use this for Orca chats instead of typing into the window. Always confirm sending first.", [
+            "address": prop("string", "exact Orca address from list_orca_chats"),
+            "text": prop("string", "the full message that the user wants sent"),
+            "title": prop("string", "a short task label in the user's language for the completion alert"),
+        ], required: ["address", "text", "title"]),
+        tool("watch_chat_response", "Arm completion tracking for the next message you are about to send in the ChatGPT, Claude or DeepSeek Harness desktop app (not a website). Call just before the send action, after asking for any required approval. Keep the original chat selected at the moment you send, then the check runs without moving it.", [
+            "surface": prop("string", "chatgpt-desktop, claude-desktop or harness-desktop"),
+            "title": prop("string", "a short task label in the user's language with no private details"),
+        ], required: ["surface", "title"]),
         tool("agent_results", "Get what the background agents have produced.", ["wait_seconds": prop("number", "wait up to this long for running agents, 0–300 (default 0)"), "ids": ["type": "array", "items": ["type": "integer"], "description": "Only these job numbers"], "first": prop("boolean", "Return as soon as any selected job finishes, then continue with its result")]),
         tool("ask_sentient", "Hand a task to the user's Sentient OS app by typing it into its Sidekick.", ["task": prop("string", "")], required: ["task"]),
         tool("confirm_action", "REQUIRED before sending any message/email/post, submitting payments or purchases, or permanently deleting anything. Pauses for a few seconds so the user can review and cancel. Returns 'approved' or 'cancelled'.", ["description": prop("string", "What you are about to do, e.g. 'Send email to Alex'")], required: ["description"]),
@@ -197,20 +207,51 @@ enum Tools {
             return ToolResult(text: "Reply style updated.")
         case "ask_user":
             let answer = await session.ask(try string(a, "question"))
-            return ToolResult(text: "User answered: \(answer)" + (PhoneLink.shared.language == .zh ? "\n" + Chinese.noteForClaude : ""))
+            return ToolResult(text: "User answered: \(answer)" + (PhoneLink.shared.language.noteForClaude.map { "\n" + $0 } ?? ""))
         case "start_agents":
+            let phone = PhoneLink.shared.origin
+            let language: Language
+            if phone == nil, let latest = session.transcript.last(where: { $0.hasPrefix("You: ") }) {
+                language = LanguageGuess.typed(String(latest.dropFirst(5)), last: .en)
+            } else {
+                language = PhoneLink.shared.language
+            }
             let requests = try (a["agents"] as? [[String: Any]] ?? []).map(AgentJobs.validated)
             let coding = requests.filter { $0.folder != nil }
             if !coding.isEmpty {
                 let what = coding.map {
                     let who = $0.kind.rawValue.capitalized, folder = $0.folder!.lastPathComponent, task = $0.task.prefix(80)
-                    return PhoneLink.shared.language == .zh ? "让 \(who) 在 \(folder) 里工作：\(task)" : "let \(who) work in \(folder): \(task)"
+                    return PhoneLink.shared.language.isChinese ? "让 \(who) 在 \(folder) 里工作：\(task)" : "let \(who) work in \(folder): \(task)"
                 }.joined(separator: "; ")
                 guard await session.confirm(what, seconds: AppSettings.shared.confirmSeconds) else { return ToolResult(text: "cancelled — the user stopped this. Nothing was started.", isError: true) }
                 session.phase = .acting("Starting agents")
             }
-            let jobs = try AgentJobs.shared.start(requests)
+            let jobs = try AgentJobs.shared.start(requests, requestedBy: phone, language: language)
             return ToolResult(text: "Started " + jobs.map { "#\($0.id) \($0.name)" }.joined(separator: ", ") + ". They run in the background and show under the bar.")
+        case "list_orca_chats":
+            let chats = try await OrcaChats.shared.list()
+            let rows = chats.map { "\($0.address) | \($0.repo) › \($0.workspace) | \($0.displayAgent) | \($0.title ?? "Untitled") | \($0.state)" }
+            return ToolResult(text: rows.isEmpty ? "There are no local Orca chats to track." : rows.joined(separator: "\n"))
+        case "send_orca_chat":
+            let address = try string(a, "address"), message = try string(a, "text"), title = try string(a, "title")
+            let phone = PhoneLink.shared.origin, language = PhoneLink.shared.language
+            guard let chat = try await OrcaChats.shared.list().first(where: { $0.address == address }) else {
+                throw ToolError.invalid("That Orca chat is no longer available. List the chats again.")
+            }
+            let what = language.isChinese ? "将消息发送给 Orca 中的 \(chat.displayAgent)：“\(message.prefix(100))”" :
+                "send this to \(chat.displayAgent) in Orca: “\(message.prefix(100))”"
+            guard await session.confirm(what, seconds: AppSettings.shared.confirmSeconds) else {
+                return ToolResult(text: "Cancelled. The Orca message was not sent.", isError: true)
+            }
+            try await OrcaChats.shared.send(message, to: chat, title: title, phone: phone, language: language)
+            return ToolResult(text: "Orca accepted the message. Jarvis is tracking this message and will announce separately when it has finished.")
+        case "watch_chat_response":
+            guard let surface = ChatSurface(rawValue: try string(a, "surface")) else {
+                throw ToolError.invalid("Choose a supported chat app for tracking.")
+            }
+            let phone = PhoneLink.shared.origin
+            try await ChatWatch.shared.arm(surface, title: string(a, "title"), phone: phone, language: PhoneLink.shared.language)
+            return ToolResult(text: "Tracking armed. Send the message once. Only a response the app can verify will be announced as finished.")
         case "agent_results":
             session.phase = .acting("Waiting for agents")
             return ToolResult(text: await AgentJobs.shared.results(waitingUpTo: min(300, max(0, double(a["wait_seconds"]) ?? 0)), ids: (a["ids"] as? [Int]).map { Set($0) }, first: a["first"] as? Bool == true))

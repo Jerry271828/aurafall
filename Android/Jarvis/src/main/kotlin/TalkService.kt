@@ -83,7 +83,7 @@ class TalkService : Service() {
             isActive = true
         }
         scope.launch {
-            combine(phone.ui, phone.language) { ui, lang -> (ui.isListening || ui.isSpeaking) to shown(ui, lang) }.distinctUntilChanged().collect { (isSounding, shown) ->
+            combine(phone.ui, phone.language, phone.isLanguageAuto) { ui, _, _ -> (ui.isListening || ui.isSpeaking) to shown(ui) }.distinctUntilChanged().collect { (isSounding, shown) ->
                 session.setPlaybackState(PlaybackState.Builder()
                     .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP)
                     .setState(if (isSounding) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, 0, 1f).build())
@@ -100,8 +100,7 @@ class TalkService : Service() {
         }
         when (intent?.action) {
             STOP -> phone.stop()
-            ENGLISH -> phone.choose(Lang.EN)
-            CHINESE -> phone.choose(Lang.ZH)
+            LANGUAGE -> phone.speak(phone.language.value.next)
             OFF -> stopSelf()
             TALK -> { if (isOn || turnOn()) phone.press() }
             WAKE -> if (turnOn()) phone.tell(getString(R.string.press_again))
@@ -113,14 +112,14 @@ class TalkService : Service() {
     /** The phone's language may have changed. */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (isOn) getSystemService(NotificationManager::class.java).notify(ID, notification(shown(phone.ui.value, phone.language.value)))
+        if (isOn) getSystemService(NotificationManager::class.java).notify(ID, notification(shown(phone.ui.value)))
     }
 
     /** Again whenever the app is opened, as the microphone may only have been allowed since. */
     private fun turnOn(): Boolean {
         try {
             val microphone = if (phone.canRecord && Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-            startForeground(ID, notification(shown(phone.ui.value, phone.language.value)), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or microphone)
+            startForeground(ID, notification(shown(phone.ui.value)), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or microphone)
             phone.connect()
             phone.headsetSession = true
             isOn = true
@@ -142,8 +141,8 @@ class TalkService : Service() {
         super.onDestroy()
     }
 
-    private data class Shown(val status: String, val isListening: Boolean, val canStop: Boolean, val lang: Lang)
-    private fun shown(ui: Ui, lang: Lang) = Shown(ui.publicStatus { getString(it, BuildConfig.NAME) }, ui.isListening, ui.canStop, lang)
+    private data class Shown(val status: String, val isListening: Boolean, val canStop: Boolean, val isAuto: Boolean, val lang: Lang)
+    private fun shown(ui: Ui) = Shown(ui.publicStatus { getString(it, BuildConfig.NAME) }, ui.isListening, ui.canStop, phone.isLanguageAuto.value, phone.language.value)
 
     /** Also shown on the lock screen. */
     private fun notification(shown: Shown): Notification = Notification.Builder(this, CHANNEL)
@@ -155,10 +154,10 @@ class TalkService : Service() {
         .addAction(action(R.drawable.ic_mic, getString(R.string.talk), TALK))
         .addAction(when {   // there is only room for three
             shown.canStop -> action(R.drawable.ic_stop, getString(R.string.stop), STOP)
-            shown.lang == Lang.ZH -> action(R.drawable.ic_mic, getString(R.string.speak_english), ENGLISH)
-            else -> action(R.drawable.ic_mic, getString(R.string.speak_chinese), CHINESE)
+            shown.isAuto -> action(R.drawable.ic_off, getString(R.string.turn_off), OFF)
+            else -> action(R.drawable.ic_mic, getString(shown.lang.next.speak), LANGUAGE)
         })
-        .addAction(action(R.drawable.ic_off, getString(R.string.turn_off), OFF))
+        .apply { if (!shown.isAuto || shown.canStop) addAction(action(R.drawable.ic_off, getString(R.string.turn_off), OFF)) }
         .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
         .setVisibility(Notification.VISIBILITY_PUBLIC)
         .setCategory(Notification.CATEGORY_SERVICE)
@@ -176,8 +175,7 @@ class TalkService : Service() {
         const val WAKE = "wake"
         private const val STOP = "stop"
         private const val OFF = "off"
-        private const val ENGLISH = "english"
-        private const val CHINESE = "chinese"
+        private const val LANGUAGE = "language"
 
         /** Call while the app is visible, or for a press of the headset button. */
         fun start(context: Context, action: String? = null) { context.startForegroundService(Intent(context, TalkService::class.java).setAction(action)) }

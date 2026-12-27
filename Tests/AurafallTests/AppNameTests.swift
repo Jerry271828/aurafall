@@ -8,7 +8,7 @@ import Testing
     /// Not shown, or named on the way out by `AppName.put` or `Language.own` (which `aCopyGoesByItsOwnName` and `everyErrorIsTranslated` check).
     let allowed: [(file: String, text: String)] = [
         ("", "NSLog("), ("", "AppName.put(in:"), ("PhoneLink.swift", ".error("), ("PhoneLink.swift", "refuse("), ("PhoneServer.swift", ".error(500"),
-        ("Chinese.swift", "\": \""), ("Chinese.swift", "ChineseSpeech."), ("Chinese.swift", "static let original"), ("Chinese.swift", "X-)?"), ("ChineseSpeech.swift", "nonisolated static let"),
+        ("Chinese.swift", "\": \""), ("Chinese.swift", "ChineseSpeech."), ("Chinese.swift", "static let original"), ("Chinese.swift", "X-)?"), ("ChineseSpeech.swift", "isOff: \""), ("ChineseSpeech.swift", "hasFailed: \""),
         ("Agent.swift", "You are Aurafall, a computer-use assistant"), ("Agent.swift", "Aurafall then repeats them at once"),   // the instructions, see below
         ("Agent.swift", ".record("), ("Session.swift", ".record("), ("Agent.swift", "hasPrefix("), ("Agent.swift", "appendingPathComponent(\"Aurafall\")"),   // stored
         ("SettingsView.swift", "Based on Aurafall by Eunchan (Daniel) Hwang, MIT License"),

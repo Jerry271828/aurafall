@@ -82,6 +82,28 @@ final class PretendLockScreen {
     #expect(mac.reads.count == 1 && mac.entered == 1)
 }
 
+@MainActor @Test func theLockScreenLightsUpWhileTheyAreStillTalking() async {
+    let mac = PretendLockScreen()
+    mac.screenAfter = 1.5
+    mac.unlock.wake()
+    #expect(await AppControl.waitUntil(2) { mac.clock > 2 })
+    #expect(mac.keys.isEmpty && mac.reads.isEmpty && mac.locked == true)   // lighting it up is all that a name does
+    let asked = mac.clock
+    #expect(await mac.unlock.unlock() == nil && mac.locked == false && mac.entered == 1)
+    #expect(mac.clock == asked, "nothing left to wait for")
+    // Dark again by the time they ask, or locked again since: it waits as usual.
+    for isDark in [true, false] {
+        mac.locked = true
+        mac.field = ""
+        mac.unlock.wake()
+        #expect(await AppControl.waitUntil(2) { mac.clock > asked + 0.6 })
+        if isDark { mac.screenAfter = mac.clock + 1 } else { mac.unlock.signedIn() }
+        let before = mac.clock
+        #expect(await mac.unlock.unlock() == nil && mac.locked == false && mac.wrong == 0)
+        #expect(mac.clock >= before + (isDark ? 1.7 : 0.7) - 0.01)
+    }
+}
+
 @MainActor @Test func nothingIsTypedUnlessAllIsWell() async {
     func outcome(_ change: (PretendLockScreen) -> Void) async -> (String?, PretendLockScreen) {
         let mac = PretendLockScreen()

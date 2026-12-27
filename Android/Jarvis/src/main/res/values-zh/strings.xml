@@ -1,5 +1,5 @@
 <resources>
-    <string name="status_listening">正在听</string>
+    <string name="status_listening">正在用手机的麦克风听</string>
     <string name="status_no_connection">没有连接，正在重试</string>
     <string name="status_mac_not_ready">Mac 还没准备好，正在重试</string>
     <string name="status_sending">正在发送</string>
@@ -39,11 +39,11 @@
     <string name="stop">停止</string>
     <string name="turn_off">关闭</string>
     <string name="speak_english">改说英文</string>
-    <string name="speak_chinese">改说中文</string>
+    <string name="speak_chinese">改说普通话</string>
 
     <string name="language">你说的语言</string>
     <string name="english">英文</string>
-    <string name="chinese">中文</string>
+    <string name="chinese">普通话</string>
     <string name="stop_everything">全部停止</string>
     <string name="connected">已连接</string>
     <string name="not_connected">未连接</string>
@@ -91,8 +91,8 @@
     <string name="help_button">耳机按钮</string>
     <string name="help_button_1">按一下，听到两声轻柔的提示音就可以说话。说完停一下，或者再按一次，就会发送。</string>
     <string name="help_button_2">耳机按钮由最后播放声音的应用使用，所以放音乐时按它会暂停音乐。之后请打开一次 %1$s，或点一下通知里的“说话”。</string>
-    <string name="help_language">中文或英文</string>
-    <string name="help_language_text">说话前，在大按钮旁边选“中”或“EN”。选好后一直有效，用耳机按钮时也一样。Mac 空闲时，也可以在通知里切换。</string>
+    <string name="help_language">普通话和英文</string>
+    <string name="help_language_text">按下讲话按钮后，说普通话或英文。Mac 会自动识别语言。</string>
     <string name="help_pocket">放在口袋里就没反应</string>
     <string name="help_pocket_1">有些手机会为了省电关闭应用。请允许 %1$s 和 Tailscale 一直运行：</string>
     <string name="help_pocket_2">在两个应用的设置里打开“电池”，选择“无限制”。</string>
@@ -111,6 +111,10 @@
     <string name="steps_oppo">耗电管理：允许后台运行和自动启动。</string>
     <string name="steps_vivo">电池：允许后台高耗电。然后打开“自启动”。</string>
     <string name="steps_huawei">应用启动管理：关闭“自动管理”，然后打开全部三个选项。</string>
+
+    <string name="status_listening_headset">正在用耳机的麦克风听</string>
+    <string name="unlock_first">请先解锁手机，再确认。</string>
+    <string name="automatic">自动识别</string>
     <string name="agree_connect">同意并连接</string>
     <string name="disclosure">Jarvis 通过 Tailscale 向你的 Mac 发送设备名称、语音和文字请求。为了执行任务，Mac 应用可能向 Mac 上选择的 AI 服务（Anthropic、DeepSeek、Kimi 或自定义服务）及启用后的 OpenAI 发送转录、文字、屏幕截图和文件。请仅连接自己的 Mac。移除连接即可停止共享。</string>
     <string name="privacy">隐私政策</string>

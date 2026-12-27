@@ -1,13 +1,16 @@
-import AVFoundation
 import SwiftUI
 
-/// Settings › My voice: turning "Only my voice" on, reading a few sentences aloud, and trying it out.
+/// Settings › My voice: whose requests count, reading a few sentences aloud so their voices are known, and trying it out.
 struct VoiceCheckSettings: View {
     @EnvironmentObject var settings: AppSettings
     @ObservedObject private var check = VoiceCheck.shared
     @State private var listening: Task<Void, Never>?
-    @State private var sentence: Int?   // which one is being read; nil while testing
+    @State private var step: Step?
+    @State private var newName = ""
     @State private var result: (text: String, icon: String)?
+
+    private enum Step: Equatable { case reading(Int), learning, trying }
+    private enum Who { case everyone, me, people }
 
     static let sentences = ["The morning train was late again, so we walked along the river.", "Please bring three warm jackets and a bottle of water.",
                             "Could you tell me which bus goes to the museum?", "Fresh bread, green apples and a little cheese would be perfect."]
@@ -15,15 +18,22 @@ struct VoiceCheckSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Only my voice", isOn: $settings.onlyMyVoice)
-                    .onChange(of: settings.onlyMyVoice) { if settings.onlyMyVoice { Task { await check.load() } } else { listening?.cancel() } }
-                note("\(AppName.current) ignores other people in the room and leaves out what they say while you talk. “Stop” still works for everyone.")
-                note("This isn't a lock. It keeps others from using \(AppName.current) by accident, but someone who sounds like you, a recording or an AI copy of your voice can get through. Unlocking your Mac takes a much closer match.")
+                Picker("Listen to", selection: who) {
+                    Text("Everyone").tag(Who.everyone)
+                    Text("Only me").tag(Who.me)
+                    Text("People I add").tag(Who.people)
+                }
+                .pickerStyle(.segmented)
+                switch who.wrappedValue {
+                case .everyone: note("Anyone in the room can ask for something.")
+                case .me: note("Leaves out what other people say, even while you talk. “Stop” still works for everyone.")
+                case .people: note("Also listens to the people you add, and knows who says what. Everyone else is left out, but “stop” still works for them.")
+                }
                 if settings.onlyMyVoice { status }
             }
             if settings.onlyMyVoice, check.state == .ready {
-                Section("Your voice") {
-                    if listening != nil { reading } else { recorded }
+                Section("Voices") {
+                    if listening != nil { reading } else { voices }
                     if let result { Label(result.text, systemImage: result.icon).fixedSize(horizontal: false, vertical: true) }
                 }
             }
@@ -34,11 +44,19 @@ struct VoiceCheckSettings: View {
         .onDisappear { listening?.cancel() }
     }
 
+    private var who: Binding<Who> {
+        Binding { !settings.onlyMyVoice ? .everyone : settings.alsoGuests ? .people : .me } set: { new in
+            (settings.onlyMyVoice, settings.alsoGuests, result) = (new != .everyone, new == .people, nil)
+            listening?.cancel()
+            if new != .everyone { Task { await check.load() } }
+        }
+    }
+
     private func note(_ text: String) -> some View { Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
 
     @ViewBuilder private var status: some View {
         switch check.state {
-        case .ready: if check.profiles.isEmpty { note("Record your voice to start. Until then \(AppName.current) listens to everyone.") }
+        case .ready: if !check.isOn { note("Record your voice to start. Until then \(AppName.current) listens to everyone.") }
         case .failed:
             HStack {
                 note("Couldn't get ready, so \(AppName.current) listens to everyone.")
@@ -50,30 +68,58 @@ struct VoiceCheckSettings: View {
         }
     }
 
-    @ViewBuilder private var recorded: some View {
-        ForEach(check.profiles, id: \.microphone) { profile in
-            LabeledContent("Recorded with \(profile.microphone)") {
-                Button("Delete", systemImage: "trash", role: .destructive) { delete(profile) }
-                    .labelStyle(.iconOnly).help("Delete this recording of your voice").accessibilityLabel("Delete your voice recorded with \(profile.microphone)")
+    // MARK: Whose voices are known
+
+    @ViewBuilder private var voices: some View {
+        row(for: nil)
+        if settings.alsoGuests {
+            ForEach(check.guests, id: \.self) { row(for: $0) }
+            HStack {
+                TextField("Add a person", text: $newName, prompt: Text("Name")).onSubmit(addPerson)
+                Button("Record", action: addPerson).disabled(VoiceCheck.name(from: newName) == nil)
             }
         }
         HStack {
-            Button(check.profiles.isEmpty ? "Record my voice" : "Record again") { listen(record) }
-            Button("Test my voice") { listen(test) }.disabled(check.profiles.isEmpty)
+            note("Takes about 20 seconds of reading aloud, once for each microphone you use. The voice stays on this Mac, with three seconds of its sound. A recording, an AI copy or a very similar voice can still get through.")
+            if check.isOn { Spacer(); Button("Try it") { listen(tryIt) } }
         }
-        note(check.profiles.isEmpty ? "You read \(Self.sentences.count) short sentences aloud, which takes about 20 seconds. Only numbers that describe your voice are saved on this Mac, never a recording."
-            : "If \(AppName.current) doesn't recognize you through other headphones, connect them and choose Record again; it remembers your voice for each microphone.")
+    }
+
+    private func row(for guest: String?) -> some View {
+        let known = check.profiles.filter { $0.guest == guest }, name = guest ?? "You"
+        return LabeledContent {
+            Button(known.isEmpty ? "Record" : "Record again") { record(guest) }
+            if !known.isEmpty {
+                Button("Delete", systemImage: "trash", role: .destructive) { delete(guest) }
+                    .labelStyle(.iconOnly).help("Delete this voice").accessibilityLabel("Delete the voice of \(name)")
+            }
+        } label: {
+            Text(name)
+            if !known.isEmpty {
+                Text(known.map(\.microphone).joined(separator: ", "))
+                if known.allSatisfy({ $0.sample == nil }) { Text("Record again, so \(guest ?? "you") can be heard while others talk.").foregroundStyle(Brand.ember) }
+            }
+        }
+    }
+
+    private func addPerson() {
+        guard let name = VoiceCheck.name(from: newName) else { return }
+        newName = ""
+        record(name)
     }
 
     @ViewBuilder private var reading: some View {
-        if let sentence {
-            ProgressView(value: Double(sentence), total: Double(Self.sentences.count)) { Text("Read this aloud, then pause (\(sentence + 1) of \(Self.sentences.count))").font(.caption) }
-            Text(Self.sentences[sentence]).font(.title3).fixedSize(horizontal: false, vertical: true)
-        } else {
-            Text("Say anything for a few seconds, then pause.")
+        switch step {
+        case .reading(let n):
+            ProgressView(value: Double(n), total: Double(Self.sentences.count)) { Text("Read this aloud, then pause (\(n + 1) of \(Self.sentences.count))").font(.caption) }
+            Text(Self.sentences[n]).font(.title3).fixedSize(horizontal: false, vertical: true)
+        case .learning: Text("Getting to know the voice…")
+        case .trying, nil: Text("Say anything for a few seconds, then pause.")
         }
         HStack {
-            Image(systemName: "waveform").symbolEffect(.variableColor.iterative).foregroundStyle(Brand.coral).accessibilityLabel("Listening")
+            if step == .learning { ProgressView().controlSize(.small) } else {
+                Image(systemName: "waveform").symbolEffect(.variableColor.iterative).foregroundStyle(Brand.coral).accessibilityLabel("Listening")
+            }
             Spacer()
             Button("Cancel") { listening?.cancel() }
         }
@@ -81,28 +127,33 @@ struct VoiceCheckSettings: View {
 
     // MARK: Listening
 
-    private func record() async throws {
-        let microphone = AVCaptureDevice.default(for: .audio)?.localizedName ?? "this microphone"
-        var heard: [[Float]] = []
-        for i in Self.sentences.indices {
-            sentence = i
-            heard.append(try await VoiceCheck.nextSentence(from: Voice.shared.tap))
+    private func record(_ guest: String?) {
+        listen {
+            var heard: [[Float]] = []
+            for i in Self.sentences.indices {
+                step = .reading(i)
+                heard.append(try await VoiceCheck.nextSentence(from: Voice.shared.tap))
+            }
+            step = .learning
+            try await check.learn(heard, microphone: check.microphone ?? "this microphone", guest: guest)
+            result = ("Done. \(AppName.current) now knows \(guest.map { "\($0)'s" } ?? "your") voice.", "checkmark.circle")
         }
-        try await check.learn(heard, microphone: microphone)
-        result = ("Done. \(AppName.current) now knows your voice.", "checkmark.circle")
     }
 
-    private func test() async throws {
-        result = switch await check.judge(try await VoiceCheck.nextSentence(from: Voice.shared.tap)) {
+    private func tryIt() async throws {
+        step = .trying
+        result = switch await OwnWords(check).listen(to: try await VoiceCheck.nextSentence(from: Voice.shared.tap)).who {
         case .owner: ("That's you.", "checkmark.circle")
-        case .unsure, .someoneElse: ("That didn't sound like you. If it was, record your voice again with this microphone.", "person.fill.xmark")
+        case .guest(let name): ("That's \(name).", "checkmark.circle")
+        case .several(let people): ("That's \(people.map { $0 ?? "you" }.formatted(.list(type: .and))).", "checkmark.circle")
+        case .unsure, .someoneElse: ("That didn't sound like \(settings.alsoGuests && !check.guests.isEmpty ? "anyone I know" : "you"). If it should, record that voice again with this microphone.", "person.fill.xmark")
         case .off: ("Something went wrong. Please try again.", "exclamationmark.triangle")
         }
     }
 
     /// Borrows the microphone from requests and waking by name, and gives it back.
     private func listen(_ use: @escaping () async throws -> Void) {
-        (result, sentence) = (nil, nil)
+        (result, step) = (nil, nil)
         listening = Task {
             defer { listening = nil }
             guard await Voice.requestAuthorization() else {
@@ -121,12 +172,18 @@ struct VoiceCheckSettings: View {
         }
     }
 
-    private func delete(_ profile: VoiceCheck.Profile) {
-        do { try check.forget(profile); result = nil } catch { result = ("Couldn't delete it: \(error.localizedDescription)", "exclamationmark.triangle") }
+    private func delete(_ guest: String?) {
+        do { try check.save(check.profiles.filter { $0.guest != guest }); result = nil } catch { result = ("Couldn't delete it: \(error.localizedDescription)", "exclamationmark.triangle") }
     }
 }
 
 extension VoiceCheck {
+    /// It goes in front of what they say, so it has to be one short line that can't be taken for somebody else's.
+    nonisolated static func name(from typed: String) -> String? {
+        let name = String(typed.filter { $0.isLetter || $0.isNumber || " -'’.".contains($0) }.trimmingCharacters(in: .whitespaces).prefix(30))
+        return name.isEmpty || ["me", "you"].contains(name.lowercased()) ? nil : name
+    }
+
     /// The next thing said for a second and a half or more, once there is a pause. Gives way when the user starts a request instead.
     static func nextSentence(from tap: AudioTap, giveUpAfter limit: TimeInterval = 20) async throws -> [Float] {
         _ = tap.takeSamples()

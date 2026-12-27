@@ -13,10 +13,11 @@ What it "hears" in a recording is set by the test, and so is trouble:
     curl -d 'yes'         localhost:47616/mock/removed   401 until paired again, as if the phone was removed on the Mac
     curl -d 'phone'       localhost:47616/mock/yes       leave it to the phone what a spoken yes means ('mac': the Mac decides, the default)
     curl -d '10'          localhost:47616/mock/patience  seconds a confirmation waits before it counts as no (120)
-    curl -d 'old'         localhost:47616/mock/lang      leave out "lang", like a Mac that doesn't know it yet ('new': back to normal)
+    curl -d 'old'         localhost:47616/mock/lang      leave out "lang" and "auto", like an older Mac ('new': back to normal)
     curl -d 'still'       localhost:47616/mock/screen    the picture of the screen stops changing ('moving': the default; 'locked'; 'ended': Stop at the Mac)
 Words it knows: "send" asks for a yes, "ask" asks a question, "slow" takes 8 s, "silent" replies without a recording.
 In Chinese: 发, 问, 慢, 安静. It answers in the language of X-Language, English without one.
+"bye" and 拜拜 end a conversation. The last recording is kept in /tmp/jarvis-last-said.wav.
 Every request is printed as one line.
 """
 import io, json, math, queue, struct, threading, time, wave, zlib
@@ -24,18 +25,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CODE, TOKEN = "Ab3dE6gH9k", "test-token"
 lock = threading.RLock()
-state = {"seq": 1, "phase": "idle", "label": "", "heard": "", "reply": None, "question": None, "confirm": None, "speech": None, "away": False, "lang": "en"}
+state = {"seq": 1, "phase": "idle", "label": "", "heard": "", "reply": None, "question": None, "confirm": None, "speech": None, "away": False, "lang": "en", "auto": True}
 listeners, answers, streams = set(), {}, set()
 mock = {"hear": "open chrome", "status": None, "down": 0.0, "lose": False, "busy": 0, "yes": "mac", "removed": False, "patience": 120, "lang": "new", "screen": "moving"}
 ended = set()
 
 CHINESE = {"Which Sam do you mean?": "你说的是哪个小王？", "Send this to Sam: “{}”": "发给小王：“{}”", "Should I go ahead? ": "可以继续吗？",
            "Sent.": "已发送。", "I didn't send it.": "没有发送。", "Chrome is open.": "Chrome 已打开。"}
+CANTONESE = {"Which Sam do you mean?": "你讲嘅系边个小明？", "Send this to Sam: “{}”": "发俾小明：“{}”", "Should I go ahead? ": "要唔要继续？",
+             "Sent.": "发咗喇。", "I didn't send it.": "冇发到。", "Chrome is open.": "打开咗 Chrome 喇。"}
 decided = queue.Queue()
 
 
 def shown():
-    return {key: value for key, value in state.items() if key != "lang" or mock["lang"] != "old"}
+    return {key: value for key, value in state.items() if key not in ("lang", "auto") or mock["lang"] != "old"}
 
 
 def change(**new):
@@ -75,7 +78,7 @@ def picture(step, wide=1600, high=1000):
 
 def work(heard, lang="en"):
     """What the Mac does with a request."""
-    say = lambda text: CHINESE[text] if lang == "zh" else text
+    say = lambda text: CANTONESE[text] if lang == "yue" else CHINESE[text] if lang == "zh" else text
     knows = lambda *words: any(word in heard.lower() for word in words)
     change(phase="thinking", label="Thinking", heard=heard, reply=None, question=None, confirm=None, speech=None, lang=lang)
     time.sleep(8 if knows("slow", "慢") else 1)
@@ -204,7 +207,7 @@ class Mac(BaseHTTPRequestHandler):
 
     def say(self, body):
         key, spoken = self.headers["X-Request-ID"], self.headers["Content-Type"] == "audio/wav"
-        lang = "zh" if self.headers.get("X-Language") == "zh" else "en"
+        lang = self.headers.get("X-Language") if self.headers.get("X-Language") in ("zh", "yue") else "zh" if self.headers.get("X-Language") == "auto" and any(c > "\u2e7f" for c in mock["hear"]) else "en"
         if mock["busy"] > 0:
             mock["busy"] -= 1
             self.note(f"{key[:8]} 503")
@@ -215,19 +218,22 @@ class Mac(BaseHTTPRequestHandler):
                 if spoken:
                     with wave.open(io.BytesIO(body)) as w:
                         assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (16000, 1, 2)
+                        with open("/tmp/jarvis-last-said.wav", "wb") as copy: copy.write(body)
                         kind = f"{w.getnframes() / 16000:.1f} s of sound"
                     heard = mock["hear"]
                 else:
                     kind, heard = "text", json.loads(body)["text"]
-                status = mock["status"] or ("stopped" if heard.lower().strip(" .!。！") in ("stop", "停", "停下", "停止", "停一下") else "accepted")
+                    if self.headers.get("X-Name-Ends"): kind += f", name until {self.headers['X-Name-Ends']} ms"
+                if self.headers.get("X-Locked"): kind += ", phone locked"
+                status = mock["status"] or ("bye" if heard.lower().strip(" .!。！") in ("bye", "拜拜", "再见") else "stopped" if heard.lower().strip(" .!。！") in ("stop", "停", "停下", "停止", "停一下") else "accepted")
                 mock["status"] = None
                 answers[key] = {"status": status, "heard": heard}
                 words = heard.lower().strip(" .!。！")
                 if status == "accepted" and state["confirm"] and mock["yes"] == "mac":   # like Aurafall: anything but a yes is a no, and more than "no" is a new request
-                    is_yes = words.startswith("yes") or words in ("是", "是的", "好", "好的", "可以", "确认", "同意", "继续", "发送", "批准")
+                    is_yes = words.startswith("yes") or words in ("是", "是的", "好", "好的", "可以", "确认", "同意", "继续", "发送", "批准", "系呀", "好呀", "得啦")
                     decided.put(is_yes)
                     state["confirm"] = None
-                    if not is_yes and words not in ("no", "不", "不是", "不要", "不行", "不可以", "取消", "算了", "别发"): threading.Timer(1.5, work, args=(heard, lang)).start()
+                    if not is_yes and words not in ("no", "不", "不是", "不要", "不行", "不可以", "取消", "算了", "别发", "唔好", "唔系", "唔使", "咪住"): threading.Timer(1.5, work, args=(heard, lang)).start()
                 elif status == "accepted" and not state["confirm"]: threading.Thread(target=work, args=(heard, lang), daemon=True).start()
         self.note(f"{key[:8]} {'again' if again else kind} {self.headers.get('X-Language', 'no language')} -> {answers[key]}")
         if mock["lose"]:

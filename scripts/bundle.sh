@@ -15,10 +15,11 @@ trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/$NAME.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Aurafall"
+strip -Sx "$APP/Contents/MacOS/Aurafall"   # 8 MB of names; to read a crash report, use the ones in $BIN
 
 ICONSET="$STAGE/Aurafall.iconset" && mkdir -p "$ICONSET"
 cp Assets/Logo.png "$APP/Contents/Resources/Logo.png"
-cp -R Phone Assets/VoiceCheck.mlmodelc Assets/SpeechDetector.mlmodelc "$APP/Contents/Resources/"
+cp -R Phone Assets/*.mlmodelc "$APP/Contents/Resources/"
 cp Assets/README.md Assets/VoiceCheck-LICENSE.txt "$APP/Contents/Resources/"
 cp Assets/Logo.png "$ICONSET/base.png"
 for s in 16 32 128 256 512; do

@@ -1,6 +1,6 @@
 <resources>
     <!-- What the phone is doing. %1$s is this app's name unless noted. -->
-    <string name="status_listening">Listening</string>
+    <string name="status_listening">Listening with this phone\'s microphone</string>
     <string name="status_no_connection">No connection. Trying again</string>
     <string name="status_mac_not_ready">Your Mac isn\'t ready yet. Trying again</string>
     <string name="status_sending">Sending</string>
@@ -42,12 +42,12 @@
     <string name="stop">Stop</string>
     <string name="turn_off">Turn off</string>
     <string name="speak_english">Speak English</string>
-    <string name="speak_chinese">Speak Chinese</string>
+    <string name="speak_chinese">Speak Mandarin</string>
 
     <!-- Main screen -->
     <string name="language">Language you speak</string>
     <string name="english">English</string>
-    <string name="chinese">Chinese</string>
+    <string name="chinese">Mandarin</string>
     <string name="stop_everything">Stop everything</string>
     <string name="connected">Connected</string>
     <string name="not_connected">Not connected</string>
@@ -98,8 +98,8 @@
     <string name="help_button">The headset button</string>
     <string name="help_button_1">Press it once. Two soft notes mean it\'s listening. Stop talking, or press again, and it\'s sent.</string>
     <string name="help_button_2">It belongs to the app that played sound last, so while music plays, it pauses the music. After that, open %1$s or tap Talk in its notification once.</string>
-    <string name="help_language">English or Chinese</string>
-    <string name="help_language_text">Before you talk, choose 中 or EN next to the big button. It stays that way until you change it, also for the headset button. While your Mac has nothing to do, you can change it in the notification too.</string>
+    <string name="help_language">Mandarin and English</string>
+    <string name="help_language_text">Press Talk and speak Mandarin or English. Your Mac will detect the language.</string>
     <string name="help_pocket">It stops working in your pocket</string>
     <string name="help_pocket_1">Some phones close apps to save battery. Allow %1$s and Tailscale to keep running:</string>
     <string name="help_pocket_2">In both apps\' settings, open Battery and choose Unrestricted.</string>
@@ -118,6 +118,10 @@
     <string name="steps_oppo">Battery usage: allow background activity and auto launch.</string>
     <string name="steps_vivo">Battery: allow high background power use. Then switch on Autostart.</string>
     <string name="steps_huawei">App launch: turn off “Manage automatically” and switch on all three options.</string>
+
+    <string name="status_listening_headset">Listening with your headset\'s microphone</string>
+    <string name="unlock_first">Unlock your phone first to say yes.</string>
+    <string name="automatic">Automatic</string>
     <string name="agree_connect">Agree and connect</string>
     <string name="disclosure">Jarvis sends your device name, voice and typed requests to your Mac over Tailscale. The Mac app may share transcripts, text, screenshots and files with the AI service selected on your Mac (Anthropic, DeepSeek, Kimi or a custom service) and, if enabled, OpenAI to perform tasks. Pair only your own Mac. Remove it to stop sharing.</string>
     <string name="privacy">Privacy Policy</string>

@@ -42,7 +42,7 @@ import Testing
     let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/Aurafall/PhoneLink.swift")
     let errors = try String(contentsOf: source, encoding: .utf8).matches(of: #/(?:refuse|\.error)\(\d+, "([^"]+)"\)/#).map { String($0.output.1) }
     #expect(errors.count > 20)
-    for error in errors + [ChineseSpeech.isOff, ChineseSpeech.isDownloading, ChineseSpeech.hasFailed, ChineseSpeech.didNotWork] { #expect(Chinese.sentences[error] != nil, "\(error)") }
+    for error in errors + [ChineseSpeech.mandarin].flatMap { [$0.isOff, $0.isDownloading, $0.hasFailed] } + [ChineseSpeech.didNotWork] { #expect(Chinese.sentences[error] != nil, "\(error)") }
     for tool in ["screenshot", "click", "type_text", "press_keys", "scroll", "annotate", "open_app", "window_action", "browser_read", "do_steps"] { #expect(Chinese.sentences[Agent.label(for: tool)] != nil, "\(tool)") }
 }
 
@@ -78,7 +78,7 @@ extension SharedAgentTests {
         }
         // Not ready: says what to do, in Chinese, and only for Chinese.
         let before = scene.requests.count
-        for why in [ChineseSpeech.isOff, ChineseSpeech.isDownloading, ChineseSpeech.hasFailed] {
+        for why in [ChineseSpeech.mandarin.isOff, ChineseSpeech.mandarin.isDownloading, ChineseSpeech.mandarin.hasFailed] {
             link.chineseProblem = { why }
             let answer = try await record("zh")
             #expect(answer.status == 503 && answer.json["error"] as? String == Chinese.sentences[why])
@@ -92,7 +92,7 @@ extension SharedAgentTests {
         #expect(try await record("zh").json["status"] as? String == "nothing")
         // Off is how it starts.
         #expect(!scene.settings.understandChinese && ChineseSpeech.shared.state == .off)
-        #expect(await ChineseSpeech.shared.problem() == ChineseSpeech.isOff)
+        #expect(await ChineseSpeech.shared.problem() == ChineseSpeech.mandarin.isOff)
     }
 
     @MainActor @Test func aChinesePhoneIsAnsweredInChinese() async throws {
@@ -279,7 +279,7 @@ extension SharedAgentTests {
         link.chineseProblem = { nil }
         let token = try scene.pair().token
         func speak(_ said: String, _ language: String, _ who: VoiceCheck.Verdict) async throws -> String? {
-            (link.hear, link.hearChinese, link.whose) = ({ _ in said }, { _ in said }, { _ in who })
+            (link.hear, link.hearChinese, link.words) = ({ _ in said }, { _ in said }, { (try await $1($0), who) })
             let headers = ["X-Request-ID": UUID().uuidString, "X-Language": language, "Content-Type": "audio/wav"]
             return try await scene.ask("POST", "/v1/say", token, headers, Wave.encode([0.1, 0.1], rate: 16_000)).json["status"] as? String
         }

@@ -27,8 +27,10 @@ class NotReady(val why: String?) : IOException(why ?: "${BuildConfig.NAME} isn't
 /** The Mac's screen as an image file. Without a [tag] the Mac is an older one that doesn't wait for changes. */
 class Picture(val tag: String?, val file: ByteArray)
 
+/** The phone recorded this without a button: where the name ends in it, in ms, or null if it went on listening. Whoever talks to a locked phone may be anyone. */
+
 /** Something said to the Mac, perhaps in answer to [confirm]. Keeps its id for every try, so it never runs twice. */
-class Request(val type: String, val body: ByteArray, val confirm: Confirm? = null, val lang: Lang = Lang.EN) {
+class Request(val type: String, val body: ByteArray, val confirm: Confirm? = null, val lang: String = Lang.EN.code) {
     val id = UUID.randomUUID().toString()
     val isSpoken get() = type == WAV
     private val born = System.currentTimeMillis()
@@ -37,8 +39,9 @@ class Request(val type: String, val body: ByteArray, val confirm: Confirm? = nul
     fun timeLeft(now: Long = System.currentTimeMillis()): Long = (born + 570_000 - now).coerceIn(0, 120_000)
 
     companion object {
-        fun spoken(pcm: ByteArray, confirm: Confirm?, lang: Lang = Lang.EN) = Request(WAV, wav(pcm), confirm, lang)
-        fun typed(text: String, lang: Lang = Lang.EN) = Request(JSON, JSONObject().put("text", text).toString().toByteArray(), lang = lang)
+        const val AUTO = "auto"
+        fun spoken(pcm: ByteArray, confirm: Confirm?, lang: String = Lang.EN.code) = Request(WAV, wav(pcm), confirm, lang)
+        fun typed(text: String, lang: String = Lang.EN.code) = Request(JSON, JSONObject().put("text", text).toString().toByteArray(), lang = lang)
     }
 }
 
@@ -74,6 +77,9 @@ class Mac(private val address: String, private val token: String? = null) {
 
     suspend fun confirm(id: String, approve: Boolean, left: Long) =
         call("POST", "/v1/confirm", JSON, JSONObject().put("id", id).put("approve", approve).toString().toByteArray(), left) { }
+
+    suspend fun acknowledgeAgentAlert(id: String) =
+        call("POST", "/v1/agent-alert/ack", JSON, JSONObject().put("id", id).toString().toByteArray()) { }
 
     suspend fun stop(left: Long) = call("POST", "/v1/stop", left = left) { }
     suspend fun unpair() = call("POST", "/v1/unpair", left = 5_000) { }
@@ -131,7 +137,7 @@ class Mac(private val address: String, private val token: String? = null) {
                 headers.forEach(c::setRequestProperty)
                 request?.let {
                     c.setRequestProperty("X-Request-ID", it.id)
-                    c.setRequestProperty("X-Language", it.lang.code)
+                    c.setRequestProperty("X-Language", it.lang)
                 }
                 if (method == "POST") {
                     c.setRequestProperty("X-Aurafall", "1")

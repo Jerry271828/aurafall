@@ -1,30 +1,51 @@
 import SwiftUI
 
-/// "Only my voice": tells the owner from other people in the room, so what those say is ignored and left out of the owner's requests.
-/// It is not a lock. A recording or an AI copy of the owner's voice sounds the same to it, and so do some people. No audio is kept or sent anywhere.
+/// Tells the owner, and the guests whose voices they added, from other people in the room, so what those say is ignored and left out of requests.
+/// It is not a lock. A recording or an AI copy of a voice sounds the same to it, and so do some people. The voices never leave this Mac.
 @MainActor
 final class VoiceCheck: ObservableObject {
     static var shared = VoiceCheck(folder: Agent.workDir)   // tests use one with a folder of its own
 
-    enum Verdict {
+    enum Verdict: Equatable {
         case owner
-        case unsure        // not enough like the owner to do anything, but worth telling them
+        case guest(String)
+        case several([String?])   // each of them counts; nil is the owner
+        case unsure        // not enough like either to do anything, but worth telling them
         case someoneElse
         case off           // not turned on, no voice recorded yet, or the model doesn't work
 
         /// Whether to do what this voice asks for.
-        var isObeyed: Bool { self == .owner || self == .off }
+        var isObeyed: Bool { self != .unsure && self != .someoneElse }
+        /// For Claude, if it isn't just the user.
+        var note: String? {
+            switch self {
+            case .guest(let name): "[\(name) says this, not the user. The user lets them use \(AppName.current).]"
+            case .several(let people): "[Several people say this\(people.contains(nil) ? "; Me is the user" : ", not the user"). The user lets them use \(AppName.current).]"
+            default: nil
+            }
+        }
     }
     enum State { case idle, loading, ready, failed }
-    /// How the owner sounds through one microphone (see `VoiceModel`), averaged over a few sentences.
-    struct Profile: Codable, Equatable { let microphone: String, voice: [Float] }
+    /// How somebody sounds through one microphone.
+    struct Profile: Codable, Equatable {
+        let microphone: String
+        /// See `VoiceModel`; averaged over a few sentences.
+        let voice: [Float]
+        /// Nil is the owner of this Mac.
+        var guest: String?
+        /// Three seconds of them for `VoiceFilter`, 16 bits a sample. Voices recorded before there was one don't have it.
+        var sample: Data?
+    }
 
     @Published private(set) var state = State.idle
     @Published private(set) var profiles: [Profile]
     private let file: URL
-    private(set) var model: VoiceModel?
-    private var loading: Task<VoiceModel, Error>?
+    private var model: VoiceModel?, filter: VoiceFilter?
+    private var loading: Task<(VoiceModel, VoiceFilter?), Error>?
+    private var keys: [Data: VoiceFilter.Key] = [:]
     private var unsureAt = Date.distantPast
+    /// The one that was opened last. Everyone sounds a little different through each.
+    var microphone: String?
 
     init(folder: URL) {
         (file, profiles) = (folder.appendingPathComponent("My voice/profiles.json"), [])
@@ -34,48 +55,112 @@ final class VoiceCheck: ObservableObject {
         }
     }
 
-    var isOn: Bool { AppSettings.shared.onlyMyVoice && !profiles.isEmpty }
+    var isOn: Bool { AppSettings.shared.onlyMyVoice && profiles.contains { $0.guest == nil } }
 
-    /// Gets the model ready, which takes a few seconds the very first time. False if that didn't work; the next call tries again.
+    /// Everyone whose voice was recorded, the owner first.
+    private var names: [String?] { profiles.map(\.guest).reduce(into: [nil]) { if !$0.contains($1) { $0.append($1) } } }
+    var guests: [String] { names.compactMap(\.self) }
+    /// Those who count now, with how they sound through each microphone.
+    var people: [(guest: String?, profiles: [Profile])] {
+        names.filter { $0 == nil || AppSettings.shared.alsoGuests }.map { name in (name, profiles.filter { $0.guest == name }) }
+    }
+
+    var listensTo: String {
+        guard AppSettings.shared.alsoGuests, let first = guests.first else { return "Listening only to you" }
+        return "Listening to you and \(guests.count == 1 ? first : "\(guests.count) others")"
+    }
+
+    /// Gets the models ready, which takes a few seconds the very first time. False if that didn't work; the next call tries again.
     @discardableResult
     func load() async -> Bool {
         if model != nil { return true }
-        let task = loading ?? Task { try await VoiceModel() }, failedBefore = state == .failed
+        let task = loading ?? Task { (try await VoiceModel(), await Self.loadFilter()) }, failedBefore = state == .failed
         (loading, state) = (task, .loading)
-        do { (model, state) = (try await task.value, .ready) } catch {
+        do {
+            (model, filter) = try await task.value
+            state = .ready
+        } catch {
             NSLog("Aurafall voice check: model unavailable: \(error)")
             if isOn, !failedBefore { Session.shared.reply = "Couldn't get ready to recognize your voice, so I'm listening to everyone for now. You can try again in Settings › My voice." }
             state = .failed
         }
         loading = nil
+        if isOn { for person in people { _ = await stream(for: person.profiles) } }   // the first request shouldn't wait for this
         return model != nil
+    }
+
+    private static func loadFilter() async -> VoiceFilter? {
+        do { return try await VoiceFilter() } catch {
+            NSLog("Aurafall voice check: no filter, so voices at the same moment stay mixed: \(error)")
+            return nil
+        }
+    }
+
+    func numbers(of speech: [Float]) async throws -> [Float] {
+        guard let model else { throw ToolError.failed("The voice model isn't loaded.") }
+        return try await model.numbers(of: speech)
+    }
+
+    /// Takes everybody else out of a recording. Nil if they were recorded before there was a filter, or it doesn't work.
+    func stream(for person: [Profile]) async -> VoiceFilter.Stream? {
+        let usable = person.filter { $0.sample != nil }
+        guard let filter, let sample = (usable.last { $0.microphone == microphone } ?? usable.last)?.sample else { return nil }
+        if let key = keys[sample] { return VoiceFilter.Stream(filter, key) }
+        do {
+            let key = try await Task.detached { try filter.key(for: Self.sound(of: sample)) }.value
+            keys[sample] = key
+            return VoiceFilter.Stream(filter, key)
+        } catch {
+            NSLog("Aurafall voice check: \(error)")
+            return nil
+        }
+    }
+    nonisolated static func data(of sound: [Float]) -> Data { sound.map { Int16(max(-1, min(1, $0)) * 32_767) }.withUnsafeBytes { Data($0) } }
+    nonisolated static func sound(of data: Data) -> [Float] {
+        let samples = data.withUnsafeBytes { bytes in (0..<data.count / 2).map { Float(bytes.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self)) / 32_767 } }
+        return (0..<VoiceFilter.sampleLength).map { samples.indices.contains($0) ? samples[$0] : 0 }
     }
 
     // MARK: Whose voice is it?
 
-    /// Who says this (16 kHz mono)?
+    /// Going by all of it as it is, which is quick. With more than one voice in it only `OwnWords` can tell.
     func verdict(_ samples: [Float]) async -> Verdict { isOn ? await judge(samples) : .off }
-
-    /// The same, also while the feature is turned off.
+    /// The same, also while everyone counts.
     func judge(_ samples: [Float]) async -> Verdict {
-        guard await load(), let model else { return .off }
+        guard await load() else { return .off }
         let speech = Self.stretches(in: samples).flatMap { samples[$0] }
         guard !speech.isEmpty else { return .unsure }
-        do { return verdict(on: try await model.numbers(of: speech), lasting: Double(speech.count) / Dictation.sampleRate) } catch {
+        do {
+            let voice = try await numbers(of: speech), each = people.map { verdict(on: voice, lasting: Double(speech.count) / Dictation.sampleRate, of: $0.guest) }
+            return each.first(where: \.isObeyed) ?? (each.contains(.unsure) ? .unsure : .someoneElse)
+        } catch {
             NSLog("Aurafall voice check: \(error)")
             return .off
         }
     }
 
-    func verdict(on voice: [Float], lasting seconds: Double) -> Verdict {
-        let score = likeness(voice), needed = Self.needed(for: seconds)
-        return score >= needed ? .owner : score >= needed - Self.doubt ? .unsure : .someoneElse
+    /// Whether somebody who counts may be talking in it while others do: then it sounds like them, but less than usual.
+    func mayBeMixed(_ samples: [Float]) async -> Bool {
+        do {
+            for part in OwnWords.parts(of: 0..<samples.count) {
+                let voice = try await numbers(of: Array(samples[part]))
+                if people.contains(where: { Self.mixed.contains(likeness(voice, to: $0.guest)) }) { return true }
+            }
+        } catch { NSLog("Aurafall voice check: \(error)") }
+        return false
     }
 
-    /// How much this sounds like the owner through the microphone where it does most.
-    func likeness(_ voice: [Float]) -> Float { profiles.map { VoiceModel.likeness($0.voice, voice) }.max() ?? -1 }
+    /// `guest`: whose voice it may be; nil is the owner.
+    func verdict(on voice: [Float], lasting seconds: Double, of guest: String? = nil) -> Verdict {
+        let score = likeness(voice, to: guest), needed = Self.needed(for: seconds)
+        guard score >= needed - Self.doubt, !names.contains(where: { $0 != guest && likeness(voice, to: $0) > score }) else { return .someoneElse }
+        return score < needed ? .unsure : guest.map(Verdict.guest) ?? .owner
+    }
 
-    /// How much like the owner it has to sound. The less was said, the less even the owner sounds like themselves.
+    /// How much this sounds like them through the microphone where it does most.
+    func likeness(_ voice: [Float], to guest: String? = nil) -> Float { profiles.filter { $0.guest == guest }.map { VoiceModel.likeness($0.voice, voice) }.max() ?? -1 }
+
+    /// How much like them it has to sound. The less was said, the less even they sound like themselves.
     nonisolated static func needed(for seconds: Double) -> Float {
         let points: [(seconds: Double, score: Float)] = [(0.5, 0.20), (1, 0.25), (2, 0.33), (3, 0.37)]
         guard let next = points.firstIndex(where: { $0.seconds > seconds }) else { return points.last!.score }
@@ -83,12 +168,13 @@ final class VoiceCheck: ObservableObject {
         let (a, b) = (points[next - 1], points[next])
         return a.score + (b.score - a.score) * Float((seconds - a.seconds) / (b.seconds - a.seconds))
     }
-    private nonisolated static let doubt: Float = 0.1
+    private nonisolated static let doubt: Float = 0.1, mixed: Range<Float> = 0.15..<0.45
 
     /// Where somebody speaks, with pauses of 0.2 s or more between: silence says nothing about who it is.
-    nonisolated static func stretches(in samples: [Float]) -> [Range<Int>] {
-        let levels = AudioTap.levels(samples), loud = max(0.002, (levels.max() ?? 0) * 0.1), margin = 5
-        let hum = levels.isEmpty ? 0 : levels.sorted()[levels.count / 5], detector = 2 * hum > loud ? SpeechDetector() : nil
+    /// `known`: how loud speech is there. Then every sound that loud counts, as `OwnWords` asks several times a second and goes by the voice anyway.
+    nonisolated static func stretches(in samples: [Float], over known: Float? = nil) -> [Range<Int>] {
+        let levels = AudioTap.levels(samples), loud = known ?? Self.loud(samples), margin = 5
+        let hum = levels.isEmpty || known != nil ? 0 : levels.sorted()[levels.count / 5], detector = 2 * hum > loud ? SpeechDetector() : nil
         // A loud fan isn't somebody speaking. What doesn't stand out from it has to sound like a voice.
         let isSpeech = levels.indices.map { i in
             let isVoice = detector?.hear(samples[i * AudioTap.frame..<(i + 1) * AudioTap.frame]) == true || detector?.hearsVoice == true
@@ -97,6 +183,8 @@ final class VoiceCheck: ObservableObject {
         let voiced = levels.indices.filter { i in isSpeech[max(0, i - margin)...min(levels.count - 1, i + margin)].contains(true) }
         return IndexSet(voiced).rangeView.map { $0.lowerBound * AudioTap.frame..<$0.upperBound * AudioTap.frame }
     }
+    /// How loud speech is at least in this recording.
+    nonisolated static func loud(_ samples: [Float]) -> Float { max(0.002, (AudioTap.levels(samples).max() ?? 0) * 0.1) }
 
     // MARK: Turned away
 
@@ -112,19 +200,56 @@ final class VoiceCheck: ObservableObject {
     }
     static let unsure = "I wasn't sure that was you, so I did nothing. Say it again, or type it. If this keeps happening, record your voice again in Settings › My voice."
 
-    // MARK: Getting to know the owner
+    // MARK: Getting to know somebody
 
-    /// Remembers how the owner sounds through this microphone, in place of what was recorded with it before.
-    func learn(_ sentences: [[Float]], microphone: String) async throws {
-        guard await load(), let model else { throw ToolError.failed("Couldn't get ready to recognize your voice. Quit \(AppName.current), open it again and try once more.") }
-        var each: [[Float]] = []
-        for sentence in sentences { each.append(try await model.numbers(of: Self.stretches(in: sentence).flatMap { sentence[$0] })) }
-        let average = VoiceModel.unit(each.reduce([Float](repeating: 0, count: VoiceModel.size)) { zip($0, $1).map(+) })
-        guard !each.isEmpty, each.allSatisfy({ VoiceModel.likeness($0, average) >= 0.55 }) else {
-            throw ToolError.failed("Your sentences sounded too different from each other. Is someone else talking, or is it noisy? Please record them again.")
+    /// Each sentence of one person sounds at least this much like all of them; different people don't sound as much alike as `same`.
+    private static let alike: Float = 0.55, same: Float = 0.6
+
+    /// Remembers how the owner, or this guest, sounds through this microphone, in place of what was recorded with it before.
+    func learn(_ sentences: [[Float]], microphone: String, guest: String? = nil) async throws {
+        guard await load() else { throw ToolError.failed("Couldn't get ready to recognize voices. Quit \(AppName.current), open it again and try once more.") }
+        let speech = sentences.map { sentence in Self.stretches(in: sentence).flatMap { sentence[$0] } }
+        var each: [[Float]] = [], noisy = each
+        for said in speech {
+            each.append(try await numbers(of: said))
+            noisy.append(try await numbers(of: Self.nextToFan(said)))
         }
-        let new = Profile(microphone: microphone, voice: average)
-        try save(profiles.contains { $0.microphone == microphone } ? profiles.map { $0.microphone == microphone ? new : $0 } : profiles + [new])
+        func average(_ voices: [[Float]]) -> [Float] { VoiceModel.unit(voices.reduce([Float](repeating: 0, count: VoiceModel.size)) { zip($0, $1).map(+) }) }
+        let voice = average(each)
+        guard !each.isEmpty, each.allSatisfy({ VoiceModel.likeness($0, voice) >= Self.alike }) else {
+            throw ToolError.failed("The sentences sounded too different from each other. Is someone else talking, or is it noisy? Please record them again.")
+        }
+        if let known = names.first(where: { $0 != guest && likeness(voice, to: $0) >= Self.same }) {
+            throw ToolError.failed("That sounds like \(known ?? "you"), whose voice is recorded already. Two people need two voices.")
+        }
+        let new = Profile(microphone: microphone, voice: average([voice, average(noisy)]), guest: guest, sample: try await bestSample(of: speech.flatMap(\.self)).map(Self.data))
+        try save(profiles.filter { ($0.microphone, $0.guest) != (microphone, guest) } + [new])
+    }
+
+    /// Who is only known from quiet rooms isn't recognized well anywhere else. The noise is as strong in every octave (Paul Kellet's filter) and 5 dB quieter than the voice.
+    nonisolated static func nextToFan(_ speech: [Float]) -> [Float] {
+        var (a, b, c) = (Float(0), Float(0), Float(0))
+        let noise = speech.map { _ in
+            let white = Float.random(in: -1...1)
+            (a, b, c) = (0.99765 * a + 0.0990460 * white, 0.963 * b + 0.2965164 * white, 0.57 * c + 1.0526913 * white)
+            return a + b + c + 0.1848 * white
+        }
+        let share = 0.56 * AudioTap.level(speech) / max(1e-9, AudioTap.level(noise))
+        return zip(speech, noise).map { $0 + share * $1 }
+    }
+
+    /// The three seconds by which the filter recognizes the rest best: by some of them, it takes the same person for somebody else.
+    private func bestSample(of speech: [Float]) async throws -> [Float]? {
+        guard let filter else { return nil }
+        let length = VoiceFilter.sampleLength, loud = Self.loud(speech), levels = AudioTap.levels(speech)
+        var best: (sample: [Float], left: Int)?
+        for start in stride(from: 0, through: max(0, speech.count - length), by: length) {
+            let sample = Self.sound(of: Self.data(of: Array(speech[start..<min(speech.count, start + length)])))
+            let heard = try await VoiceFilter.Stream(filter, Task.detached { try filter.key(for: sample) }.value).hear(speech)
+            let left = zip(levels, AudioTap.levels(heard)).filter { $0 > loud && $1 > $0 / 3 }.count
+            if left > best?.left ?? -1 { best = (sample, left) }
+        }
+        return best?.sample
     }
 
     func forget(_ profile: Profile) throws { try save(profiles.filter { $0 != profile }) }

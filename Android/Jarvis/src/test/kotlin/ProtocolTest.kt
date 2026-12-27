@@ -23,6 +23,25 @@ class ProtocolTest {
         assertFalse(state.isWorking)
     }
 
+    @Test fun `agent alerts are separate from replies and wait while either device is busy`() {
+        val id = "020da63d-81bb-4dd4-8f67-b8df913e6b86"
+        val state = MacState.parse("""{"seq":3,"phase":"idle","reply":"An ordinary reply","agentAlertsReady":true,"agentAlerts":[
+            {"id":"$id","text":"Codex finished running tests.","lang":"en"},
+            {"id":"../speech/other","text":"Different request","lang":"zh"}]}""")
+        assertEquals(listOf(AgentAlert(id, "Codex finished running tests.", Lang.EN)), state.agentAlerts)
+        assertEquals("An ordinary reply", state.reply)
+        val phone = Ui(isConnected = true, state = state)
+        assertTrue(phone.isReadyForAgentAlert)
+        assertFalse(phone.copy(isListening = true).isReadyForAgentAlert)
+        assertFalse(phone.copy(isSending = true).isReadyForAgentAlert)
+        assertFalse(phone.copy(isWaiting = true).isReadyForAgentAlert)
+        assertFalse(phone.copy(isSpeaking = true).isReadyForAgentAlert)
+        assertFalse(phone.copy(isConnected = false).isReadyForAgentAlert)
+        assertFalse(phone.copy(state = state.copy(phase = "acting")).isReadyForAgentAlert)
+        assertFalse(phone.copy(state = state.copy(agentAlertsReady = false)).isReadyForAgentAlert)
+        assertTrue(MacState.parse("""{"seq":4,"phase":"idle"}""").agentAlerts.isEmpty())
+    }
+
     @Test fun `only a question for this phone is shown as one`() {
         fun shown(state: MacState) = Ui(macName = "Mac", isConnected = true, state = state).run { status(Texts.english) to publicStatus(Texts.english) }
         assertEquals("Has a question for you" to "Has a question for you", shown(MacState(1, "asking", "Waiting for you", question = "Which Sam?")))

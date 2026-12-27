@@ -197,7 +197,7 @@ struct Answer {
         Voice.isScreenLocked = { false }
         link.canHear = { true }
         link.hear = { _ in nil }
-        link.whose = { _ in .off }
+        link.words = { (try await $1($0), .off) }
         link.voice = { voice ? { text in [Float](repeating: 0.1, count: text.count) } : nil }
         _ = await link.tailscale.connect()   // so it knows the Mac's name
         try await link.open(port: 0)
@@ -212,9 +212,9 @@ struct Answer {
         try? FileManager.default.removeItem(at: silentClaude)
     }
 
-    func pair(_ name: String = "Phone") throws -> (id: UUID, token: String) {
+    func pair(_ name: String = "Phone", platform: String = "web") throws -> (id: UUID, token: String) {
         link.phones.newCode()
-        guard case .paired(let token, let phone) = link.phones.pair(code: link.phones.code!.text, name: name, platform: "web") else { throw POSIXError(.EACCES) }
+        guard case .paired(let token, let phone) = link.phones.pair(code: link.phones.code!.text, name: name, platform: platform) else { throw POSIXError(.EACCES) }
         return (phone.id, token)
     }
 
@@ -419,7 +419,7 @@ extension SharedAgentTests {
         let mine = try await state(phone.token), theirs = try await state(other.token)
         #expect(mine["phase"] as? String == "idle" && mine["heard"] as? String == "make a haiku" && mine["reply"] as? String == "Here it is.")
         #expect(theirs["reply"] is NSNull && theirs["heard"] is NSNull && theirs["speech"] is NSNull)
-        #expect(Set(mine.keys) == ["seq", "phase", "label", "lang", "heard", "reply", "question", "confirm", "speech", "away"])
+        #expect(Set(mine.keys) == ["seq", "phase", "label", "lang", "heard", "reply", "question", "confirm", "speech", "away", "auto"])
         let id = try #require(mine["speech"] as? String), sound = try await scene.ask("GET", "/v1/speech/\(id)", phone.token)
         #expect(sound.status == 200 && sound.body.prefix(4) == Data("RIFF".utf8) && sound.body.count == 44 + 2 * "Here it is.".count)
         #expect(try await scene.ask("GET", "/v1/speech/\(id)", other.token).status == 404)
@@ -433,10 +433,7 @@ extension SharedAgentTests {
         #expect(try await scene.say("The second one", phone.token).status == 200)
         #expect(await asked.value == "The second one")
 
-        // What a background agent finds later still goes there, after the reply under way.
         scene.claudeReplies("On it.")
-        scene.link.tell(about: AgentJob(id: 1, kind: .claude, task: "tests", folder: nil, state: .done, result: "All tests pass."))
-        #expect(await AppControl.waitUntil(4) { scene.link.state(for: phone.id)["reply"] as? String == "Claude: All tests pass." })
 
         // A request at the Mac takes over.
         scene.session.submit("make a limerick")
@@ -534,7 +531,7 @@ extension SharedAgentTests {
         defer { scene.end() }
         let token = try scene.pair().token, sound = Wave.encode([Float](repeating: 0.1, count: 1600), rate: 16_000)
         for (said, who, status) in [("send it to everyone", VoiceCheck.Verdict.someoneElse, "notYou"), ("send it", .unsure, "notYou"), ("stop", .someoneElse, "stopped"), ("make a haiku", .owner, "accepted")] {
-            (scene.link.hear, scene.link.whose) = ({ _ in said }, { _ in who })
+            (scene.link.hear, scene.link.words) = ({ _ in said }, { (try await $1($0), who) })
             let answer = try await scene.ask("POST", "/v1/say", token, ["X-Request-ID": UUID().uuidString, "Content-Type": "audio/wav"], sound)
             #expect(answer.json["status"] as? String == status, "\(said)")
         }

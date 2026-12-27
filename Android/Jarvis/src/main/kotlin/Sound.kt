@@ -29,11 +29,13 @@ import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 
 /** The sound or the microphone belongs to something else, such as a phone call. */
 class SoundBusy : Exception("Something else is using the sound right now.")
@@ -70,6 +72,13 @@ class Sound(private val context: Context) {
     suspend fun claimHeadsetButton() { if (!audio.isMusicActive) play(Tone.SILENCE, inCall = false) }
 
     fun finishRecording() { isFinished = true }
+
+    /** Which microphone is recording. Bluetooth headphones may refuse theirs, and then it is the phone's, perhaps in a pocket. */
+    enum class Microphone { PHONE, HEADSET }
+    @Volatile var microphone = Microphone.PHONE; private set
+
+    /** Says something short, or gives the notes where there is no such recording. */
+    suspend fun greet(recording: ByteArray?) = withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) { if (recording == null || !play(recording)) play(Tone.END, inCall = false) }
 
     /** Records until the person stops talking or [finishRecording]. Null if there was nothing to hear. */
     suspend fun record(onLevel: (Double) -> Unit): ByteArray? = withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE) {
@@ -118,12 +127,19 @@ class Sound(private val context: Context) {
 
     // MARK: Recording
 
+    private suspend fun listen(headset: AudioDeviceInfo?, onLevel: (Double) -> Unit): ByteArray? =
+        withContext(Dispatchers.IO) { withMicrophone(headset) { read -> collect(onLevel, EndOfSpeech()) { read(it) } } }
+
+    /** Fills part of the array and returns how much, or less than 1 if the microphone is gone. */
+    private fun interface Read { suspend operator fun invoke(frame: ShortArray): Int }
+
     @SuppressLint("MissingPermission")   // Phone checks before it gets here
-    private suspend fun listen(headset: AudioDeviceInfo?, onLevel: (Double) -> Unit): ByteArray? = withContext(Dispatchers.IO) {
+    private suspend fun <T> withMicrophone(headset: AudioDeviceInfo?, use: suspend (Read) -> T): T {
         testRecording(context)?.let { samples ->
             var at = 0
-            return@withContext collect(onLevel) { frame ->
-                delay(FRAME_MS.toLong())
+            return use { frame ->
+                yield()
+                Thread.sleep(frame.size * 1000L / SAMPLE_RATE)   // holds the thread, as a real microphone does
                 for (i in frame.indices) frame[i] = samples.getOrElse(at++) { 0 }
                 frame.size
             }
@@ -141,16 +157,19 @@ class Sound(private val context: Context) {
             headset?.let { h -> microphone.preferredDevice = audio.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == h.type } }
             microphone.startRecording()
             if (microphone.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw SoundBusy()
-            collect(onLevel) { frame -> microphone.read(frame, 0, frame.size) }
+            this.microphone = if (microphone.routedDevice?.type.let { it == null || it == AudioDeviceInfo.TYPE_BUILTIN_MIC }) Microphone.PHONE else Microphone.HEADSET
+            return use { frame ->
+                yield()   // reading holds the thread, and whatever else runs on it has to get its turn
+                microphone.read(frame, 0, frame.size)
+            }
         } finally { microphone.release() }
     }
 
-    private suspend fun collect(onLevel: (Double) -> Unit, read: suspend (ShortArray) -> Int): ByteArray? = withContext(Dispatchers.IO) {
+    private suspend fun collect(onLevel: (Double) -> Unit, end: EndOfSpeech, read: suspend (ShortArray) -> Int): ByteArray? {
         val frame = ShortArray(FRAME_SAMPLES)
         val pcm = ByteArrayOutputStream()
-        val end = EndOfSpeech()
         while (!isFinished) {
-            ensureActive()
+            currentCoroutineContext().ensureActive()
             val count = read(frame)
             if (count <= 0) throw SoundBusy()
             for (i in 0 until count) { pcm.write(frame[i].toInt()); pcm.write(frame[i].toInt() shr 8) }
@@ -161,10 +180,10 @@ class Sound(private val context: Context) {
             when (verdict) {
                 EndOfSpeech.Verdict.LISTENING -> {}
                 EndOfSpeech.Verdict.FINISHED -> break
-                EndOfSpeech.Verdict.NOTHING -> return@withContext null
+                EndOfSpeech.Verdict.NOTHING -> return null
             }
         }
-        pcm.toByteArray().takeIf { it.size > SAMPLE_RATE }   // less than half a second is a double press, not a request
+        return pcm.toByteArray().takeIf { it.size > SAMPLE_RATE }   // less than half a second is a double press, not a request
     }
 
     // MARK: The headset's own microphone
@@ -275,12 +294,11 @@ class Sound(private val context: Context) {
     /** The text as a recording, so that the phone's voice is played, paused and stopped like the Mac's. */
     private suspend fun synthesize(text: String, lang: Lang): ByteArray? {
         val engine = voice() ?: return null
-        val locale = when {
-            lang == Lang.ZH -> Locale.SIMPLIFIED_CHINESE
-            text.any { it.code > 0x2FF && it.isLetter() } -> Locale.getDefault()
-            else -> Locale.US
+        val locales = when {
+            lang == Lang.ZH -> listOf(Locale.SIMPLIFIED_CHINESE)
+            else -> listOf(Locale.US)
         }
-        if (engine.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) return null   // or it would read it with the voice of another language
+        if (locales.none { engine.setLanguage(it) >= TextToSpeech.LANG_AVAILABLE }) return null   // or it would read it with the voice of another language
         val file = File(context.cacheDir, "voice.wav")
         val isDone = CompletableDeferred<Boolean>()
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {

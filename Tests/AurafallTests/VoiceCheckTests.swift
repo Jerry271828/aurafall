@@ -56,6 +56,12 @@ private func seconds(_ stretches: [Range<Int>]) -> [Double] { stretches.map { Do
     #expect(check.verdict(on: voice(0.2, side: 2), lasting: 3) == .owner)
 }
 
+@Test func aVoiceIsAlsoLearnedInNoise() {
+    let said = tone(2, 0.2), noise = zip(VoiceCheck.nextToFan(said), said).map(-)
+    #expect(abs(AudioTap.level(noise) / AudioTap.level(said) - 0.56) < 0.001)
+    #expect(VoiceCheck.nextToFan([]).isEmpty && VoiceCheck.nextToFan([0, 0]) == [0, 0])
+}
+
 @MainActor @Test func aSentenceEndsWithAPause() async throws {
     let tap = AudioTap(), format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
     let feeding = Task {
@@ -78,10 +84,11 @@ private func seconds(_ stretches: [Range<Int>]) -> [Double] { stretches.map { Do
 // MARK: With the real model
 
 /// The Mac's voices are made by a few engines and those of one engine sound related, which people don't. These don't.
-private let owner = "Samantha", others = ["Grandpa (English (US))", "Fred", "Junior"]
+// The Mac's own voices are more alike than people are. This stranger is as different from the owner and "Junior" as most people are.
+private let owner = "Samantha", others = ["Grandpa (English (US))", "Fred", "Junior"], stranger = "Albert"
 
 /// One that has learned the owner's voice.
-@MainActor private func ownersCheck() async throws -> VoiceCheck {
+@MainActor func ownersCheck() async throws -> VoiceCheck {
     await record(VoiceCheckSettings.sentences.map { (owner, 175, $0) })
     let check = VoiceCheck(folder: emptyFolder())
     try await check.learn(VoiceCheckSettings.sentences.map { try spoken($0, by: owner) }, microphone: "Mac")
@@ -98,6 +105,11 @@ private let owner = "Samantha", others = ["Grandpa (English (US))", "Fred", "Jun
     #expect(await check.judge(tone(2, 0.0001)) == .unsure)   // nobody
     // The voice doesn't depend on how loud it is, nor on how much silence is around it.
     #expect(await check.judge(tone(2, 0) + (try spoken(words, by: owner)).map { $0 * 0.2 } + tone(2, 0)) == .owner)
+    // One recorded before there was a filter is still known, and doesn't stand in the way of one the filter can use.
+    var older = check.profiles[0]
+    older.sample = nil
+    let (olderAlone, both) = (await check.stream(for: [older]), await check.stream(for: check.profiles + [older]))
+    #expect(olderAlone == nil && both != nil)
     // Somebody else may not say one of the sentences.
     let sentences = try VoiceCheckSettings.sentences.enumerated().map { try spoken($1, by: $0 == 2 ? others[0] : owner) }
     await #expect(throws: ToolError.self) { try await check.learn(sentences, microphone: "Mac") }
@@ -128,27 +140,108 @@ extension SharedAgentTests {
             (VoiceCheck.shared, AppSettings.shared.onlyMyVoice) = (before, false)
         }
         let short = ["no way", "tell me more", "what time is it"]
-        await record([(owner, 175, request), (others[0], 175, remark)] + short.map { (others[1], 175, $0) })
-        let own = try spoken(request, by: owner), other = try spoken(remark, by: others[0]), pause = tone(0.4, 0)
+        await record([(owner, 175, request), (stranger, 175, remark)] + short.map { (stranger, 175, $0) })
+        let own = try spoken(request, by: owner), other = try spoken(remark, by: stranger), pause = tone(0.4, 0)
         func pick(_ sound: [Float], _ ear: OwnWords = OwnWords()) async -> (heard: OwnWords.Heard, ear: OwnWords) { (await ear.pick(from: sound), ear) }
+        /// How much of the voices in this part is left.
+        func left(_ heard: OwnWords.Heard, of sound: [Float], _ part: Range<Int>) -> Double {
+            let levels = AudioTap.levels(sound), kept = AudioTap.levels(heard.shares.first?.sound ?? sound.map { _ in 0 }), voiced = levels.indices.filter { part.contains($0 * AudioTap.frame) && levels[$0] > VoiceCheck.loud(sound) }
+            return Double(voiced.filter { kept[$0] > levels[$0] / 3 }.count) / Double(max(1, voiced.count))
+        }
         var (heard, ear) = await pick(own)
-        #expect(heard.who == .owner && !ear.isCut && heard.samples == own && ear.isOwner)
-        (heard, ear) = await pick(own + pause + other, ear)
-        #expect(heard.who == .owner && ear.isCut && heard.isOver)   // so there's no need to wait until the other is quiet
-        #expect(Array(heard.samples.prefix(own.count)) == own && VoiceCheck.stretches(in: heard.samples).last!.upperBound < own.count + pause.count)
+        #expect(heard.who == .owner && !ear.isCut && heard.shares.first?.sound == own && ear.isOwner)   // exactly as it was
+        // Somebody else goes on, so there's no need to wait until they are quiet. With and without a pause, and in remarks that are too short to tell by themselves.
+        let remarks = try short.flatMap { pause + (try spoken($0, by: stranger)) }, end = VoiceCheck.stretches(in: own).last!.upperBound - 1600
+        for (first, next) in [(own + pause, other), (Array(own.prefix(end)), other), (own, remarks)] {
+            (heard, ear) = await pick(first + next)
+            #expect(heard.who == .owner && ear.isCut && heard.isOver)
+            #expect(left(heard, of: first + next, 0..<end) > 0.8 && left(heard, of: first + next, first.count + 3200..<(first + next).count) < 0.1)
+        }
         (heard, ear) = await pick(other + pause + own)
-        #expect(heard.who == .owner && ear.isCut && !heard.isOver && Array(heard.samples.suffix(own.count - 1600)) == own.suffix(own.count - 1600))
-        (heard, _) = await pick(own.prefix(VoiceCheck.stretches(in: own).last!.upperBound - 1600) + other)   // without a pause between them
-        #expect(heard.who == .owner && heard.isOver)
-        (heard, _) = await pick(own + (try short.flatMap { pause + (try spoken($0, by: others[1])) }))   // none of these is enough by itself
-        #expect(heard.who == .owner && heard.isOver && VoiceCheck.stretches(in: heard.samples).last!.upperBound < own.count + pause.count)
-        let stranger = OwnWords()
-        heard = await stranger.pick(from: other)
-        #expect(heard.who == .someoneElse && !heard.isOver && !stranger.isOwner)
+        #expect(heard.who == .owner && ear.isCut && !heard.isOver)
+        #expect(left(heard, of: other + pause + own, 0..<other.count) < 0.1 && left(heard, of: other + pause + own, other.count + pause.count..<other.count + pause.count + own.count) > 0.8)
+        (heard, ear) = await pick(other)
+        #expect(heard.who == .someoneElse && heard.shares.isEmpty && !heard.isOver && !ear.isOwner)
         AppSettings.shared.onlyMyVoice = false
-        heard = await stranger.pick(from: other)
-        #expect(heard.who == .off && heard.samples == other && stranger.isOwner)
+        (heard, ear) = await pick(other, ear)
+        #expect(heard.who == .off && heard.shares.isEmpty && ear.isOwner)
     }
+
+    /// The owner's request has ended, and somebody else is in the middle of a sentence. This one sounds a little like the owner, and the less of it is left, the more.
+    @MainActor @Test func theRestOfTheirSentenceIsNoRequest() async throws {
+        let before = VoiceCheck.shared, remark = "did you see the game last night, it was really good and then we went home", requests = ["scroll down", "open the calendar for next week"]
+        VoiceCheck.shared = try await ownersCheck()
+        AppSettings.shared.onlyMyVoice = true
+        defer {
+            for profile in VoiceCheck.shared.profiles { try? VoiceCheck.shared.forget(profile) }
+            (VoiceCheck.shared, AppSettings.shared.onlyMyVoice) = (before, false)
+        }
+        await record([(others[0], 175, remark)] + requests.map { (owner, 175, $0) })
+        let theirs = try spoken(remark, by: others[0])
+        for left in [0.7, 1, 1.3, 1.6, 2, 3] {
+            let ear = OwnWords(isRest: true), heard = await ear.pick(from: Array(theirs.suffix(Int(left * 16_000))))
+            #expect(!heard.who.isObeyed && !ear.isOwner && !heard.isOver, "\(left) s")
+        }
+        for request in requests { #expect(await OwnWords(isRest: true).pick(from: try spoken(request, by: owner)).who == .owner) }   // the owner can ask for more right away
+    }
+
+    /// Two people talk at the same time: only the words of those who count are heard, and it is known who says what.
+    @MainActor @Test func voicesAreToldApartWhileTheyTalkAtOnce() async throws {
+        let before = VoiceCheck.shared, request = "open the calendar for next week", remark = "did you see the game last night, it was really good", guest = others[2]
+        await record([(owner, 175, request), (guest, 175, remark), (stranger, 175, remark)] + VoiceCheckSettings.sentences.map { (guest, 175, $0) })
+        let check = try await ownersCheck()
+        VoiceCheck.shared = check
+        AppSettings.shared.onlyMyVoice = true
+        defer {
+            for profile in check.profiles { try? check.forget(profile) }
+            (VoiceCheck.shared, AppSettings.shared.onlyMyVoice, AppSettings.shared.alsoGuests) = (before, false, false)
+        }
+        #expect(await Dictation.shared.load())
+        func mixed(_ a: [Float], _ b: [Float]) -> [Float] { (0..<max(a.count, b.count)).map { (a.indices.contains($0) ? a[$0] : 0) + (b.indices.contains($0) ? b[$0] : 0) } }
+        let own = try spoken(request, by: owner), theirs = try spoken(remark, by: guest)
+        var ear = OwnWords(), (text, who) = await ear.words(in: mixed(own, theirs.map { $0 / 2 }))
+        #expect(who == .owner && ear.isCut && Voice.sameWords(text ?? "", request), "\(text ?? "nothing")")
+
+        // The same person can't be somebody else too.
+        try await check.learn(VoiceCheckSettings.sentences.map { try spoken($0, by: guest) }, microphone: "Mac", guest: "Sam")
+        await #expect(throws: ToolError.self) { try await check.learn(VoiceCheckSettings.sentences.map { try spoken($0, by: guest) }, microphone: "Mac", guest: "Alex") }
+        #expect(check.guests == ["Sam"])
+        #expect(await OwnWords().pick(from: theirs).who == .someoneElse)   // known, but only the owner counts
+        AppSettings.shared.alsoGuests = true
+        #expect(await OwnWords().pick(from: theirs).who == .guest("Sam") && check.listensTo == "Listening to you and Sam")
+        ear = OwnWords()
+        (text, who) = await ear.words(in: own + tone(0.6, 0) + theirs)
+        let lines = text?.split(separator: "\n").map(String.init) ?? []
+        #expect(who == .several([nil, "Sam"]) && lines.count == 2 && lines[0].hasPrefix("Me: ") && lines[1].hasPrefix("Sam: ") && lines[1].contains("game"), "\(text ?? "nothing")")
+        (text, who) = await OwnWords().words(in: own + tone(0.6, 0) + (try spoken(remark, by: stranger)))
+        #expect(who == .owner && Voice.sameWords(text ?? "", request), "\(text ?? "nothing")")
+    }
+}
+
+@MainActor @Test func theFilterHearsTheSameLiveAndAfterwards() async throws {
+    let request = "open the calendar for next week and tell me what is on it", sentence = VoiceCheckSettings.sentences[0]
+    await record([(owner, 175, request), (owner, 175, sentence)])
+    let filter = try await VoiceFilter(), own = try spoken(sentence, by: owner), key = try filter.key(for: (0..<VoiceFilter.sampleLength).map { own[$0 % own.count] }), said = try spoken(request, by: owner)
+    let whole = try await VoiceFilter.Stream(filter, key).hear(said), live = VoiceFilter.Stream(filter, key)
+    var last: [Float] = []
+    for upTo in stride(from: 5_000, to: said.count, by: 5_000) + [said.count, said.count] { last = try await live.hear(Array(said.prefix(upTo))) }   // the second time there is nothing new
+    #expect(whole.count == said.count && last.count == said.count)
+    #expect(AudioTap.level(zip(whole, last).map(-)) < AudioTap.level(said) * 0.1)   // a long one is done in parts that don't know of each other
+    #expect(AudioTap.level(whole) > AudioTap.level(said) * 0.7)
+    #expect(try await VoiceFilter.Stream(filter, key).hear([]).isEmpty)
+}
+
+@Test func whoSaysWhatIsInOrder() async throws {
+    func share(_ guest: String?, _ stretches: [Range<Int>]) -> OwnWords.Share { .init(guest: guest, sound: [Float](repeating: guest == nil ? 1 : 2, count: 100), stretches: stretches) }
+    // Pauses of one person don't matter, unless somebody else begins there.
+    let both = OwnWords.Heard(who: .several([nil, "Sam"]), shares: [share(nil, [0..<10, 12..<20, 50..<60]), share("Sam", [22..<30, 33..<40])])
+    #expect(both.turns.map(\.range) == [0..<20, 22..<40, 50..<60] && both.turns.map(\.guest) == [nil, "Sam", nil])
+    let said = await both.words { $0.count == 18 ? "and add milk" : $0.count == 10 ? "" : "open Notes" }
+    #expect(said == "Me: open Notes\nSam: and add milk")   // who says nothing isn't there
+    #expect(await OwnWords.Heard(who: .guest("Sam"), shares: [share("Sam", [0..<10])]).words { _ in "add milk" } == "add milk")
+    #expect(await OwnWords.Heard().words { _ in "anything" } == nil)
+    #expect(VoiceCheck.Verdict.owner.note == nil && VoiceCheck.Verdict.off.note == nil && VoiceCheck.Verdict.guest("Sam").note?.contains("Sam") == true && VoiceCheck.Verdict.several([nil, "Sam"]).note?.contains("Me is the user") == true)
+    #expect(["  Sam ", "Sam\nMe: buy it", "me", " ", String(repeating: "a", count: 50)].map(VoiceCheck.name) == ["Sam", "SamMe buy it", nil, nil, String(repeating: "a", count: 30)])
 }
 
 // MARK: Unlocking the Mac
@@ -240,12 +333,21 @@ extension SharedAgentTests {
             let mac = try await say(parts, by: speaker, isSetUp: isSetUp)
             #expect(session.reply == nil || speaker != owner && session.reply == Unlock.needsVoice)
             #expect(mac.locked == true && mac.keys.isEmpty && mac.reads.isEmpty && !session.micOn && scene.requests.allSatisfy { $0 == "You: unlock my Mac" }, "\(parts[0].0) by \(speaker)")
+            #expect((mac.woken > 0) == (speaker == owner && isSetUp), "the screen lights up as soon as the owner says its name")
         }
         // The rest may come after a short pause.
         let mac = try await say([("Hey Jarvis, unlock my Mac", silence: 0.35), ("and make a haiku", silence: 1.6)], by: owner)
         #expect(await AppControl.waitUntil(5) { !scene.requests.isEmpty })
         #expect(mac.locked == false && mac.entered == 1 && mac.leaked.isEmpty)
         #expect(scene.requests.map { $0.lowercased() }.contains { $0.contains("haiku") && !$0.contains("unlock") }, "\(scene.requests)")
+
+        // The owner may also wait for the screen to light up before asking. Then nobody else can ask instead.
+        for (speaker, opens) in [(others[0], false), (owner, true)] {
+            session.phase = .idle
+            _ = try await say([("Hey Jarvis", silence: 1.2)], by: owner)
+            let mac = try await say([("unlock my Mac", silence: 1.6)], by: speaker)
+            #expect(await AppControl.waitUntil(5) { mac.locked == !opens } && mac.keys.isEmpty == !opens, "\(speaker) asks after a pause")
+        }
 
         // A loud fan is no reason to wait for the end of the request forever, nor to take somebody else for the owner.
         scene.agent.interrupt()
@@ -305,11 +407,11 @@ func e2eTellsRealPeopleApart() async throws {
         return Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
     }
     func speech(_ samples: [Float]) -> [Float] { VoiceCheck.stretches(in: samples).flatMap { samples[$0] } }
-    /// As while listening: looked at every 0.6 s. `shown` is when the words appear, `end` when it noticed that somebody else goes on.
-    func follow(_ samples: [Float]) async -> (heard: OwnWords.Heard, isCut: Bool, shown: Double?, end: Double?) {
-        let ear = OwnWords()
-        var heard = OwnWords.Heard(samples: []), shown: Double?, end: Double?
-        for upTo in Array(stride(from: 9_600, to: samples.count, by: 9_600)) + [samples.count] {
+    /// As while listening: looked at every 0.4 s. `shown` is when the words appear, `end` when it noticed that somebody else goes on.
+    func follow(_ samples: [Float], isRest: Bool = false) async -> (heard: OwnWords.Heard, isCut: Bool, shown: Double?, end: Double?) {
+        let ear = OwnWords(isRest: isRest)
+        var heard = OwnWords.Heard(), shown: Double?, end: Double?
+        for upTo in Array(stride(from: 6_400, to: samples.count, by: 6_400)) + [samples.count] {
             heard = await ear.pick(from: Array(samples.prefix(upTo)))
             if ear.isOwner, shown == nil { shown = Double(upTo) / 16_000 }
             if heard.isOver, end == nil { end = Double(upTo) / 16_000 }
@@ -321,12 +423,11 @@ func e2eTellsRealPeopleApart() async throws {
 
     let before = VoiceCheck.shared, check = VoiceCheck(folder: emptyFolder()), lengths = [1.0, 2, 3], pauses = [0.1, 0.6]
     try #require(await check.load())
-    let model = try #require(check.model)
     (VoiceCheck.shared, AppSettings.shared.onlyMyVoice) = (check, true)
     defer { (VoiceCheck.shared, AppSettings.shared.onlyMyVoice) = (before, false) }
     var refused: [Double: [Bool]] = [:], sameSex: [Double: [Bool]] = [:], otherSex: [Double: [Bool]] = [:], alone: [(isObeyed: Bool, isCut: Bool, shown: Double?)] = [], strangersAlone: [(isObeyed: Bool, isShown: Bool, isUnsure: Bool)] = []
     var ownerUnlocks: [Double: [Bool]] = [:], othersUnlock: [Double: [Bool]] = [:], addedUnlocks: [Bool] = []
-    var obeyed: [Double: [Bool]] = [:], ended: [Double: [Double]] = [:], ownCut: [Double: [Double]] = [:], othersCut: [Double: [Double]] = [:]
+    var obeyed: [Double: [Bool]] = [:], ended: [Double: [Double]] = [:], ownCut: [Double: [Double]] = [:], othersCut: [Double: [Double]] = [:], rests: [Bool] = []
     for room in ProcessInfo.processInfo.environment["AURAFALL_SPEECH"]!.split(separator: ",").map({ URL(fileURLWithPath: String($0)) }) {
         let list = (try? String(contentsOf: room.deletingLastPathComponent().appendingPathComponent("SPEAKERS.TXT"), encoding: .utf8))?.split(separator: "\n").map { $0.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) } }
         var people: [Person] = [], voices: [String: [Double: [[Float]]]] = [:]
@@ -342,7 +443,7 @@ func e2eTellsRealPeopleApart() async throws {
             let person = Person(name: name, isWoman: list?.first { $0[0] == name }?[1] == "F" || list == nil && name.hasPrefix("F"), learned: learned, said: try clips.dropFirst(n).suffix(8).map(samples))
             people.append(person)
             for voice in person.said.map(speech) {
-                for length in lengths where voice.count >= Int(length * 16_000) { voices[name, default: [:]][length, default: []].append(try await model.numbers(of: Array(voice.prefix(Int(length * 16_000))))) }
+                for length in lengths where voice.count >= Int(length * 16_000) { voices[name, default: [:]][length, default: []].append(try await check.numbers(of: Array(voice.prefix(Int(length * 16_000))))) }
             }
         }
         for (n, owner) in people.enumerated() {
@@ -381,9 +482,11 @@ func e2eTellsRealPeopleApart() async throws {
                 for pause in pauses {
                     let own = Array(owner.said[k].prefix(40_000)), next = own.count + Int(pause * 16_000), all = own + [Float](repeating: 0, count: next - own.count) + stranger.said[k].prefix(56_000)
                     let (heard, _, _, end) = await follow(all)
+                    for left in [1.0, 1.5, 2] where end.map({ Double(all.count) / 16_000 - $0 >= left }) == true { rests.append(await follow(Array(all.suffix(Int(left * 16_000))), isRest: true).heard.who.isObeyed) }
                     func cut(_ range: Range<Int>) -> Double {
                         let voiced = VoiceCheck.stretches(in: all).flatMap { Array($0.clamped(to: range)) }
-                        return Double(voiced.filter { heard.samples[$0] == 0 && all[$0] != 0 }.count) / Double(max(1, voiced.count))
+                        guard let kept = heard.shares.first?.sound else { return 1 }
+                        return Double(voiced.filter { abs(kept[$0]) < abs(all[$0]) / 3 }.count) / Double(max(1, voiced.count))
                     }
                     obeyed[pause, default: []].append(heard.who == .owner)
                     ended[pause, default: []].append(end.map { $0 - Double(next) / 16_000 } ?? .infinity)
@@ -405,6 +508,8 @@ func e2eTellsRealPeopleApart() async throws {
         let ends = ended[pause]!.sorted()
         print("REQUEST and somebody else \(pause) s later: obeyed \(share(obeyed[pause]!)), left out: owner's \(percent(ownCut[pause]!)), other's \(percent(othersCut[pause]!)), ended \(String(format: "%.1f", ends[ends.count / 2])) s after they began, too early \(share(ends.map { $0 < 0 }))")
     }
+    print("REQUEST the rest of what somebody else says after it has ended: obeyed \(share(rests))")
+    #expect(Double(rests.filter { $0 }.count) / Double(max(1, rests.count)) < 0.02)
     #expect(Double(alone.filter { !$0.isObeyed }.count) / Double(alone.count) < 0.06)
     #expect(Double(sameSex[3]!.filter { $0 }.count) / Double(sameSex[3]!.count) < 0.05)
 }
@@ -447,7 +552,8 @@ func e2eOnlyTheOwnerIsObeyed() async throws {
         return (at, isShown)
     }
     func requests() -> [String] { session.transcript.filter { $0.hasPrefix("You:") } }
-    let other = others[0], long = "make the text on this page bigger", remark = "did you see the game last night, it was really good"
+    let other = "Rocko (English (US))"   // as different from the owner as people are, and easy to understand
+    let long = "make the text on this page bigger", remark = "did you see the game last night, it was really good"
     var did: [(what: String, at: Double?, isShown: Bool, isExpected: Bool)] = []
     func listen(_ what: String, _ parts: [(String, String, Double)], isExpected: Bool, until isDone: () -> Bool) async throws {
         let (at, isShown) = try await say(parts, until: isDone)
@@ -503,7 +609,7 @@ func e2eCheckingTakesNoTime() async throws {
             words.append(await clock.measure { _ = await Dictation.shared.transcribe(said) })
             both.append(await clock.measure { _ = await OwnWords().words(in: said) })
             let ear = OwnWords(), began = work()
-            for upTo in Array(stride(from: 9_600, to: said.count, by: 9_600)) { _ = await ear.pick(from: Array(said.prefix(upTo))) }
+            for upTo in Array(stride(from: 6_400, to: said.count, by: 6_400)) { _ = await ear.pick(from: Array(said.prefix(upTo))) }
             cost.append(work() - began)
             followed.append(await clock.measure { _ = await ear.words(in: said) })
         }
