@@ -16,74 +16,59 @@
 
 </div>
 
-**In short:** ask for something in plain language, and Aurafall clicks, types and scrolls to get it done. It runs on your own Claude Code login, so you do not need an API key.
+**In short:** ask for something in plain language, and Aurafall clicks, types and scrolls to get it done. Free and open source. It runs on [Claude Code](https://claude.com/claude-code), with your Claude plan or with DeepSeek, Kimi or another AI.
 
 **Built with** Swift · SwiftUI · Claude Code · FluidAudio (Kokoro, Cohere Transcribe) · Kotlin (Android app)
 
-## Highlights
+## Install
 
-- **Controls your Mac:** apps, windows, menus, the Dock and browser tabs.
-- **Fast:** simple commands like "scroll down" or "open Cursor and Terminal" skip the AI, and fixed requests you repeat run without it.
-- **Listens and talks back:** speech is turned into text on your Mac, and it tells you aloud what it did.
-- **Works from your phone:** hold a button, say what you want, and hear the answer there.
-- **Runs agents side by side:** up to four Claude Code or Codex jobs in the background.
-- **Shows you where:** ask "where do I click to rename this?" and it draws an arrow on your screen.
-- **Leaves password apps alone:** 1Password, Bitwarden, Apple Passwords and similar are hidden from its screenshots.
-
-## How it works
-
-1. **You ask,** by typing, talking or from your phone.
-2. **It looks:** most requests send Claude a screenshot of your screen.
-3. **It acts:** Claude plans the steps, and Aurafall starts them while the rest is still being written.
-4. **It checks:** it looks at the screen again and corrects itself if something is off.
-
-Move the mouse or type at any time to take over. Say "stop" or press <kbd>Esc</kbd> <kbd>Esc</kbd> to stop everything.
-
-## Getting started
-
-You need macOS 26, Xcode 26 or newer, and [Claude Code](https://claude.com/claude-code), signed in.
+You need a Mac with Apple silicon, macOS 26, [Xcode 26](https://apps.apple.com/app/xcode/id497799835) and [Claude Code](https://claude.com/claude-code).
 
 ```bash
-git clone https://github.com/danielh325/aurafall.git
-cd aurafall
-./scripts/bundle.sh
-open build/Aurafall.app
+git clone https://github.com/danielh325/aurafall.git && cd aurafall && ./scripts/install.sh
 ```
 
-On first launch, click **Grant** next to Accessibility and Screen Recording. A small bar under System Settings shows the steps.
+It checks what is missing, builds the app and opens it. Then:
 
-- **macOS 27.3 or newer:** Accessibility is now called *System & App Protection Override*. Click **+**, choose Aurafall, pick **Override System Protections**, review and OK each item, then **Allow**. This gives Aurafall full control of your Mac, so only do it if you trust it. *Choose Apps* limits it to the apps you pick.
-- **Earlier versions, and Screen Recording:** switch Aurafall on in the list. Microphone access is only needed for voice.
+1. Click **Grant** next to Accessibility and Screen Recording. A small bar under System Settings [shows the steps](docs/guide.md#permissions).
+2. Press <kbd>⌃</kbd> <kbd>Space</kbd> and ask, or press <kbd>⌘</kbd> <kbd>D</kbd> to talk.
 
-> Rebuilding resets these permissions. To keep them, build with your own signing certificate: `AURAFALL_SIGN_ID="Your Certificate" ./scripts/bundle.sh`
-
-Press <kbd>⌃</kbd> <kbd>Space</kbd> to show the bar and <kbd>⌘</kbd> <kbd>D</kbd> to talk. Things to try:
+Things to try:
 
 - `Open Calculator, work out 48 × 17 and put the answer in a new note`
 - `Have Claude fix the tests in ~/code/app, and ask Codex to review ~/code/site`
 - `Where do I click to export this?`
 
-The [guide](docs/guide.md) covers every shortcut, [setting up your phone](docs/guide.md#from-your-phone) and [running the tests](docs/guide.md#development).
+Move the mouse or type to take over. Say "stop" or press <kbd>Esc</kbd> <kbd>Esc</kbd> to stop everything.
 
-## Project structure
+## What it does
 
-```
-Sources/Aurafall/     the app: bar, screen reading, control, agents and voice
-Tests/AurafallTests/  unit and end-to-end tests
-Phone/                the web app for phones: plain HTML, CSS and JavaScript
-Android/Jarvis/       the Android app, in Chinese and English: Kotlin and Compose
-Android/archive/      the earlier Aurafall for Android, kept for reference
-scripts/bundle.sh     builds and signs Aurafall.app
-docs/                 the guide, and how the phone link works
-Assets/               logo and illustration
-```
+- **Controls your Mac:** apps, windows, menus, the Dock and browser tabs.
+- **Listens and talks back,** with speech handled on your Mac.
+- **Works from your phone,** in English or Chinese.
+- **Runs coding agents side by side:** up to four Claude Code or Codex jobs.
+- **Shows you where to click,** with an arrow on your screen.
+- **Skips the AI for simple commands,** so "scroll down" or "open Cursor and Terminal" is instant.
+- **Hides password apps** such as 1Password and Bitwarden from its screenshots.
 
-## Limitations
+## Choose your AI
 
-- **Screenshots go to Claude.** Close anything private first.
+Pick one in **Settings › General › AI**. Anything but Claude needs its own API key, or a model running on your Mac.
+
+| AI | What you need |
+|---|---|
+| Claude (default) | Claude Code, signed in |
+| DeepSeek | A [DeepSeek key](https://platform.deepseek.com/api_keys) |
+| Kimi | A [Kimi key](https://platform.kimi.ai) |
+| Other, such as a local model in Ollama | An address that works like Anthropic's, and a model that can see pictures |
+
+DeepSeek, Kimi and the rest are new and less tested than Claude. [More about other AIs](docs/guide.md#other-ais)
+
+## Before you rely on it
+
+- **Screenshots go to the AI you pick.** Close anything private first.
 - **It can make mistakes.** It is told to check before it sends, buys or permanently deletes anything, but the countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
-- **A paired phone can do nearly everything on your Mac.** Only pair your own phones.
-- It needs macOS 26 or newer and uses your Claude plan.
+- **It gets full control of your Mac,** and so does a phone you pair with it. Only pair your own.
 
 Read the full [safety and privacy notes](docs/guide.md#safety-and-privacy) before you leave it running.
 
@@ -95,7 +80,7 @@ Read the full [safety and privacy notes](docs/guide.md#safety-and-privacy) befor
 
 <div align="center">
 
-Questions or bugs? [Open an issue](https://github.com/danielh325/aurafall/issues). If this helped you, a star helps others find it.
+Want to help? Start with the [project structure and tests](docs/guide.md#development). Questions or bugs? [Open an issue](https://github.com/danielh325/aurafall/issues). If this helped you, a star helps others find it.
 
 **[Eunchan Hwang](https://eunchan.dev)** · BME + CS at Duke<br>
 [GitHub](https://github.com/danielh325) · [LinkedIn](https://www.linkedin.com/in/eunchan-hwang) · [Google Scholar](https://scholar.google.com/citations?user=YrZVmdQAAAAJ) · [Email](mailto:eunchan.hwang@duke.edu)

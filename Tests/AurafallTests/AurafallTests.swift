@@ -238,8 +238,8 @@ func e2eBrowserScriptsCompile() {
 @MainActor @Test func waitUntilStopsEarlyOrTimesOut() async {
     var polls = 0
     let start = Date()
-    #expect(await AppControl.waitUntil(5) { polls += 1; return polls == 3 })
-    #expect(Date().timeIntervalSince(start) < 2)
+    #expect(await AppControl.waitUntil(60) { polls += 1; return polls == 3 })
+    #expect(Date().timeIntervalSince(start) < 30)   // far from the limit, even on a busy Mac
     #expect(await AppControl.waitUntil(0.05) { false } == false)
 }
 

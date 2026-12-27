@@ -151,6 +151,106 @@ extension SharedAgentTests {
     }
 }
 
+// MARK: Unlocking the Mac
+
+extension SharedAgentTests {
+    @MainActor @Test func onlyTheOwnerIsSure() async throws {
+        let check = try await ownersCheck(), words = "Hey Jarvis, unlock my Mac"
+        AppSettings.shared.onlyMyVoice = true
+        defer { AppSettings.shared.onlyMyVoice = false; for profile in check.profiles { try? check.forget(profile) } }
+        await record(([owner] + others).map { ($0, 175, words) } + others.map { ($0, 175, "unlock my Mac") } + [(owner, 175, "unlock")])
+        let own = try spoken(words, by: owner), pause = tone(0.4, 0)
+        #expect(await check.isSurelyOwner(own))
+        #expect(await check.isSurelyOwner(tone(2, 0) + own.map { $0 * 0.2 } + tone(2, 0)))   // softly, with silence around it
+        for other in others {
+            let theirs = try spoken("unlock my Mac", by: other)
+            #expect(await !check.isSurelyOwner(try spoken(words, by: other)), "\(other)")
+            // The owner was talking, and somebody else adds the words, or the other way round.
+            #expect(await !check.isSurelyOwner(own + pause + theirs), "\(other)")
+            #expect(await !check.isSurelyOwner(theirs + pause + own), "\(other)")
+        }
+        // Too little to tell, or nobody.
+        #expect(await !check.isSurelyOwner(try spoken("unlock", by: owner)))
+        for nothing in [[], [0], tone(3, 0), tone(3, 0.2)] { #expect(await !check.isSurelyOwner(nothing)) }
+        AppSettings.shared.onlyMyVoice = false
+        #expect(await !check.isSurelyOwner(own))   // where everybody is obeyed, nobody unlocks
+    }
+
+    @MainActor @Test func everyChangeToTheVoiceShows() throws {
+        let folder = emptyFolder(), check = VoiceCheck(folder: folder), file = folder.appendingPathComponent("My voice/profiles.json")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let mac = VoiceCheck.Profile(microphone: "Mac", voice: [Float](repeating: 0.1, count: 192)), headset = VoiceCheck.Profile(microphone: "Headset", voice: [Float](repeating: 1 / 3, count: 192))
+        var seen: [String] = [check.fingerprint]
+        for profiles in [[mac], [mac, headset], [headset], [VoiceCheck.Profile(microphone: "Mac", voice: [0.1001] + mac.voice.dropFirst())]] {
+            try check.save(profiles)
+            #expect(!seen.contains(check.fingerprint))
+            seen.append(check.fingerprint)
+            #expect(VoiceCheck(folder: folder).fingerprint == check.fingerprint)   // the same after the app was opened again
+        }
+        try check.save([mac, headset])
+        #expect(check.fingerprint == seen[2])
+        try check.save([headset, mac])
+        #expect(check.fingerprint == seen[2])   // the order says nothing
+        // Another program writes a voice into the file.
+        try JSONEncoder().encode([mac, headset, VoiceCheck.Profile(microphone: "Theirs", voice: headset.voice)]).write(to: file)
+        #expect(VoiceCheck(folder: folder).fingerprint != seen[2])
+    }
+
+    /// From the microphone's sound to the lock screen, with the real speech and voice models.
+    @MainActor @Test func aLockedMacListensOnlyForItsOwner() async throws {
+        let scene = try await PhoneScene(), session = scene.session, settings = AppSettings.shared, voice = Voice.shared, real = session.unlocker, before = VoiceCheck.shared, check = try await ownersCheck()
+        VoiceCheck.shared = check
+        (settings.onlyMyVoice, settings.wakeByName, Away.isUserGone) = (true, true, { false })
+        defer {
+            (settings.onlyMyVoice, settings.wakeByName) = (false, false)
+            voice.stop()
+            (session.unlocker, VoiceCheck.shared) = (real, before)
+            for profile in check.profiles { try? check.forget(profile) }
+            scene.end()
+        }
+        #expect(await Dictation.shared.load())
+        voice.stop()
+        voice.waitForName()
+        /// Says it in real time to a Mac that is locked, and waits until it is quiet again.
+        func say(_ parts: [(String, silence: Double)], by speaker: String, isSetUp: Bool = true) async throws -> PretendLockScreen {
+            let mac = PretendLockScreen(), sound = try audio(parts, by: speaker).samples, began = Date(), frames = 1200, format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+            if !isSetUp { mac.saved = nil }
+            mac.hardware.isOwner = { await check.isSurelyOwner($0) }
+            (session.unlocker, session.reply, Voice.isScreenLocked) = (mac.unlock, nil, { mac.locked != false })
+            for n in 0..<sound.count / frames {
+                let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+                buffer.frameLength = AVAudioFrameCount(frames)
+                for i in 0..<frames { buffer.floatChannelData![0][i] = sound[n * frames + i] + Float.random(in: -0.001...0.001) }
+                voice.tap.ingest(buffer)
+                try await Task.sleep(for: .seconds(max(0.001, Double((n + 1) * frames) / 24_000 - Date().timeIntervalSince(began))))
+            }
+            return mac
+        }
+        let asks = [("Hey Jarvis, unlock my Mac", silence: 1.6)]
+        // Nothing else is done, not even for the owner; and nothing at all for others, or before it is set up.
+        for (parts, speaker, isSetUp) in [([("Hey Jarvis, scroll down", silence: 1.2)], owner, true), (asks, others[0], true), (asks, owner, false)] {
+            let mac = try await say(parts, by: speaker, isSetUp: isSetUp)
+            #expect(session.reply == nil || speaker != owner && session.reply == Unlock.needsVoice)
+            #expect(mac.locked == true && mac.keys.isEmpty && mac.reads.isEmpty && !session.micOn && scene.requests.allSatisfy { $0 == "You: unlock my Mac" }, "\(parts[0].0) by \(speaker)")
+        }
+        // The rest may come after a short pause.
+        let mac = try await say([("Hey Jarvis, unlock my Mac", silence: 0.35), ("and make a haiku", silence: 1.6)], by: owner)
+        #expect(await AppControl.waitUntil(5) { !scene.requests.isEmpty })
+        #expect(mac.locked == false && mac.entered == 1 && mac.leaked.isEmpty)
+        #expect(scene.requests.map { $0.lowercased() }.contains { $0.contains("haiku") && !$0.contains("unlock") }, "\(scene.requests)")
+    }
+
+    @MainActor @Test func lockingTheMacEndsListening() async throws {
+        let scene = try await PhoneScene(), session = scene.session
+        defer { session.micOn = false; scene.end() }
+        session.micOn = true
+        Voice.shared.screenWasLocked()
+        #expect(!session.micOn)
+        Voice.shared.screenWasLocked()   // nothing to end
+        #expect(!session.micOn)
+    }
+}
+
 // MARK: Opt-in
 
 /// Real people: how often is the owner refused or cut short, and how often does somebody else get through? A room is a folder with a folder of recordings for each person:
@@ -185,6 +285,7 @@ func e2eTellsRealPeopleApart() async throws {
     (VoiceCheck.shared, AppSettings.shared.onlyMyVoice) = (check, true)
     defer { (VoiceCheck.shared, AppSettings.shared.onlyMyVoice) = (before, false) }
     var refused: [Double: [Bool]] = [:], sameSex: [Double: [Bool]] = [:], otherSex: [Double: [Bool]] = [:], alone: [(isObeyed: Bool, isCut: Bool, shown: Double?)] = [], strangersAlone: [(isObeyed: Bool, isShown: Bool, isUnsure: Bool)] = []
+    var ownerUnlocks: [Double: [Bool]] = [:], othersUnlock: [Double: [Bool]] = [:], addedUnlocks: [Bool] = []
     var obeyed: [Double: [Bool]] = [:], ended: [Double: [Double]] = [:], ownCut: [Double: [Double]] = [:], othersCut: [Double: [Double]] = [:]
     for room in ProcessInfo.processInfo.environment["AURAFALL_SPEECH"]!.split(separator: ",").map({ URL(fileURLWithPath: String($0)) }) {
         let list = (try? String(contentsOf: room.deletingLastPathComponent().appendingPathComponent("SPEAKERS.TXT"), encoding: .utf8))?.split(separator: "\n").map { $0.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) } }
@@ -213,6 +314,17 @@ func e2eTellsRealPeopleApart() async throws {
                 sameSex[length, default: []] += people.filter { $0.name != owner.name && $0.isWoman == owner.isWoman }.flatMap(passes)
                 otherSex[length, default: []] += people.filter { $0.isWoman != owner.isWoman }.flatMap(passes)
             }
+            // Unlocking the Mac: "unlock my Mac" takes about 1 s, with the name before it 2 s.
+            for length in [1.2, 2] {
+                func unlock(_ person: Person) async -> [Bool] {
+                    var each: [Bool] = []
+                    for voice in person.said.map(speech) where voice.count >= Int(length * 16_000) { each.append(await check.isSurelyOwner(Array(voice.prefix(Int(length * 16_000))))) }
+                    return each
+                }
+                ownerUnlocks[length, default: []] += await unlock(owner)
+                for other in people where other.name != owner.name { othersUnlock[length, default: []] += await unlock(other) }
+            }
+            for other in people where other.name != owner.name { addedUnlocks.append(await check.isSurelyOwner(Array(speech(owner.said[0]).prefix(32_000)) + [Float](repeating: 0, count: 6_400) + speech(other.said[0]).prefix(19_200))) }
             for said in owner.said {
                 let (heard, isCut, shown, _) = await follow(Array(said.prefix(96_000)))
                 alone.append((heard.who == .owner, isCut, shown))
@@ -243,6 +355,9 @@ func e2eTellsRealPeopleApart() async throws {
     }
     for profile in check.profiles { try check.forget(profile) }
     for length in lengths { print("VOICES \(Int(length)) s: owner refused \(share(refused[length]!)), others let in: same sex \(share(sameSex[length]!)), other sex \(share(otherSex[length]!))") }
+    for length in ownerUnlocks.keys.sorted() { print("UNLOCK \(length) s: owner refused \(share(ownerUnlocks[length]!.map { !$0 })), others let in \(share(othersUnlock[length]!))") }
+    print("UNLOCK somebody else goes on after the owner: let in \(share(addedUnlocks))")
+    #expect(!othersUnlock.values.joined().contains(true))
     let shown = alone.map { $0.shown ?? .infinity }.sorted()
     print("REQUEST alone: obeyed \(share(alone.map(\.isObeyed))), something left out \(share(alone.map(\.isCut))), shown after \(shown[shown.count / 2]) s (one in ten after \(shown[shown.count * 9 / 10]) s)")
     print("REQUEST by somebody else: obeyed \(share(strangersAlone.map(\.isObeyed))), in doubt \(share(strangersAlone.map(\.isUnsure))), ever shown \(share(strangersAlone.map(\.isShown)))")

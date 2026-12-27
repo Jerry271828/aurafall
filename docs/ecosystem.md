@@ -15,8 +15,9 @@ Everyone works on a branch of their own and adds it to `main` through a pull req
 | 6 | Long conversations cost about half | the Mac app itself | in |
 | 7 | Carries on by itself when the internet drops or the network changes, and does nothing twice | 1, 2 and the Mac app itself | in |
 | 8 | Shows you where on the Mac's screen: arrows, boxes, circles and a note that goes away once read | the Mac app itself | in |
+| 10 | Unlocks the Mac when the owner's voice asks for it, by typing the password on the lock screen | the Mac app itself | in |
 
-Not planned: storing the Mac password to unlock it, controlling the phone itself, an iPhone app from the App Store (the web app works there).
+Not planned: controlling the phone itself, an iPhone app from the App Store (the web app works there).
 
 ## How it fits together
 

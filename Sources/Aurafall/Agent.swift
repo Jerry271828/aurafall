@@ -386,6 +386,11 @@ final class Agent {
 
     private func failToStart(_ error: Error) {
         turnActive = false
+        if (error as? ToolError)?.message == AppSettings.serviceIncomplete {
+            Session.shared.phase = .error(AppSettings.serviceIncomplete)
+            Session.shared.reply = AppSettings.serviceIncomplete
+            return
+        }
         Session.shared.phase = .error("Couldn't start Claude: \(error.localizedDescription)")
         Session.shared.reply = "Couldn't start Claude Code. Check Settings › General › Claude CLI path."
     }
@@ -501,7 +506,7 @@ final class Agent {
 
     private var launchedConfig = ""
     private var currentConfig: String {
-        [AppSettings.shared.speedTier.rawValue, AppSettings.shared.customInstructions, Teaching.shared.instructions ?? "", ReactionLog.shared.version].joined(separator: "|")
+        [AppSettings.shared.speedTier.rawValue, AppSettings.shared.providerRaw, AppSettings.shared.serviceAddress, AppSettings.shared.serviceModel, AppSettings.shared.customInstructions, Teaching.shared.instructions ?? "", ReactionLog.shared.version].joined(separator: "|")
     }
 
     private func launch() throws {
@@ -541,11 +546,12 @@ final class Agent {
             "--system-prompt", prompt,          // replaces Claude Code's coding prompt: ~3k fewer tokens per request
         ]
         p.currentDirectoryURL = Self.workDir
-        p.environment = Self.cliEnvironment.merging([
+        // When a connection dies, Claude Code would wait three minutes and then ten more. The first limit grows with what there is to upload.
+        // Other services, above all those on this Mac, may really take that long for a first word.
+        let patience = settings.provider == .claude ? ["CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000", "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": "30000", "API_TIMEOUT_MS": "30000"] : [:]
+        p.environment = try settings.claudeEnvironment().merging([
             "MCP_TOOL_TIMEOUT": "900000", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "900000",   // ask_user / confirm_action wait on the human
-            // When a connection dies, Claude Code would wait three minutes and then ten more. The first limit grows with what there is to upload.
-            "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS": "10000", "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS": "30000", "API_TIMEOUT_MS": "30000",
-        ]) { $1 }
+        ]) { $1 }.merging(patience) { $1 }
 
         let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
         p.standardInput = inPipe; p.standardOutput = outPipe; p.standardError = errPipe
@@ -626,7 +632,7 @@ final class Agent {
         let usage = e["usage"] as? [String: Any] ?? [:]
         let tokens = ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
             .compactMap { (usage[$0] as? NSNumber)?.intValue }.reduce(0, +)
-        let total = e["total_cost_usd"] as? Double ?? countedCost
+        let total = AppSettings.shared.provider == .claude ? e["total_cost_usd"] as? Double ?? countedCost : countedCost   // it only knows Claude's prices
         AppSettings.shared.recordUsage(seconds: seconds, cost: max(0, total - countedCost), tokens: tokens)
         countedCost = total
     }
@@ -682,7 +688,7 @@ final class Agent {
             let isOffline = ["no_response", "connection_failed"].contains(e["api_error"] as? String)
             if isOffline, timesOffline < Self.offlineLimit { return carryOn() }
             if e["is_error"] as? Bool == true {
-                let problem = isOffline ? "I can't reach Claude. Check your internet connection, then ask again." : e["result"] as? String ?? "Something went wrong."
+                let problem = isOffline ? (AppSettings.shared.provider == .claude ? "I can't reach Claude. Check your internet connection, then ask again." : AppSettings.serviceUnreachable) : e["result"] as? String ?? "Something went wrong."
                 session.phase = .error(problem)
                 session.reply = problem
             } else if case .asking = session.phase {} else {

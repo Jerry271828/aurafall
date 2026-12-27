@@ -65,7 +65,7 @@ final class OwnWords {
     }
 
     /// Long speech 2 s at a time, as somebody else may go on where the owner stops, without a pause.
-    private static func parts(of stretch: Range<Int>) -> [Range<Int>] {
+    static func parts(of stretch: Range<Int>) -> [Range<Int>] {
         let length = Int(2 * Dictation.sampleRate), count = max(1, (stretch.count + length / 2) / length)   // a rest of less than 1 s stays with the part before it
         return (0..<count).map { stretch.lowerBound + $0 * length..<($0 == count - 1 ? stretch.upperBound : stretch.lowerBound + ($0 + 1) * length) }
     }

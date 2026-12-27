@@ -2,7 +2,16 @@
 
 Everything it can do, how to set up your phone, and what to know about safety. For the short version, see the [README](../README.md).
 
-**Contents:** [What it can do](#what-it-can-do) · [Use it](#use-it) · [From your phone](#from-your-phone) · [Safety and privacy](#safety-and-privacy) · [Optional extras](#optional-extras) · [Development](#development)
+**Contents:** [Permissions](#permissions) · [What it can do](#what-it-can-do) · [Use it](#use-it) · [Other AIs](#other-ais) · [From your phone](#from-your-phone) · [Safety and privacy](#safety-and-privacy) · [Optional extras](#optional-extras) · [Development](#development)
+
+## Permissions
+
+On first launch, click **Grant** next to Accessibility and Screen Recording. A small bar under System Settings shows the steps.
+
+- **macOS 27.3 or newer:** Accessibility is now called *System & App Protection Override*. Click **+**, choose Aurafall, pick **Override System Protections**, review and OK each item, then **Allow**. This gives Aurafall full control of your Mac, so only do it if you trust it. *Choose Apps* limits it to the apps you pick.
+- **Earlier versions, and Screen Recording:** switch Aurafall on in the list. Microphone access is only needed for voice.
+
+To update, run `git pull && ./scripts/install.sh`. Every new build resets these permissions, unless you sign it with your own certificate: `AURAFALL_SIGN_ID="Your Certificate" ./scripts/install.sh`
 
 ## What it can do
 
@@ -46,6 +55,23 @@ Things to try:
 
 Change the shortcut, model, speed and colours in **Settings** (<kbd>⌘</kbd> <kbd>,</kbd>). The default model is Sonnet; Opus is one click away.
 
+## Other AIs
+
+Aurafall always runs on Claude Code, but Claude Code can send its requests to another company or to a model on your Mac. Choose one in **Settings › General › AI** and paste its key, which is kept in your Keychain. Background Claude Code jobs then use it too.
+
+| AI | Address | Model | Can it see your screen? |
+|---|---|---|---|
+| DeepSeek | set for you | `deepseek-flash` | [Yes](https://api-docs.deepseek.com/guides/anthropic_api) |
+| Kimi | set for you | `kimi-k3.1-pro` | Yes, according to its API reference |
+| Ollama, on your Mac | `http://localhost:11434` | one that can see pictures | [Pictures yes](https://docs.ollama.com/api/anthropic-compatibility); inside tool results isn't documented |
+| GLM, Qwen, MiniMax, OpenRouter | from their Claude Code instructions | one that can see pictures | Not documented for this kind of address |
+
+- **It has to see pictures.** Aurafall works from screenshots, so a text-only model will click blindly.
+- **Expect rougher results.** Aurafall is written for and tested with Claude. Anthropic [doesn't support](https://code.claude.com/docs/en/llm-gateway) using Claude Code with other models, so an update to it may break this.
+- **Know where your screen goes.** With DeepSeek, Kimi or another company, your screenshots and requests go to them, under their privacy policy and the laws of the country they are in. With a model on your Mac, they stay on it.
+- **Addresses must be `https`,** or `http` on this Mac. Your Claude sign-in is never sent to another service.
+- **Coding jobs can read that service's key,** because Claude Code passes it on to the commands they run. Only start them in projects you trust.
+
 ## From your phone
 
 Your phone and your Mac find each other through [Tailscale](https://tailscale.com), a private network of your own devices that is free for personal use. Nothing is opened to the internet.
@@ -54,22 +80,43 @@ Your phone and your Mac find each other through [Tailscale](https://tailscale.co
 2. In Aurafall, open **Settings › Phone** and switch on **Use Aurafall from my phone**. If a **Turn on HTTPS** button appears, click it: phones only allow the microphone on a secure page. The certificate lists your Mac's Tailscale name publicly.
 3. Click **Show a code** and point your phone's camera at it. On an iPhone, add the page to your Home Screen first and pair it from there. On Android, the page works as it is, or tap **Open in the app** if you have installed [the Android app](../Android/Jarvis/README.md), which also works with the screen off.
 
-Hold the button to talk, or tap to start and tap to send. You can also type, stop the Mac, look at its screen, and answer its questions. If the network drops, the phone sends your request again, and your Mac still does it only once. Your Mac has to be awake and unlocked; **Leave it running** sees to that while you're out.
+Hold the button to talk, or tap to start and tap to send. You can also type, stop the Mac, look at its screen, and answer its questions. If the network drops, the phone sends your request again, and your Mac still does it only once. Your Mac has to be awake and unlocked. **Leave it running** sees to that while you're out, and your voice can [unlock it](#unlocking-by-voice).
 
 **Chinese:** phone apps that offer it can also be used in Mandarin. Switch on **Understand Chinese** in **Settings › Phone** once. Your Mac then turns Chinese speech into text itself, with Apple's speech model, and answers in Simplified Chinese.
 
 **A copy of your own:** `AURAFALL_APP_NAME="Jarvis" AURAFALL_BUNDLE_ID="local.jarvis.app" ./scripts/bundle.sh` builds one under another name. Don't run both at once: they share the shortcut, Esc Esc and the phone connection.
 
+## Unlocking by voice
+
+Say "Hey Jarvis, unlock my Mac" in one breath, into your paired phone or at the locked Mac. Add "and open Notes" to go straight on. Set it up in **Settings › My voice**:
+
+1. Switch on **Only my voice** and read the sentences aloud.
+2. Under **Unlock with my voice**, type your Mac's password and click **Save**. macOS checks it first.
+3. Click **Try it.** Your Mac locks and unlocks itself a few seconds later. Stay at the Mac for this, in case you have to sign in yourself.
+4. To ask at the Mac itself, also switch on **Listen for its name** in Settings › General.
+
+macOS has no way for an app to unlock the screen, so Aurafall types your password on the lock screen for you.
+
+This is new. So far it has been tested with a stand-in for the lock screen, so click **Try it** before you count on it.
+
+- **Only your voice can do it,** and it has to match much more closely than for other requests. Tested with recordings of 40 people, 1 of about 30,000 strangers got through with one second of speech and none with two. Words typed on a phone never unlock your Mac, and Claude can't ask for it either. But a relative who sounds like you, a good recording or an AI copy of your voice may get through. If that worries you, leave it off.
+- **You may have to say it twice,** about 1 time in 10, and more often next to a fan or with only "unlock my Mac". After five tries that weren't surely you, it stops until you sign in yourself.
+- **A locked Mac listens for nothing else.** If the bar is still listening when you lock your Mac, it stops.
+- **A newly recorded voice needs your password once more,** so nobody can add theirs.
+- **Your password stays on your Mac,** in its Keychain. It goes only to macOS's own lock screen, and typing stops at once if anything else comes up. It is never logged, shown or sent to an AI.
+- **It doesn't work after a restart** until you have signed in once, or while your Mac is asleep.
+- **It stops after two failed tries** until you sign in yourself, so macOS doesn't lock you out. If you change your password, it removes the old one and asks for the new one.
+
 ## Safety and privacy
 
 - **A paired phone can do everything Aurafall can,** and that is nearly everything on your Mac. Only pair your own phones, and click **Remove** in Settings › Phone if you lose one. Codes work once, for five minutes. When a phone's request needs your OK, Aurafall waits for a clear yes and never goes ahead by itself. With the Android app, whoever holds your locked phone can talk to your Mac with the headphones' button; **Only my voice** keeps most people out.
-- **Screenshots go to Claude.** Most requests include one, so close anything private first.
+- **Screenshots go to Claude, or to the [other AI](#other-ais) you chose.** Most requests include one, so close anything private first.
 - **It pauses before acting on your behalf.** Aurafall is told to check before it sends, buys or permanently deletes anything, and always checks before a coding agent starts. The countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
 - **Waking it by name keeps the microphone on,** so macOS shows its orange dot. What it hears is turned into text on your Mac and forgotten unless it starts with a greeting and the name. With **Only my voice** on, what others say isn't even turned into text. Once awake it follows voices about as near as yours, but someone close by can still set it off. A locked Mac ignores the name.
-- **Away mode leaves your Mac unlocked with the lid closed,** behind a black screen, because Aurafall can't use a locked Mac. It locks when someone opens the lid or touches it, and no password is stored. Until then it ignores voices in the room and says nothing aloud, and anything that needs your OK waits for a yes from your phone. Don't put your Mac in a bag while it's on: it keeps running.
+- **Away mode leaves your Mac unlocked with the lid closed,** behind a black screen, because Aurafall can't use a locked Mac. It locks when someone opens the lid or touches it. This needs no password. Until then it ignores voices in the room and says nothing aloud, and anything that needs your OK waits for a yes from your phone. Don't put your Mac in a bag while it's on: it keeps running.
 - **Only my voice** ignores other people in the room and leaves out what they say while you talk; "stop" still works for everyone. Off at first; switch it on in **Settings › My voice** and read four sentences aloud, which takes about 20 seconds. You can whisper or mumble afterwards. If it isn't sure it was you, it does nothing and says so. It can't separate people who talk at the same moment, and it isn't a lock: someone who sounds like you, a recording or an AI copy of your voice can get through. Your Mac keeps numbers that describe your voice, never a recording.
 - **It can make mistakes.** Keep an eye on it, especially with anything important.
-- Memory and settings stay on your Mac. Usage counts toward your Claude plan, and toward your ChatGPT plan if you use Codex.
+- Memory and settings stay on your Mac. Usage counts toward your Claude plan, or is billed by the other AI you chose, and toward your ChatGPT plan if you use Codex.
 
 ## Optional extras
 
@@ -79,6 +126,18 @@ Hold the button to talk, or tap to start and tap to send. You can also type, sto
 - **Only my voice** and noticing when you have finished talking use two small models that come with the app: ReDimNet2+ (Apache-2.0) and Silero VAD (MIT). [More about them](../Assets/README.md).
 
 ## Development
+
+```
+Sources/Aurafall/     the app: bar, screen reading, control, agents and voice
+Tests/AurafallTests/  unit and end-to-end tests
+Phone/                the web app for phones: plain HTML, CSS and JavaScript
+Android/Jarvis/       the Android app, in Chinese and English: Kotlin and Compose
+Android/archive/      the earlier Aurafall for Android, kept for reference
+scripts/install.sh    builds Aurafall.app and puts it in Applications
+scripts/bundle.sh     only builds and signs it, into build/
+docs/                 the guide, and how the phone link works
+Assets/               logo and illustration
+```
 
 ```bash
 swift test                                   # unit tests

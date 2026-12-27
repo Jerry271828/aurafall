@@ -468,7 +468,7 @@ private struct SeededNumbers: RandomNumberGenerator {
 
 @MainActor @Test func tryItSaysWhatHappened() async throws {
     let mac = PretendMacBook()
-    mac.locksAfter = 0.8
+    mac.locksAfter = 0.3   // two tasks move this clock on, the check by 0.25 a turn, so leave it a few turns before a whole second
     let sizes = CGSize(width: 1024, height: 665)
     let check = AwayCheck(mac.away, look: { .init(size: sizes, isBlank: !mac.away.hasScreen) }, sleptSoFar: { mac.sleptFor }, now: { mac.clock }, wait: { await mac.wait($0) })
     mac.after(5) { #expect(check.step == .closeLid); mac.close() }
@@ -478,7 +478,7 @@ private struct SeededNumbers: RandomNumberGenerator {
     guard case .done(let lines) = check.step else { Issue.record("\(check.step)"); return }
     #expect(lines.count == 4 && lines.allSatisfy(\.good), "\(lines)")
     #expect(lines[0].text == "Your Mac stayed awake for all 33 seconds with the lid closed." && lines[2].text == "Screenshots worked.")
-    #expect(lines[3].text.hasPrefix("Your Mac was locked 0.") && lines[3].text.hasSuffix("seconds after you opened the lid."))
+    #expect(lines[3].text.hasPrefix("Your Mac was locked 0.") && lines[3].text.hasSuffix("seconds after you opened the lid."), "\(lines[3].text)")
 
     mac.signIn()
     mac.after(5) { mac.close(screenStays: false) }

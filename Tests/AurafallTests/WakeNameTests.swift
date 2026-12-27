@@ -96,6 +96,12 @@ func e2eWakeByName() async throws {
         }
     }
     #expect(misses == 0)
+    // Locked while someone is talking to it: that isn't done any more, and it stops listening.
+    #expect(try await say([("Hi Friday", silence: 1.5)], by: "Rishi") { session.micOn } != nil)
+    let before = mac.log.count, asked = session.transcript.count
+    Voice.isScreenLocked = { true }
+    _ = try await say([("scroll down", silence: 1.5)], by: "Rishi") { false }
+    #expect(mac.log.count == before && session.transcript.count == asked && !session.micOn)
     // A locked Mac doesn't listen to anyone, nor does one whose user has left.
     let isUserGone = Away.isUserGone
     defer { Away.isUserGone = isUserGone }

@@ -6,7 +6,13 @@ import Speech
 /// Speaking while the agent works sends a follow-up so the user can redirect it.
 @MainActor
 final class Voice {
-    static let shared = Voice()
+    static let shared = {
+        let voice = Voice()
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
+            Task { @MainActor in voice.screenWasLocked() }
+        }
+        return voice
+    }()
 
     /// How long a pause ends the request: short for a complete instant command, long when the sentence is clearly unfinished.
     static func pause(after text: String, instant: Bool) -> TimeInterval {
@@ -184,10 +190,14 @@ final class Voice {
             let voiceEnd = tap.lastLoud
             let isPause = tap.quietTime >= Self.looks[1]
             guard isPause ? lookedAt != voiceEnd : Date() > nextLook else { continue }
-            (lookedAt, nextLook) = (voiceEnd, Date().addingTimeInterval(Self.nameLookEvery))
-            tap.keepLast(Self.nameWindow)
-            let heard = tap.samplesSoFar(), near = AudioTap.nearVoice(in: heard, latest: true), mayWake = !Self.isScreenLocked() && !Away.isUserGone()
-            let who = mayWake ? await VoiceCheck.shared.verdict(near.samples) : .someoneElse
+            nextLook = Date().addingTimeInterval(Self.nameLookEvery)
+            let isLocked = Self.isScreenLocked(), mayWake = !Away.isUserGone() && (!isLocked || Session.shared.unlocker.isOn && VoiceCheck.shared.isOn)
+            tap.keepLast(isLocked ? Self.unlockWindow : Self.nameWindow)
+            guard isPause || !isLocked else { continue }   // there only the whole request counts
+            lookedAt = voiceEnd
+            let heard = tap.samplesSoFar(), near = AudioTap.nearVoice(in: heard, latest: true)
+            var who = mayWake ? await VoiceCheck.shared.verdict(near.samples) : .someoneElse
+            if isLocked, mayWake, who == .someoneElse { who = await VoiceCheck.shared.verdict(heard) }   // the last words may be too few to tell
             guard !Task.isCancelled else { return }
             if who == .someoneElse {
                 tap.keepLast(Self.nameOnset)   // the owner may be the next to speak
@@ -198,6 +208,17 @@ final class Voice {
                 let text = await Dictation.shared.transcribe(samples)
                 guard !Task.isCancelled else { return }
                 guard let text, let rest = Self.name.rest(of: text) else { continue }
+                if Self.isScreenLocked() {   // also if it only just was
+                    guard isPause, Unlock.asks(rest) else { continue }
+                    while tap.lastLoud == voiceEnd, tap.quietTime < Self.unlockPause { try? await Task.sleep(for: .milliseconds(30)) }
+                    guard !Task.isCancelled else { return }
+                    guard tap.lastLoud == voiceEnd else { break }   // "…and open Notes"
+                    await unlock(rest, samples)
+                    guard !Task.isCancelled else { return }
+                    follower = nil
+                    _ = tap.takeSamples()
+                    return
+                }
                 guard who.isObeyed else {
                     tap.drop(heard.count)
                     VoiceCheck.shared.turnedAway(who)
@@ -213,9 +234,12 @@ final class Voice {
     /// While someone keeps talking: how often to look for the name, and how far back.
     private static let nameLookEvery: TimeInterval = 1.5, nameWindow: TimeInterval = 4, nameOnset: TimeInterval = 0.5
     private static let nameGivenUp: TimeInterval = 0.8
+    /// On a locked Mac the name and the whole request are said in one breath.
+    private static let unlockWindow: TimeInterval = 10, unlockPause: TimeInterval = 0.7
 
-    /// Nobody should be able to use a locked Mac by talking to it.
-    static var isScreenLocked = { (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true }   // tests also run while the Mac is locked
+    /// Nobody should be able to use a locked Mac by talking to it. It only listens for its owner asking to unlock it, if that is set up.
+    /// Also while it can't be told, or a locked Mac might do what anyone asks.
+    static var isScreenLocked = { UnlockHardware.isLocked() != false }   // tests also run while the Mac is locked
 
     /// Shows the bar and listens. `rest` is what was already said after the name; the recording goes on, so nothing is lost.
     private func wake(saying rest: String) async {
@@ -414,6 +438,7 @@ final class Voice {
         }
         let heard = withoutName(text ?? live).trimmingCharacters(in: .whitespacesAndNewlines)
         guard session.micOn else { return }
+        if Self.isScreenLocked(), !session.asksToStop(heard) { return stop() }   // locked while they were talking
         if ear.isOwner || !VoiceCheck.shared.isOn { session.input = "" }   // what others say never got there
         let isIgnored = !who.isObeyed && !session.asksToStop(heard)
         if isIgnored, !heard.isEmpty { VoiceCheck.shared.turnedAway(who) }
