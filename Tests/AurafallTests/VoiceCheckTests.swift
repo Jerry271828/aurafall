@@ -212,16 +212,24 @@ extension SharedAgentTests {
         voice.stop()
         voice.waitForName()
         /// Says it in real time to a Mac that is locked, and waits until it is quiet again.
-        func say(_ parts: [(String, silence: Double)], by speaker: String, isSetUp: Bool = true) async throws -> PretendLockScreen {
-            let mac = PretendLockScreen(), sound = try audio(parts, by: speaker).samples, began = Date(), frames = 1200, format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+        func say(_ parts: [(String, silence: Double)], by speaker: String, isSetUp: Bool = true, isLocked: Bool = true, fan: Float = 0) async throws -> PretendLockScreen {
+            let mac = PretendLockScreen()
+            mac.locked = isLocked
+            let sound = try audio(parts, by: speaker).samples, frames = 1200, format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+            let voiced = sound.filter { abs($0) > 0.01 }, hum = 0.001 + fan * sqrt(3 * voiced.reduce(0) { $0 + $1 * $1 } / Float(max(1, voiced.count)))   // `fan`: how loud it is next to the voice
             if !isSetUp { mac.saved = nil }
             mac.hardware.isOwner = { await check.isSurelyOwner($0) }
             (session.unlocker, session.reply, Voice.isScreenLocked) = (mac.unlock, nil, { mac.locked != false })
-            for n in 0..<sound.count / frames {
+            func hear(_ sound: ArraySlice<Float>) throws {
                 let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
                 buffer.frameLength = AVAudioFrameCount(frames)
-                for i in 0..<frames { buffer.floatChannelData![0][i] = sound[n * frames + i] + Float.random(in: -0.001...0.001) }
+                for (i, value) in sound.enumerated() { buffer.floatChannelData![0][i] = value + Float.random(in: -hum...hum) }
                 voice.tap.ingest(buffer)
+            }
+            if fan > 0 { for _ in 0..<1200 { try hear([Float](repeating: 0, count: frames)[...]) } }   // it has been on for a minute
+            let began = Date()
+            for n in 0..<sound.count / frames {
+                try hear(sound[n * frames..<(n + 1) * frames])
                 try await Task.sleep(for: .seconds(max(0.001, Double((n + 1) * frames) / 24_000 - Date().timeIntervalSince(began))))
             }
             return mac
@@ -238,6 +246,38 @@ extension SharedAgentTests {
         #expect(await AppControl.waitUntil(5) { !scene.requests.isEmpty })
         #expect(mac.locked == false && mac.entered == 1 && mac.leaked.isEmpty)
         #expect(scene.requests.map { $0.lowercased() }.contains { $0.contains("haiku") && !$0.contains("unlock") }, "\(scene.requests)")
+
+        // A loud fan is no reason to wait for the end of the request forever, nor to take somebody else for the owner.
+        scene.agent.interrupt()
+        for (speaker, opens) in [(others[0], false), (owner, true)] {
+            session.phase = .idle
+            let mac = try await say(asks, by: speaker, fan: 0.3)
+            #expect(await AppControl.waitUntil(5) { mac.locked == !opens } && mac.keys.isEmpty == !opens, "\(speaker) with a fan")
+        }
+
+        // The bar is there without listening. "Bye Jarvis" puts it away all the same, but not on a locked Mac or when a stranger says it.
+        for (speaker, isLocked, stays) in [(owner, true, true), (others[0], false, true), (owner, false, false)] {
+            (session.phase, session.isOpen) = (.idle, true)
+            _ = try await say([("Bye Jarvis", silence: 1.2)], by: speaker, isLocked: isLocked)
+            #expect(session.isOpen == stays && !session.micOn, "\(speaker), locked: \(isLocked)")
+        }
+        _ = try await say([("Hi Jarvis", silence: 1.5)], by: owner, isLocked: false)
+        #expect(await AppControl.waitUntil(20) { session.micOn }, "\(session.reply ?? "")")   // the first one takes a while
+        session.isOpen = true
+        _ = try await say([("Bye Jarvis", silence: 1.5)], by: owner, isLocked: false)
+        #expect(await AppControl.waitUntil(5) { !session.micOn && !session.isOpen })
+    }
+
+    @MainActor @Test func byeAfterARequestDoesItFirst() async throws {
+        let scene = try await PhoneScene(), session = scene.session
+        defer { session.micOn = false; scene.end() }
+        (session.isOpen, session.micOn) = (true, true)
+        session.submit("make a haiku, bye Jarvis")
+        #expect(await AppControl.waitUntil(5) { !scene.requests.isEmpty })
+        #expect(!session.micOn && scene.requests.count == 1)
+        (session.phase, session.isOpen, session.micOn) = (.idle, true, true)
+        session.submit("okay thanks, bye Jarvis")
+        #expect(!session.micOn && !session.isOpen && scene.requests.count == 1)
     }
 
     @MainActor @Test func lockingTheMacEndsListening() async throws {

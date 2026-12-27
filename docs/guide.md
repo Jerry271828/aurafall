@@ -34,7 +34,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 |---|---|
 | Show or hide the bar | <kbd>⌃</kbd> <kbd>Space</kbd> |
 | Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic |
-| Talk without touching it | Say "Hi Jarvis" to bring it up and "bye" to put it away. Off at first; switch it on and pick a name in **Settings › General › Wake by name** |
+| Talk without touching it | Say "Hi Jarvis" to bring it up and "bye Jarvis" to put it away. Off at first; switch it on and pick a name in **Settings › General › Wake by name** |
 | Leave it running while you're out | Right-click the Dock icon and pick **Leave it running**, then close the lid. Limits, and a test for your own MacBook, are in **Settings › Away**. To have Aurafall back after a restart, switch on **Start Aurafall at login** in General |
 | Hear shorter or fuller answers | Say "too long" or "next time just say done" after a reply, or pick what you'd like to hear in 30 examples in **Settings › Teach** |
 | Stop everything | Say or type "stop", or press <kbd>Esc</kbd> <kbd>Esc</kbd> |
@@ -97,10 +97,10 @@ Say "Hey Jarvis, unlock my Mac" in one breath, into your paired phone or at the 
 
 macOS has no way for an app to unlock the screen, so Aurafall types your password on the lock screen for you.
 
-This is new. So far it has been tested with a stand-in for the lock screen, so click **Try it** before you count on it.
+This is new, and has worked on the real lock screen of one Mac so far (macOS 27.3). Click **Try it** before you count on it.
 
 - **Only your voice can do it,** and it has to match much more closely than for other requests. Tested with recordings of 40 people, 1 of about 30,000 strangers got through with one second of speech and none with two. Words typed on a phone never unlock your Mac, and Claude can't ask for it either. But a relative who sounds like you, a good recording or an AI copy of your voice may get through. If that worries you, leave it off.
-- **You may have to say it twice,** about 1 time in 10, and more often next to a fan or with only "unlock my Mac". After five tries that weren't surely you, it stops until you sign in yourself.
+- **You may have to say it twice,** about 1 time in 10, and more often next to a very loud fan or with only "unlock my Mac". After five tries that weren't surely you, it stops until you sign in yourself.
 - **A locked Mac listens for nothing else.** If the bar is still listening when you lock your Mac, it stops.
 - **A newly recorded voice needs your password once more,** so nobody can add theirs.
 - **Your password stays on your Mac,** in its Keychain. It goes only to macOS's own lock screen, and typing stops at once if anything else comes up. It is never logged, shown or sent to an AI.
@@ -112,9 +112,9 @@ This is new. So far it has been tested with a stand-in for the lock screen, so c
 - **A paired phone can do everything Aurafall can,** and that is nearly everything on your Mac. Only pair your own phones, and click **Remove** in Settings › Phone if you lose one. Codes work once, for five minutes. When a phone's request needs your OK, Aurafall waits for a clear yes and never goes ahead by itself. Lock Screen shortcuts on iPhone and optional headset sessions on Android can let someone else issue commands while the phone is locked.
 - **Screenshots go to Claude, or to the [other AI](#other-ais) you chose.** Most requests include one, so close anything private first.
 - **It pauses before acting on your behalf.** Aurafall is told to check before it sends, buys or permanently deletes anything, and always checks before a coding agent starts. The countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
-- **Waking it by name keeps the microphone on,** so macOS shows its orange dot. What it hears is turned into text on your Mac and forgotten unless it starts with a greeting and the name. With **Only my voice** on, what others say isn't even turned into text. Once awake it follows voices about as near as yours, but someone close by can still set it off. A locked Mac ignores the name.
+- **Waking it by name keeps the microphone on,** so macOS shows its orange dot. What it hears is turned into text on your Mac and forgotten unless it has "hi" or "bye" and the name in it. With **Only my voice** on, what others say isn't even turned into text. Once awake it follows voices about as near as yours, but someone close by can still set it off. A locked Mac ignores the name.
 - **Away mode leaves your Mac unlocked with the lid closed,** behind a black screen, because Aurafall can't use a locked Mac. It locks when someone opens the lid or touches it. This needs no password. Until then it ignores voices in the room and says nothing aloud, and anything that needs your OK waits for a yes from your phone. Don't put your Mac in a bag while it's on: it keeps running.
-- **Only my voice** ignores other people in the room and leaves out what they say while you talk; "stop" still works for everyone. Off at first; switch it on in **Settings › My voice** and read four sentences aloud, which takes about 20 seconds. You can whisper or mumble afterwards. If it isn't sure it was you, it does nothing and says so. It can't separate people who talk at the same moment, and it isn't a lock: someone who sounds like you, a recording or an AI copy of your voice can get through. Your Mac keeps numbers that describe your voice, never a recording.
+- **Only my voice** ignores other people in the room and leaves out what they say while you talk; "stop" still works for everyone. Off at first; switch it on in **Settings › My voice** and read four sentences aloud, which takes about 20 seconds. You can whisper or mumble afterwards. If it isn't sure it was you, it does nothing and says so; "Hi Jarvis" and "bye Jarvis" still work then. It can't separate people who talk at the same moment, and it isn't a lock: someone who sounds like you, a recording or an AI copy of your voice can get through. Your Mac keeps numbers that describe your voice, never a recording.
 - **It can make mistakes.** Keep an eye on it, especially with anything important.
 - Memory and settings stay on your Mac. Usage counts toward your Claude plan, or is billed by the other AI you chose, and toward your ChatGPT plan if you use Codex.
 
