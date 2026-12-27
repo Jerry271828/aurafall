@@ -41,7 +41,11 @@ final class AgentJobs: ObservableObject {
     static let resultLimit = 6000
     private static let timeout: Duration = .seconds(30 * 60)
 
-    @Published private(set) var jobs: [AgentJob] = []
+    private var waiters: [UUID: AsyncStream<Void>.Continuation] = [:]
+    @Published private(set) var jobs: [AgentJob] = [] {
+        didSet { for waiter in waiters.values { waiter.yield() } }
+    }
+    private var destinations: [Int: UUID] = [:]
     private var processes: [Int: Process] = [:]
     private var nextID = 1
 
@@ -98,6 +102,7 @@ final class AgentJobs: ObservableObject {
         p.standardInput = input; p.standardOutput = output; p.standardError = errors
         try p.run()
         processes[job.id] = p
+        destinations[job.id] = PhoneLink.shared.origin
         let finished = jobs.filter { $0.state != .running }
         jobs = Array(finished.suffix(max(0, Self.maxKept - running.count - 1))) + running + [job]
         let task = Data(job.task.utf8)
@@ -120,12 +125,16 @@ final class AgentJobs: ObservableObject {
     }
 
     private func finish(_ id: Int, ok: Bool, output: String, errors: String) {
+        let destination = destinations.removeValue(forKey: id)
         processes[id] = nil
         guard let i = jobs.firstIndex(where: { $0.id == id && $0.state == .running }) else { return }   // cancelled
         let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
         jobs[i].state = ok ? .done : .failed
         jobs[i].result = String((ok || !text.isEmpty ? text : String(errors.suffix(500))).prefix(Self.resultLimit))
-        if PhoneLink.shared.origin != nil { return PhoneLink.shared.tell(about: jobs[i]) }
+        if let current = PhoneLink.shared.origin {
+            if destination == current { PhoneLink.shared.tell(about: jobs[i]) }
+            return
+        }
         // Don't talk over a task in progress; the chip shows it, and Claude hears about it on the next request.
         if Session.shared.phase == .idle { show(jobs[i]) }
     }
@@ -145,7 +154,10 @@ final class AgentJobs: ObservableObject {
         processes[id]?.terminate()
     }
 
-    func cancelAll() { running.forEach { cancel($0.id) } }
+    func cancelAll() {
+        for waiter in waiters.values { waiter.finish() }
+        running.forEach { cancel($0.id) }
+    }
 
     /// The chip's ×: stops a running job, or clears a finished one.
     func dismiss(_ id: Int) {
@@ -154,11 +166,21 @@ final class AgentJobs: ObservableObject {
     }
 
     /// Waits for running agents (up to `seconds`), then lists what every agent has produced.
-    func results(waitingUpTo seconds: Double) async -> String {
-        await AppControl.waitUntil(seconds) { self.running.isEmpty }
-        guard !jobs.isEmpty else { return "No agents have been started." }
-        let text = Self.describe(jobs)
-        markReported()
+    func results(waitingUpTo seconds: Double, ids: Set<Int>? = nil, first: Bool = false) async -> String {
+        let wanted = ids ?? Set(jobs.map(\.id))
+        func selected() -> [AgentJob] { jobs.filter { wanted.contains($0.id) } }
+        func ready() -> Bool { Self.ready(selected(), first: first) }
+        if seconds > 0, !ready() {
+            let id = UUID()
+            let (events, sink) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            waiters[id] = sink
+            let timeout = Task { try await Task.sleep(for: .seconds(seconds)); sink.finish() }
+            defer { timeout.cancel(); waiters[id] = nil; sink.finish() }
+            for await _ in events { if ready() || Tools.isStopped { break } }
+        }
+        guard !selected().isEmpty else { return ids == nil ? "No agents have been started." : "No matching jobs." }
+        let text = Self.describe(selected())
+        markReported(wanted)
         return text
     }
 
@@ -170,10 +192,14 @@ final class AgentJobs: ObservableObject {
         return Self.describe(news)
     }
 
-    private func markReported() {
+    static func ready(_ jobs: [AgentJob], first: Bool) -> Bool {
+        jobs.isEmpty || (first ? jobs.contains { $0.state != .running } : jobs.allSatisfy { $0.state != .running })
+    }
+
+    private func markReported(_ ids: Set<Int>? = nil) {
         jobs = jobs.map { job in
             var copy = job
-            copy.reported = job.state != .running
+            if ids?.contains(job.id) != false { copy.reported = job.state != .running }
             return copy
         }
     }

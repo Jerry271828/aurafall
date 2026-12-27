@@ -4,7 +4,7 @@ Jarvis is based on [Aurafall for Android](../archive/Aurafall/README.md) by Eunc
 
 **For Chinese,** switch on **Understand Chinese** on the Mac, in **Settings › Phone**. The Mac needs a version that has that switch; an older one hears Chinese as English.
 
-Press the button on your headphones, say what your Mac should do, and hear what happened. It works while the phone is locked in your pocket.
+After pairing, choose **⋮ › Enable headset session**. Press the button on your headphones, say what your Mac should do, and hear what happened. It works while the phone is locked in your pocket.
 You need Android 10 or newer (12 or newer to use a Bluetooth headset's own microphone), and [Tailscale](https://tailscale.com) on the phone and the Mac.
 
 ## Put it on your phone
@@ -16,16 +16,16 @@ You need a JDK (17 to 25) and the Android command-line tools in `~/Library/Andro
 3. In this folder, run:
 
    ```bash
-   ANDROID_HOME=~/Library/Android/sdk ./gradlew installRelease
+   ANDROID_HOME=~/Library/Android/sdk ./gradlew installPersonal
    ```
 
-Or run `assembleRelease`, copy `build/outputs/apk/release/Jarvis-release.apk` to the phone and open it there. Android then asks you to allow installs from that app.
+Or run `assemblePersonal`, copy `build/outputs/apk/personal/Jarvis-personal.apk` to the phone and open it there. Android then asks you to allow installs from that app.
 
-The app is signed with the debug key on your Mac, so later versions have to be built on the same Mac, or you remove the app first.
+The personal APK is signed with the debug key on your Mac, so later versions have to be built on the same Mac, or you remove the app first.
 
 ### Without a cable
 
-Build with `assembleRelease`, put `Jarvis-release.apk` where the phone's browser can download it, and open the download. Android asks once to allow installs from that browser.
+Build with `assemblePersonal`, put `Jarvis-personal.apk` where the phone's browser can download it, and open the download. Android asks once to allow installs from that browser.
 HyperOS may warn about an app from outside its store, or refuse until its extra protection for installs is switched off. A newer version installs over the old one and stays connected to your Mac.
 
 ## Chinese and English
@@ -57,3 +57,7 @@ python3 mock_mac.py            # a pretend Mac for the emulator; explains itself
 ```
 
 Debug builds can pair with `http://10.0.2.2:47616/#pair=Ab3dE6gH9k` in the emulator, after `adb shell pm grant app.jarvis.phone android.permission.ACCESS_LOCAL_NETWORK`. They hear `files/say.pcm` (16 kHz mono 16-bit) instead of the microphone if it exists.
+
+## Distribution
+
+Read the [mobile release checklist](../../docs/mobile-release.md) before distribution. The separate `bundleRelease` task produces a Play bundle and never defaults to the debug key. Pairing requires consent to AI sharing. Typing needs no microphone permission. The headset session is optional and must be enabled again after it stops.

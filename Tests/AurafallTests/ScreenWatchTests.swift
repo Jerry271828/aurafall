@@ -71,3 +71,31 @@ extension SharedAgentTests {
         #expect(try await look().status == 401)
     }
 }
+
+extension SharedAgentTests {
+    @MainActor @Test func latePhoneCaptureCannotReplaceNewView() async throws {
+        let watch = ScreenWatch(), phone = UUID()
+        defer { watch.end() }
+        var pending: CheckedContinuation<Data, Never>?
+        var calls = 0
+        watch.take = {
+            calls += 1
+            if calls == 1 { return await withCheckedContinuation { pending = $0 } }
+            return Data("fresh".utf8)
+        }
+        let old = Task { try await watch.next(after: nil, view: "old", phone: phone, name: "Old") }
+        try #require(await AppControl.waitUntil(2) { pending != nil })
+        watch.end()
+        let fresh = Task { try await watch.next(after: nil, view: "new", phone: phone, name: "New") }
+        let restarted = await AppControl.waitUntil(2) { calls == 2 }
+        pending?.resume(returning: Data("old".utf8))
+        #expect(restarted)
+        guard case .ended = try await old.value, case .picture(let first) = try await fresh.value,
+              case .picture(let next) = try await watch.next(after: nil, view: "new", phone: phone, name: "New") else {
+            Issue.record("Incorrect phone view after stop")
+            return
+        }
+        #expect(first.jpeg == Data("fresh".utf8) && next.tag == first.tag && calls == 2)
+        #expect(watch.watcher == "New")
+    }
+}

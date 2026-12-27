@@ -6,12 +6,25 @@ import CoreGraphics
 @MainActor
 final class ComputerControl {
     static let shared = ComputerControl()
+    private let emit: (CGEvent) -> Void
+    init(emit: @escaping (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) {
+        self.emit = emit
+    }
+    @TaskLocal static var expectedGeneration: UInt64?
     static let syntheticMarker: Int64 = 0x46_52_45_45   // "FREE"
 
     /// Last time the human touched mouse/keyboard; the agent yields for `yieldWindow` after it.
     private(set) var lastHumanInput = Date.distantPast
     private let yieldWindow: TimeInterval = 1.5
     private var monitors: [Any] = []
+    private(set) var generation: UInt64 = 0
+    func interruptInput() { generation &+= 1 }
+    func check(_ original: UInt64) throws {
+        guard generation == original, Self.expectedGeneration.map({ $0 == generation }) ?? true, !Task.isCancelled, !Tools.isStopped else {
+            throw CancellationError()
+        }
+    }
+
     var onHumanInput: (() -> Void)?
     var onDoubleEscape: (() -> Void)?
     private var lastEscape = Date.distantPast
@@ -27,6 +40,8 @@ final class ComputerControl {
             guard let self else { return }
             if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Self.syntheticMarker { return }
             if event.type == .keyDown && event.keyCode == 53 { self.handleEscape() }
+            self.interruptInput()
+            Performance.trace.emitEvent("Takeover")
             self.lastHumanInput = Date()
             self.onHumanInput?()
         }
@@ -44,26 +59,37 @@ final class ComputerControl {
     private func post(_ event: CGEvent?) {
         guard let event else { return }
         event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticMarker)
-        event.post(tap: .cghidEventTap)
+        Performance.trace.emitEvent("Input")
+        emit(event)
     }
 
     private var cursor: CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
-    func move(to target: CGPoint) async {
-        let duration = AppSettings.shared.mouseMoveDuration
+    func move(to target: CGPoint) async throws {
+        let startGeneration = generation
+        try check(startGeneration)
         let start = cursor
+        guard target != start else { return }
+        let settings = AppSettings.shared
+        let requested = settings.mouseMoveDuration
+        let distance = hypot(target.x - start.x, target.y - start.y)
+        let duration = settings.actionSpeed == .fast ? min(requested, distance / 2400) : requested
         let steps = max(1, Int(duration * 120))   // 120 Hz so the glide looks smooth on ProMotion displays
         for i in 1...steps {
+            try check(startGeneration)
             let t = Double(i) / Double(steps)
             let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
             let p = CGPoint(x: start.x + (target.x - start.x) * eased, y: start.y + (target.y - start.y) * eased)
             post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left))
-            if steps > 1 { try? await Task.sleep(for: .seconds(duration / Double(steps))) }
+            if i < steps { try await Task.sleep(for: .seconds(duration / Double(steps))) }
         }
     }
 
-    func click(at p: CGPoint, button: CGMouseButton = .left, count: Int = 1) async {
-        await move(to: p)
+    func click(at p: CGPoint, button: CGMouseButton = .left, count: Int = 1) async throws {
+        let startGeneration = generation
+        try check(startGeneration)
+        try await move(to: p)
+        try check(startGeneration)
         let (down, up): (CGEventType, CGEventType) = button == .right ? (.rightMouseDown, .rightMouseUp) : (.leftMouseDown, .leftMouseUp)
         for n in 1...count {
             for type in [down, up] {
@@ -74,22 +100,31 @@ final class ComputerControl {
         }
     }
 
-    func drag(from a: CGPoint, to b: CGPoint) async {
-        await move(to: a)
+    func drag(from a: CGPoint, to b: CGPoint) async throws {
+        let startGeneration = generation
+        try check(startGeneration)
+        try await move(to: a)
         post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: a, mouseButton: .left))
+        var last = a
+        defer { post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: last, mouseButton: .left)) }
         let steps = 20
         for i in 1...steps {
+            try check(startGeneration)
             let t = Double(i) / Double(steps)
             let p = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+            last = p
             post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: p, mouseButton: .left))
-            try? await Task.sleep(for: .milliseconds(12))
+            try await Task.sleep(for: .milliseconds(12))
         }
-        post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: b, mouseButton: .left))
+        try check(startGeneration)
     }
 
-    func scroll(at p: CGPoint, dx: Int, dy: Int) async {
-        await move(to: p)
+    func scroll(at p: CGPoint, dx: Int, dy: Int) async throws {
+        let startGeneration = generation
+        try check(startGeneration)
+        try await move(to: p)
         // Positive dy scrolls content down (wheel moves toward the user).
+        try check(startGeneration)
         post(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: Int32(-dy), wheel2: Int32(-dx), wheel3: 0))
     }
 
@@ -97,10 +132,13 @@ final class ComputerControl {
 
     /// Scrolls what the pointer is over in the front app, so it carries on wherever the last scroll was; else the window's middle.
     func scrollHere(_ pixels: Int) async throws {
+        let startGeneration = generation
+        try check(startGeneration)
         try AX.ensureTrusted()
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         guard let frame = AppControl.allWindows().first(where: { $0.pid == front && $0.onScreen })?.frame else { throw ToolError.failed("No window to scroll") }
-        if pointerIsOverBar || !frame.contains(cursor) { await move(to: CGPoint(x: frame.midX, y: frame.midY)) }
+        if pointerIsOverBar || !frame.contains(cursor) { try await move(to: CGPoint(x: frame.midX, y: frame.midY)) }
+        try check(startGeneration)
         post(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(-pixels), wheel2: 0, wheel3: 0))
     }
 
@@ -112,26 +150,36 @@ final class ComputerControl {
     func clickHere(_ button: CGMouseButton, count: Int) async throws {
         try AX.ensureTrusted()
         guard !pointerIsOverBar else { throw ToolError.failed("The pointer is over \(AppName.current)'s own bar") }
-        await click(at: cursor, button: button, count: count)
+        try await click(at: cursor, button: button, count: count)
     }
 
     // MARK: Keyboard
 
-    func type(_ text: String) async {
-        for chunk in text.chunked(16) {
-            guard !Tools.isStopped else { return }
+    func type(_ text: String) async throws {
+        let startGeneration = generation
+        try check(startGeneration)
+        let spacing: Duration = AppSettings.shared.actionSpeed == .fast ? .milliseconds(4) : .milliseconds(8)
+        var remaining = text[...]
+        while !remaining.isEmpty {
+            try check(startGeneration)
+            // Send the first packet immediately, without splitting the entire
+            // string first. Keep composed characters together at packet edges.
+            let chunk = remaining.prefix(16)
+            remaining = remaining[chunk.endIndex...]
             let utf16 = Array(chunk.utf16)
             for keyDown in [true, false] {
                 let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: keyDown)
                 e?.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
                 post(e)
             }
-            try? await Task.sleep(for: .milliseconds(8))
+            if !remaining.isEmpty { try await Task.sleep(for: spacing) }
         }
+        try check(startGeneration)
     }
 
     /// Presses a combo like "cmd+shift+t", "return", "escape", "f5".
     func press(_ combo: String) throws {
+        try check(generation)
         let parts = combo.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
         guard let keyName = parts.last, let code = KeyCodes.code(for: keyName) else {
             throw ToolError.invalid("Unknown key in '\(combo)'")

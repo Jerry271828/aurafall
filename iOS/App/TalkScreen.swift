@@ -1,0 +1,116 @@
+import SwiftUI
+
+/// The conversation, with everything to talk below it.
+struct TalkScreen: View {
+    @Environment(Phone.self) private var phone
+    @State private var isWatching = false
+    @State private var showsHelp = false
+    @State private var asksToRemove = false
+    @Namespace private var screen
+
+    var body: some View {
+        let ui = phone.ui
+        NavigationStack {
+            ScrollView { Conversation().frame(maxWidth: 640, alignment: .leading).frame(maxWidth: .infinity).scenePadding() }
+                .defaultScrollAnchor(.top)
+                .scrollDismissesKeyboard(.interactively)   // needs the usual bounce: with .basedOnSize a short conversation doesn't move, and the keyboard stays
+                .overlay { if ui.isEmpty { Welcome() } }
+                .safeAreaBar(edge: .bottom) { TalkBar(screen: screen) { isWatching = true } }
+                .background { Glow() }
+                .navigationTitle(ui.macName ?? "")
+                .navigationSubtitle(ui.isConnected ? "Connected" : "Not Connected")
+                .toolbarTitleDisplayMode(.inline)
+                .toolbar { toolbar }
+        }
+        .fullScreenCover(isPresented: $isWatching) { WatchScreen().navigationTransition(.zoom(sourceID: "screen", in: screen)) }
+        .sheet(isPresented: $showsHelp) { HelpScreen() }
+        .sensoryFeedback(.impact(weight: .medium), trigger: ui.isHearing) { $1 }   // now the first word isn't lost
+        .sensoryFeedback(.warning, trigger: ui.state?.confirm?.id) { $1 != nil }
+        .onChange(of: ui.status) { if !ui.isListening && !ui.isSpeaking { AccessibilityNotification.Announcement(ui.status).post() } }
+        .onChange(of: ui.notice) { if let text = ui.notice?.text, !ui.isSpeaking { AccessibilityNotification.Announcement(text).post() } }
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        @Bindable var phone = phone
+        if phone.language == .zh || Locale.preferredLanguages.contains(where: { $0.hasPrefix("zh") }) {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(phone.language == .zh ? "中" as String : "EN") { phone.language = phone.language == .zh ? .en : .zh }
+                    .accessibilityLabel("Spoken Language")
+                    .accessibilityValue(phone.language == .zh ? "Chinese" : "English")
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu("More", systemImage: "ellipsis") {
+                Picker("Spoken Language", systemImage: "character.bubble", selection: $phone.language) {
+                    Text("English").tag(Lang.en)
+                    Text("Chinese").tag(Lang.zh)
+                }
+                .pickerStyle(.menu)
+                Button("Help", systemImage: "questionmark.circle") { showsHelp = true }
+                Divider()
+                Button("Remove This Mac…", systemImage: "trash", role: .destructive) { asksToRemove = true }
+            }
+            .confirmationDialog("Remove \(phone.ui.macName ?? "")?", isPresented: $asksToRemove, titleVisibility: .visible) {
+                Button("Remove", role: .destructive) { phone.unpair() }
+            } message: { Text("This iPhone can’t talk to it anymore until you scan a new code.") }
+        }
+    }
+}
+
+private struct Welcome: View {
+    var body: some View {
+        ContentUnavailableView {
+            Label { Text("What should your Mac do?") } icon: { Image(.mark).resizable().scaledToFit().frame(width: 72).foregroundStyle(.coral.gradient) }
+        } description: { Text("Hold the button while you talk, or tap it and just talk.") }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct Conversation: View {
+    @Environment(Phone.self) private var phone
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        let ui = phone.ui, state = ui.state
+        VStack(alignment: .leading, spacing: 16) {
+            if let heard = state?.heard {
+                Text("“\(heard)”").font(.title3).foregroundStyle(.secondary).accessibilityLabel("You said: \(heard)")
+            }
+            if state?.confirm == nil, let reply = state?.question ?? state?.reply {
+                Text(reply).font(reply.count < 140 ? .title2.weight(.semibold) : .body).textSelection(.enabled)
+                if ui.canRepeat && !ui.isSpeaking && !ui.isListening {
+                    Button("Play Again", systemImage: "play.fill") { phone.playAgain() }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                }
+            }
+            if let notice = ui.notice {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label(notice.text, systemImage: "info.circle.fill").font(.callout)
+                    if let unsent = notice.unsent { Button("Send Again") { phone.sendAgain(unsent) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
+                    if notice.needsMicrophone { Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule) }
+                }
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.fill.tertiary, in: .rect(cornerRadius: 24))
+            }
+        }
+        .animation(.smooth, value: ui)
+    }
+}
+
+/// Light from below that follows the voice, for the glass to play with.
+private struct Glow: View {
+    @Environment(Phone.self) private var phone
+    @Environment(\.accessibilityReduceMotion) private var isStill
+
+    var body: some View {
+        let isOn = phone.ui.isListening, voice = isStill ? 0 : phone.level
+        EllipticalGradient(colors: [.coral.opacity(isOn ? 0.55 : 0.22), .clear], center: .bottom, startRadiusFraction: 0, endRadiusFraction: 0.9)
+            .frame(height: 420)
+            .scaleEffect(y: 1 + voice * 0.5, anchor: .bottom)
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .ignoresSafeArea()
+            .animation(.smooth(duration: 0.4), value: isOn)
+            .animation(.smooth(duration: 0.15), value: voice)
+            .accessibilityHidden(true)
+    }
+}

@@ -38,6 +38,8 @@ struct GeneralSettings: View {
                 ForEach(ActionSpeed.allCases) { Text($0.rawValue).tag($0.rawValue) }
             }
             .pickerStyle(.segmented)
+            Toggle("Keep a recent screen frame during tasks", isOn: $settings.liveFrames)
+                .onChange(of: settings.liveFrames) { _, on in if !on { ScreenCapture.shared.stopStream() } }
             LabeledContent("Mouse speed") {
                 HStack { Image(systemName: "tortoise"); Slider(value: $settings.mouseSpeed, in: 0...1); Image(systemName: "hare") }
             }
@@ -53,6 +55,7 @@ struct GeneralSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             .onChange(of: settings.wakeByName) { Voice.shared.updateStandby() }
+            LiveGuideSettings()
             SpeechSettings()
             Section("Custom instructions") {
                 TextEditor(text: $settings.customInstructions)

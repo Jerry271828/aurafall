@@ -1,0 +1,1037 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Practice confirmations": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "练习确认"}}}}, "Offline practice": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "离线练习"}}}}, "Try a reply to a sample request. Nothing is sent or executed.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "尝试回复示例请求。不会发送或执行任何操作。"}}}}, "Send “I’m running late” to Sam?": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "向 Sam 发送“我会迟到”吗？"}}}}, "Try yes, no or maybe": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "试试是、不或也许"}}}}, "Check reply": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "检查回复"}}}}, "Approved in practice. No message sent.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "练习中已批准。没有发送信息。"}}}}, "Declined. No message sent.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "已拒绝。没有发送信息。"}}}}, "Unclear. Try a clear yes or no.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "不明确。请明确回答是或否。"}}}},
+    "Jarvis sends your device name, voice and typed requests to your Mac over Tailscale. Aurafall may share transcripts, text, screenshots and files with the AI service selected on your Mac (Anthropic, DeepSeek, Kimi or a custom service) and, if enabled, OpenAI to perform tasks. Pair only your own Mac. Remove it to stop sharing.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "Jarvis 通过 Tailscale 向你的 Mac 发送设备名称、语音和文字请求。为了执行任务，Aurafall 可能向 Mac 上选择的 AI 服务（Anthropic、DeepSeek、Kimi 或自定义服务）及启用后的 OpenAI 发送转录、文字、屏幕截图和文件。请仅连接自己的 Mac。移除连接即可停止共享。"}}}}, "Agree and Connect": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "同意并连接"}}}}, "Privacy Policy": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "隐私政策"}}}}, "The camera scans codes locally. The microphone records when you start Talk, including from the Lock Screen. Replies and screen previews come from your Mac. The pairing key stays in Keychain until removal. Remove this phone on the Mac too if offline. Mac history and provider records are separate. Manage them on the Mac and with those services. Close private windows first. Reopen Jarvis if a long reply pauses in the background.": {"localizations": {"zh-Hans": {"stringUnit": {"state": "translated", "value": "摄像头仅在本机扫描配对码。启动对话时麦克风才会录音，包括在锁屏上启动时。回复和屏幕预览来自 Mac。密钥保存在钥匙串中，直到移除连接。如果离线，请同时在 Mac 上移除此手机。Mac 和服务商分别管理历史记录，请在各处管理或删除。请先关闭隐私窗口。如果后台回复暂停，请重新打开 Jarvis。"}}}},
+    "%@" : {
+      "shouldTranslate" : false
+    },
+    "About" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关于"
+          }
+        }
+      }
+    },
+    "Add the Talk control to Control Center or your Lock Screen, or choose it for the Action button. Two soft notes mean it’s listening. It also works while your iPhone is locked, so anyone who holds it can use it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把“说话”控件加到控制中心或锁定屏幕，或者设为操作按钮的功能。听到两声轻柔的提示音就可以说话。iPhone 锁定时也能用，所以拿到手机的人都能使用。"
+          }
+        }
+      }
+    },
+    "Allow the camera in Settings, or paste the link from your Mac’s code." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在“设置”里允许使用相机，或者粘贴配对码里的链接。"
+          }
+        }
+      }
+    },
+    "Answer" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回答"
+          }
+        }
+      }
+    },
+    "Answer yes or no first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先回答“可以”或“取消”。"
+          }
+        }
+      }
+    },
+    "Aurafall isn’t open on your Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 上没有打开 Aurafall"
+          }
+        }
+      }
+    },
+    "Aurafall isn’t open on your Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 上没有打开 Aurafall。"
+          }
+        }
+      }
+    },
+    "Cancel" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取消"
+          }
+        }
+      }
+    },
+    "Chinese" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中文"
+          }
+        }
+      }
+    },
+    "Choose the language you speak in the More menu. It stays that way until you change it. On your Mac, switch on Understand Chinese in Aurafall’s settings first." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“更多”菜单里选择你说的语言，选好后一直有效。说中文前，请先在 Mac 上的 Aurafall 设置里打开“Understand Chinese”。"
+          }
+        }
+      }
+    },
+    "Close" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭"
+          }
+        }
+      }
+    },
+    "Connect" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接"
+          }
+        }
+      }
+    },
+    "Connect to Your Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接你的 Mac"
+          }
+        }
+      }
+    },
+    "Connect to Your Mac?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接你的 Mac？"
+          }
+        }
+      }
+    },
+    "Connected" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已连接"
+          }
+        }
+      }
+    },
+    "Couldn’t Connect" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法连接"
+          }
+        }
+      }
+    },
+    "Done" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成"
+          }
+        }
+      }
+    },
+    "English" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "英文"
+          }
+        }
+      }
+    },
+    "English or Chinese" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中文或英文"
+          }
+        }
+      }
+    },
+    "Finish Talking" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "说完了"
+          }
+        }
+      }
+    },
+    "Getting the picture" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在获取画面"
+          }
+        }
+      }
+    },
+    "Has a question for you" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有问题要问你"
+          }
+        }
+      }
+    },
+    "Help" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帮助"
+          }
+        }
+      }
+    },
+    "Hold the button while you talk and let go to send. Or tap it and just talk: it sends when you pause, or when you tap again." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住按钮说话，松开就发送。也可以点一下直接说：停顿时或再点一下就会发送。"
+          }
+        }
+      }
+    },
+    "Hold the button while you talk, or tap it and just talk." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住按钮说话，或者点一下再说。"
+          }
+        }
+      }
+    },
+    "I didn’t catch that." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我没听清。"
+          }
+        }
+      }
+    },
+    "I didn’t hear anything." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我没有听到声音。"
+          }
+        }
+      }
+    },
+    "If It Can’t Find Your Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到 Mac 时"
+          }
+        }
+      }
+    },
+    "In Aurafall, open Settings › Phone, switch it on and click “Show a code”." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Aurafall 里打开 Settings › Phone，打开开关，然后点“Show a code”。"
+          }
+        }
+      }
+    },
+    "Jarvis is based on Aurafall by Eunchan (Daniel) Hwang, which is open source under the MIT license." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jarvis 基于 Eunchan (Daniel) Hwang 的 Aurafall 制作。Aurafall 是开源软件，使用 MIT 许可证。"
+          }
+        }
+      }
+    },
+    "License" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "许可证"
+          }
+        }
+      }
+    },
+    "Listening" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在听"
+          }
+        }
+      }
+    },
+    "Listens, sends what you say to your Mac, and reads out the reply. Press again when you’re done talking." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "听你说话，发送给 Mac，并读出回复。说完后再按一次。"
+          }
+        }
+      }
+    },
+    "Look Again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "继续看"
+          }
+        }
+      }
+    },
+    "Looking for your Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在寻找你的 Mac"
+          }
+        }
+      }
+    },
+    "More" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更多"
+          }
+        }
+      }
+    },
+    "Needs your yes or no" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要你确认"
+          }
+        }
+      }
+    },
+    "No" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不"
+          }
+        }
+      }
+    },
+    "No Camera" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法使用相机"
+          }
+        }
+      }
+    },
+    "No connection. Trying again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有连接，正在重试"
+          }
+        }
+      }
+    },
+    "Not Connected" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未连接"
+          }
+        }
+      }
+    },
+    "Open Settings" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开“设置”"
+          }
+        }
+      }
+    },
+    "Open the app to see the reply" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 App 查看回复"
+          }
+        }
+      }
+    },
+    "Pause when you’re done" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "说完后停顿一下"
+          }
+        }
+      }
+    },
+    "Paused, as nobody touched this for 10 minutes." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "10 分钟没有操作，已暂停。"
+          }
+        }
+      }
+    },
+    "Play Again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重播"
+          }
+        }
+      }
+    },
+    "Point your iPhone at the code on your Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 iPhone 对准 Mac 上的配对码。"
+          }
+        }
+      }
+    },
+    "Ready" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "准备好了"
+          }
+        }
+      }
+    },
+    "Remove" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除"
+          }
+        }
+      }
+    },
+    "Remove %@?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除 %@？"
+          }
+        }
+      }
+    },
+    "Remove This Mac…" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除这台 Mac…"
+          }
+        }
+      }
+    },
+    "Removed here, but your Mac didn’t answer. Remove this iPhone in Aurafall’s settings there too." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已在 iPhone 上移除，但 Mac 没有回应。请在 Mac 的 Aurafall 设置里也移除这部 iPhone。"
+          }
+        }
+      }
+    },
+    "Scan Code" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "扫描配对码"
+          }
+        }
+      }
+    },
+    "Scan It Here" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在这里扫描"
+          }
+        }
+      }
+    },
+    "See Your Mac’s Screen" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "看 Mac 的屏幕"
+          }
+        }
+      }
+    },
+    "Send" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送"
+          }
+        }
+      }
+    },
+    "Send Again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新发送"
+          }
+        }
+      }
+    },
+    "Sending" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在发送"
+          }
+        }
+      }
+    },
+    "Show a Code on Your Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Mac 上显示配对码"
+          }
+        }
+      }
+    },
+    "Something else is using the sound right now." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他应用正在使用声音。"
+          }
+        }
+      }
+    },
+    "Something went wrong" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "出错了"
+          }
+        }
+      }
+    },
+    "Speaking" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在朗读"
+          }
+        }
+      }
+    },
+    "Spoken Language" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你说的语言"
+          }
+        }
+      }
+    },
+    "Stop" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止"
+          }
+        }
+      }
+    },
+    "Stop Everything" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部停止"
+          }
+        }
+      }
+    },
+    "Stop Your Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止 Mac"
+          }
+        }
+      }
+    },
+    "Stop didn’t reach your Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止指令没有送到 Mac。"
+          }
+        }
+      }
+    },
+    "Stopped." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已停止。"
+          }
+        }
+      }
+    },
+    "Tailscale has to be on, here and on the Mac. The Mac has to be awake, with Aurafall open." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone 和 Mac 上的 Tailscale 都要打开。Mac 不能睡眠，并且要开着 Aurafall。"
+          }
+        }
+      }
+    },
+    "Talk" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "说话"
+          }
+        }
+      }
+    },
+    "Talk to Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对 Mac 说话"
+          }
+        }
+      }
+    },
+    "Talk to Your Mac" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对 Mac 说话"
+          }
+        }
+      }
+    },
+    "Talking" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "说话"
+          }
+        }
+      }
+    },
+    "Tell your Mac what to do" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "告诉 Mac 要做什么"
+          }
+        }
+      }
+    },
+    "Tell your Mac what to do, and hear the reply." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "告诉 Mac 要做什么，并听到回复。"
+          }
+        }
+      }
+    },
+    "That didn’t reach your Mac." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有送到 Mac。"
+          }
+        }
+      }
+    },
+    "That didn’t sound like you, so I left it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "听起来不像你的声音，所以没有执行。"
+          }
+        }
+      }
+    },
+    "That was no longer waiting for an answer." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这件事已经不需要回答了。"
+          }
+        }
+      }
+    },
+    "That was too long ago to send again. Please ask once more." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "时间太久，不能再发送了。请重新说一次。"
+          }
+        }
+      }
+    },
+    "The code works once, for 5 minutes." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配对码只能用一次，5 分钟内有效。"
+          }
+        }
+      }
+    },
+    "The right one ends in #pair= and a code." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正确的链接以 #pair= 和配对码结尾。"
+          }
+        }
+      }
+    },
+    "The screen of %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的屏幕"
+          }
+        }
+      }
+    },
+    "This Isn’t a Link from Aurafall" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这不是 Aurafall 的链接"
+          }
+        }
+      }
+    },
+    "This connects to %@ instead of %@. Only go on if you made this code yourself just now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This connects to %1$@ instead of %2$@. Only go on if you made this code yourself just now."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将连接到 %1$@，不再连接 %2$@。只有配对码是你自己刚刚生成的，才继续。"
+          }
+        }
+      }
+    },
+    "This connects to %@. Only go on if you made this code yourself just now." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将连接到 %@。只有配对码是你自己刚刚生成的，才继续。"
+          }
+        }
+      }
+    },
+    "This iPhone can’t talk to it anymore until you scan a new code." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除后，要扫描新的配对码才能再次使用这台 Mac。"
+          }
+        }
+      }
+    },
+    "This iPhone couldn’t store the connection safely. Restart it, then use a new code." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这部 iPhone 无法安全地保存连接。请重启手机，然后使用新的配对码。"
+          }
+        }
+      }
+    },
+    "This iPhone was removed on your Mac. Connect it again to use it." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这部 iPhone 已在 Mac 上被移除。要继续使用，请重新连接。"
+          }
+        }
+      }
+    },
+    "This isn’t a code from Aurafall." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这不是 Aurafall 的配对码。"
+          }
+        }
+      }
+    },
+    "To talk to your Mac, allow the microphone in Settings." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要对 Mac 说话，请先在“设置”里允许使用麦克风。"
+          }
+        }
+      }
+    },
+    "Turn On Tailscale" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 Tailscale"
+          }
+        }
+      }
+    },
+    "Type" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打字"
+          }
+        }
+      }
+    },
+    "Use the same account on this iPhone and on your Mac. [Get Tailscale](https://apps.apple.com/app/tailscale/id1470499037)" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone 和 Mac 要登录同一个账号。[获取 Tailscale](https://apps.apple.com/app/tailscale/id1470499037)"
+          }
+        }
+      }
+    },
+    "What should your Mac do?" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "想让 Mac 做什么？"
+          }
+        }
+      }
+    },
+    "Without Opening the App" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不打开 App 也能用"
+          }
+        }
+      }
+    },
+    "Working" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在处理"
+          }
+        }
+      }
+    },
+    "Yes" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "是"
+          }
+        }
+      }
+    },
+    "You said: %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你说：%@"
+          }
+        }
+      }
+    },
+    "Your Mac didn’t answer. Check that Tailscale is on, here and on the Mac, and that Aurafall is open." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 没有回应。请检查 iPhone 和 Mac 上的 Tailscale 都已打开，并且 Mac 上开着 Aurafall。"
+          }
+        }
+      }
+    },
+    "Your Mac isn’t ready yet. Trying again" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 还没准备好，正在重试"
+          }
+        }
+      }
+    },
+    "Your answer didn’t reach your Mac, so it counts as no." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的回答没有送到 Mac，所以按“不”处理。"
+          }
+        }
+      }
+    },
+    "“%@”" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

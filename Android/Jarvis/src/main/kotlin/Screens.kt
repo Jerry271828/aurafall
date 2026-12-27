@@ -91,7 +91,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun Aurafall(
-    ui: Ui, phone: Phone, link: String, onLink: (String) -> Unit, onPaired: () -> Unit, onTalk: () -> Unit, onTurnOff: () -> Unit,
+    ui: Ui, phone: Phone, link: String, onLink: (String) -> Unit, onPaired: () -> Unit, onTalk: () -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit,
 ) {
     var showsHelp by rememberSaveable { mutableStateOf(false) }
     var isWatching by rememberSaveable { mutableStateOf(false) }
@@ -112,7 +112,7 @@ fun Aurafall(
                 when {
                     showsHelp -> Help { showsHelp = false }
                     ui.macName == null || link.isNotEmpty() -> Pair(ui, phone, link, onLink, onPaired) { showsHelp = true }
-                    else -> Talk(ui, phone, onTalk, onHelp = { showsHelp = true }, onTurnOff, onWatch = { isWatching = true })
+                    else -> Talk(ui, phone, onTalk, onHelp = { showsHelp = true }, onHeadset, onTurnOff, onWatch = { isWatching = true })
                 }
             }
         }
@@ -123,10 +123,10 @@ fun Aurafall(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onHelp: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) = BoxWithConstraints {
+private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onHelp: () -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) = BoxWithConstraints {
     val isLow = maxHeight < 480.dp
     Column(Modifier.fillMaxSize()) {
-        Header(ui, phone, onHelp, onTurnOff, onWatch)
+        Header(ui, phone, onHelp, onHeadset, onTurnOff, onWatch)
         Conversation(ui, phone, Modifier.weight(1f))
         Text(LocalResources.current.let { texts -> ui.status { texts.getString(it, BuildConfig.NAME) } }, Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { if (!ui.isListening) liveRegion = LiveRegionMode.Polite },   // or TalkBack talks into the recording
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 2)
@@ -174,8 +174,9 @@ private fun StopButton(ui: Ui, onStop: () -> Unit) = Box(Modifier.size(56.dp)) {
 }
 
 @Composable
-private fun Header(ui: Ui, phone: Phone, onHelp: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) {
+private fun Header(ui: Ui, phone: Phone, onHelp: () -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) {
     var showsMenu by remember { mutableStateOf(false) }
+    var asksHeadset by remember { mutableStateOf(false) }
     var asksToRemove by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(36.dp))
@@ -192,11 +193,17 @@ private fun Header(ui: Ui, phone: Phone, onHelp: () -> Unit, onTurnOff: () -> Un
             IconButton({ showsMenu = true }) { Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more)) }
             DropdownMenu(showsMenu, { showsMenu = false }) {
                 DropdownMenuItem({ Text(stringResource(R.string.help)) }, { showsMenu = false; onHelp() })
+                if (!phone.headsetSession) DropdownMenuItem({ Text(stringResource(R.string.headset)) }, { showsMenu = false; asksHeadset = true })
                 DropdownMenuItem({ Text(stringResource(R.string.turn_off)) }, { showsMenu = false; onTurnOff() })
                 DropdownMenuItem({ Text(stringResource(R.string.remove_mac)) }, { showsMenu = false; asksToRemove = true })
             }
         }
     }
+    if (asksHeadset) AlertDialog(
+        onDismissRequest = { asksHeadset = false },
+        text = { Text(stringResource(R.string.headset_notice)) },
+        confirmButton = { TextButton({ asksHeadset = false; onHeadset() }) { Text(stringResource(R.string.headset)) } },
+        dismissButton = { TextButton({ asksHeadset = false }) { Text(stringResource(android.R.string.cancel)) } })
     if (asksToRemove) AlertDialog(
         onDismissRequest = { asksToRemove = false },
         title = { Text(stringResource(R.string.remove_title, ui.macName.orEmpty())) },
@@ -334,12 +341,15 @@ private fun Pair(ui: Ui, phone: Phone, link: String, onLink: (String) -> Unit, o
     val scope = rememberCoroutineScope()
     var problem by remember { mutableStateOf<String?>(null) }
     var isConnecting by remember { mutableStateOf(false) }
+    var practicing by remember { mutableStateOf(false) }
+    if (practicing) Practice { practicing = false }
     val found = PairingLink.find(link)
     val clipboard = LocalContext.current.getSystemService(android.content.ClipboardManager::class.java)
     BackHandler(link.isNotEmpty() && ui.macName != null) { onLink("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 32.dp), Arrangement.spacedBy(20.dp)) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(88.dp))
         Text(stringResource(R.string.pair_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+        if (ui.macName == null) TextButton({ practicing = true }) { Text(stringResource(R.string.practice_title)) }
         ui.notice?.let { Notice(it, null) }
         listOf(
             stringResource(R.string.pair_step_1),
@@ -365,6 +375,7 @@ private fun Pair(ui: Ui, phone: Phone, link: String, onLink: (String) -> Unit, o
                 }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             },
         )
+        Text(stringResource(R.string.disclosure))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             FilledTonalButton({ clipboard.primaryClip?.getItemAt(0)?.text?.let { onLink(it.toString().trim()); problem = null } },
                 Modifier.weight(1f).heightIn(min = 56.dp)) { Text(stringResource(R.string.paste), style = MaterialTheme.typography.titleMedium) }
@@ -376,9 +387,32 @@ private fun Pair(ui: Ui, phone: Phone, link: String, onLink: (String) -> Unit, o
                     if (problem == null) onPaired()
                 }
             }, Modifier.weight(1f).heightIn(min = 56.dp), enabled = found != null && !isConnecting) {
-                Text(stringResource(if (isConnecting) R.string.connecting else R.string.connect), style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(if (isConnecting) R.string.connecting else R.string.agree_connect), style = MaterialTheme.typography.titleMedium)
             }
         }
         TextButton(onHelp) { Text(stringResource(R.string.help)) }
     }
+}
+
+/** Runs the normal confirmation parser locally, without a Mac or a permission request. */
+@Composable
+private fun Practice(close: () -> Unit) {
+    var words by remember { mutableStateOf("") }
+    var checked by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.practice_offline)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.practice_intro))
+                Text(stringResource(R.string.practice_question))
+                OutlinedTextField(words, { words = it; checked = false },
+                    label = { Text(stringResource(R.string.practice_hint)) }, singleLine = true)
+                if (checked) Text(stringResource(when (yesOrNo(words)) {
+                    true -> R.string.practice_yes
+                    false -> R.string.practice_no
+                    null -> R.string.practice_unknown
+                }), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+        },
+        confirmButton = { TextButton({ checked = true }, enabled = words.isNotEmpty()) { Text(stringResource(R.string.practice_check)) } },
+        dismissButton = { TextButton(close) { Text(stringResource(R.string.back)) } })
 }

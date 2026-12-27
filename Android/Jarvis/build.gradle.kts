@@ -26,8 +26,8 @@ android {
         manifestPlaceholders["scheme"] = linkScheme
         minSdk = 29
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
     }
     buildFeatures {
         compose = true
@@ -43,9 +43,23 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            signingConfig = signingConfigs.getByName("debug")   // for your own phone; a store would need a real key
+            // Unsigned unless the publisher provides the upload key outside the checkout.
+            if (System.getenv("JARVIS_UPLOAD_STORE") != null) {
+                signingConfig = signingConfigs.create("upload") {
+                    storeFile = file(requireNotNull(System.getenv("JARVIS_UPLOAD_STORE")))
+                    storePassword = requireNotNull(System.getenv("JARVIS_STORE_PASSWORD"))
+                    keyAlias = requireNotNull(System.getenv("JARVIS_UPLOAD_ALIAS"))
+                    keyPassword = requireNotNull(System.getenv("JARVIS_KEY_PASSWORD"))
+                }
+            }
+        }
+        create("personal") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
         }
     }
+    sourceSets.getByName("personal").setRoot("src/release")
     packaging { resources.excludes += "/META-INF/**" }
 }
 

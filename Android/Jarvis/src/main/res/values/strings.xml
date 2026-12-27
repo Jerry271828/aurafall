@@ -118,4 +118,19 @@
     <string name="steps_oppo">Battery usage: allow background activity and auto launch.</string>
     <string name="steps_vivo">Battery: allow high background power use. Then switch on Autostart.</string>
     <string name="steps_huawei">App launch: turn off “Manage automatically” and switch on all three options.</string>
+    <string name="agree_connect">Agree and connect</string>
+    <string name="disclosure">Jarvis sends your device name, voice and typed requests to your Mac over Tailscale. The Mac app may share transcripts, text, screenshots and files with the AI service selected on your Mac (Anthropic, DeepSeek, Kimi or a custom service) and, if enabled, OpenAI to perform tasks. Pair only your own Mac. Remove it to stop sharing.</string>
+    <string name="privacy">Privacy Policy</string>
+    <string name="retention">Replies and screen previews come from your Mac. Android speech services may read replies. The pairing token stays encrypted on this phone until removal. If offline, remove this phone on your Mac too. Manage history separately on your Mac and with your AI providers. Close private windows first.</string>
+    <string name="headset">Enable headset session</string>
+    <string name="headset_notice">Jarvis stays connected while locked. Anyone with the headset or notification can start recording and send voice commands to your Mac. Replies can play aloud. Choose Turn off in the notification or menu to end the session.</string>
+    <string name="practice_title">Practice confirmations</string>
+    <string name="practice_offline">Offline practice</string>
+    <string name="practice_intro">Try a reply to a sample request. Nothing is sent or executed.</string>
+    <string name="practice_question">Send “I’m running late” to Sam?</string>
+    <string name="practice_hint">Try yes, no or maybe</string>
+    <string name="practice_check">Check reply</string>
+    <string name="practice_yes">Approved in practice. No message sent.</string>
+    <string name="practice_no">Declined. No message sent.</string>
+    <string name="practice_unknown">Unclear. Try a clear yes or no.</string>
 </resources>

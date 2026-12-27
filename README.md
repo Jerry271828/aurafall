@@ -20,6 +20,8 @@
 
 **Built with** Swift · SwiftUI · Claude Code · FluidAudio (Kokoro, Cohere Transcribe) · Kotlin (Android app)
 
+[iOS companion](iOS/README.md) · [Android companion](Android/Jarvis/README.md) · [Mobile release checks](docs/mobile-release.md) · [Performance tests](docs/skydive-comparison.md) · [OSWorld setup](docs/osworld.md)
+
 ## Install
 
 You need a Mac with Apple silicon, macOS 26, [Xcode 26](https://apps.apple.com/app/xcode/id497799835) and [Claude Code](https://claude.com/claude-code).

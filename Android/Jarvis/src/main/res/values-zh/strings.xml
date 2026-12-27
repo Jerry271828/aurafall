@@ -111,4 +111,19 @@
     <string name="steps_oppo">耗电管理：允许后台运行和自动启动。</string>
     <string name="steps_vivo">电池：允许后台高耗电。然后打开“自启动”。</string>
     <string name="steps_huawei">应用启动管理：关闭“自动管理”，然后打开全部三个选项。</string>
+    <string name="agree_connect">同意并连接</string>
+    <string name="disclosure">Jarvis 通过 Tailscale 向你的 Mac 发送设备名称、语音和文字请求。为了执行任务，Mac 应用可能向 Mac 上选择的 AI 服务（Anthropic、DeepSeek、Kimi 或自定义服务）及启用后的 OpenAI 发送转录、文字、屏幕截图和文件。请仅连接自己的 Mac。移除连接即可停止共享。</string>
+    <string name="privacy">隐私政策</string>
+    <string name="retention">回复和屏幕预览来自 Mac。Android 语音服务可朗读回复。配对令牌在手机上加密保存，直到移除连接。离线时请同时在 Mac 上移除此手机。请在 Mac 和 AI 服务商处分别管理历史记录。请先关闭隐私窗口。</string>
+    <string name="headset">启用耳机会话</string>
+    <string name="headset_notice">锁屏时 Jarvis 仍保持连接。任何人都能通过耳机或通知启动录音，向 Mac 发送语音指令。回复可能外放。请在通知或菜单中选择关闭以结束会话。</string>
+    <string name="practice_title">练习确认</string>
+    <string name="practice_offline">离线练习</string>
+    <string name="practice_intro">尝试回复示例请求。不会发送或执行任何操作。</string>
+    <string name="practice_question">向 Sam 发送“我会迟到”吗？</string>
+    <string name="practice_hint">试试是、不或也许</string>
+    <string name="practice_check">检查回复</string>
+    <string name="practice_yes">练习中已批准。没有发送信息。</string>
+    <string name="practice_no">已拒绝。没有发送信息。</string>
+    <string name="practice_unknown">不明确。请明确回答是或否。</string>
 </resources>

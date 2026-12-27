@@ -28,7 +28,8 @@ enum PasswordApps {
 }
 
 struct Screenshot {
-    let jpegBase64: String
+    let jpeg: Data
+    var jpegBase64: String { jpeg.base64EncodedString() }
     let hidPasswords: Bool
     let mapping: ScreenMapping
 }
@@ -41,9 +42,32 @@ final class ScreenCapture {
     /// Mapping of the most recent capture; tool coordinates are interpreted against it.
     private(set) var mapping: ScreenMapping?
 
+    private var live: LiveFrames?
+    private var encoded: (revision: UInt64, quality: Double, jpeg: Data)?
+    private var after = 0.0
+    private var epoch = 0
+    private var expiry: Task<Void, Never>?
+    private var mappedDisplay: CGDirectDisplayID?
+    var streaming = false {
+        didSet { if !streaming { stopStream() } }
+    }
+    func actionFinished() { after = LiveFrames.now }
+    func stopStream() {
+        expiry?.cancel()
+        expiry = nil
+        epoch &+= 1
+        live?.stop()
+        live = nil
+        encoded = nil
+    }
+
     /// A picture for the phone is sharper, and must not change what Claude's coordinates mean.
-    func capture(forPhone: Bool = false, quality: Double = 0.7) async throws -> Screenshot {
+    func capture(forPhone: Bool = false, quality: Double = 0.7, updateMapping: Bool = true) async throws -> Screenshot {
+        let end = Performance.span("Capture")
+        defer { end() }
+        let started = epoch
         guard CGPreflightScreenCaptureAccess() else {
+            stopStream()
             throw ToolError.permission("Screen Recording permission is not granted. Ask the user to enable it in System Settings › Privacy & Security › Screen Recording.")
         }
         let content = try await shareableContent()
@@ -63,35 +87,76 @@ final class ScreenCapture {
         config.width = Int(bounds.width * scale)
         config.height = Int(bounds.height * scale)
         config.showsCursor = true
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        let rep = NSBitmapImageRep(cgImage: image)
-        guard let data = rep.representation(using: .jpeg, properties: [.compressionFactor: quality]) else {
-            throw ToolError.failed("Could not encode screenshot")
+        let excluded = Set(passwords.map(\.processID))
+        func protectedPIDs() -> Set<pid_t> {
+            Set(NSWorkspace.shared.runningApplications.filter { PasswordApps.matches($0.bundleIdentifier) }.map(\.processIdentifier))
         }
-        let map = ScreenMapping(displayBounds: bounds, imageSize: CGSize(width: image.width, height: image.height))
-        if !forPhone { mapping = map }
-        return Screenshot(jpegBase64: data.base64EncodedString(), hidPasswords: hidPasswords, mapping: map)
+        guard protectedPIDs().isSubset(of: excluded) else {
+            cachedContent = nil
+            stopStream()
+            throw ToolError.failed("Protected apps changed. Take a new screenshot.")
+        }
+        let key = LiveFrames.Key(display: display.displayID, bounds: bounds, width: config.width, height: config.height, apps: Set(content.applications.map(\.processID)))
+        var bytes: Data?
+        if !forPhone, streaming, started == epoch, AppSettings.shared.liveFrames, excluded.isEmpty {
+            if live?.key != key {
+                stopStream()
+                // Only applications present at filter creation may ever enter the stream.
+                let allowed = content.applications.filter { $0.processID != ProcessInfo.processInfo.processIdentifier && !PasswordApps.matches($0.bundleIdentifier) }
+                live = try? LiveFrames(key: key, filter: SCContentFilter(display: display, including: allowed, exceptingWindows: []))
+            }
+            expiry?.cancel()
+            expiry = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                self?.stopStream()
+            }
+            if let source = live, let frame = source.latest(after: after) {
+                if let encoded, encoded.revision == frame.revision, encoded.quality == quality { bytes = encoded.jpeg }
+                else {
+                    bytes = try? await Task.detached(priority: .userInitiated) { try ScreenJPEG.encode(frame, quality: quality) }.value
+                    if let bytes, live === source { encoded = (frame.revision, quality, bytes) }
+                }
+                if live !== source || frame.at < after { bytes = nil }
+                else if bytes != nil { Performance.trace.emitEvent("LiveFrame") }
+            }
+        } else if !excluded.isEmpty || !AppSettings.shared.liveFrames { stopStream() }
+        if bytes == nil {
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            bytes = try await Task.detached(priority: .userInitiated) { try ScreenJPEG.encode(image, quality: quality) }.value
+        }
+        try Task.checkCancellation()
+        guard let bytes, protectedPIDs().isSubset(of: excluded), CGDisplayIsOnline(key.display) != 0, CGDisplayBounds(key.display) == bounds else {
+            stopStream()
+            throw ToolError.failed("The display or protected apps changed. Take a new screenshot.")
+        }
+        let map = ScreenMapping(displayBounds: bounds, imageSize: CGSize(width: key.width, height: key.height))
+        if !forPhone, updateMapping { mapping = map; mappedDisplay = key.display }
+        return Screenshot(jpeg: bytes, hidPasswords: hidPasswords, mapping: map)
     }
 
     // Querying shareable content costs tens of ms per screenshot; displays and our own app rarely change.
-    private var cachedContent: (content: SCShareableContent, at: Date)?
+    private var cachedContent: (content: SCShareableContent, at: Date, running: Set<pid_t>)?
     private static let contentTTL: TimeInterval = 5
 
     private func shareableContent() async throws -> SCShareableContent {
         // A password window that opened since the last look must not slip through the cache.
-        let passwordsRunning = NSWorkspace.shared.runningApplications.contains { PasswordApps.matches($0.bundleIdentifier) }
+        let applications = NSWorkspace.shared.runningApplications
+        let running = Set(applications.filter { $0.activationPolicy == .regular }.map(\.processIdentifier))
+        let passwordsRunning = applications.contains { PasswordApps.matches($0.bundleIdentifier) }
         // Closing the lid can swap one display for another.
-        if !passwordsRunning, let cached = cachedContent, Date().timeIntervalSince(cached.at) < Self.contentTTL,
+        if !passwordsRunning, let cached = cachedContent, cached.running == running, Date().timeIntervalSince(cached.at) < Self.contentTTL,
            cached.content.displays.allSatisfy({ CGDisplayIsOnline($0.displayID) != 0 }) { return cached.content }
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        cachedContent = (content, Date())
+        cachedContent = (content, Date(), running)
         return content
     }
 
     /// Converts model coordinates to global points, capturing first if we have no mapping yet.
     func point(x: Double, y: Double) async throws -> CGPoint {
         if mapping == nil { _ = try await capture() }
-        guard let mapping else { throw ToolError.failed("No screen mapping") }
+        guard let mapping, let mappedDisplay, CGDisplayIsOnline(mappedDisplay) != 0, CGDisplayBounds(mappedDisplay) == mapping.displayBounds else {
+            throw ToolError.failed("Display changed. Take a fresh screenshot before acting.")
+        }
         return mapping.toScreen(x: x, y: y)
     }
 }

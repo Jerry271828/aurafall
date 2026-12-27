@@ -5,6 +5,8 @@ import SwiftUI
 struct PhoneSettings: View {
     @EnvironmentObject var settings: AppSettings
     @ObservedObject private var link = PhoneLink.shared
+    @ObservedObject private var session = Session.shared
+    @State private var handoff: String?
     @State private var leaving: PairedPhone?
     private static let recheck: Duration = .seconds(4)
 
@@ -24,7 +26,10 @@ struct PhoneSettings: View {
                 ChineseSettings()
             }
             if !link.phones.all.isEmpty {
-                Section("Paired phones") { ForEach(link.phones.all) { row($0) } }
+                Section("Paired phones") {
+                    ForEach(link.phones.all) { row($0) }
+                    if let handoff { Text(handoff).font(.caption).foregroundStyle(.secondary) }
+                }.onChange(of: session.reply) { _, _ in handoff = nil }
             }
         }
         .formStyle(.grouped)
@@ -49,6 +54,12 @@ struct PhoneSettings: View {
                 Text("Last used \(phone.lastUsed.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            if link.connection == .ready, session.phase == .idle, session.reply?.isEmpty == false {
+                Button("Send last reply") {
+                    handoff = link.shareLastReply(with: phone.id) ? "Reply available to " + phone.name : "Couldn’t share. Wait for the current request to finish."
+                }
+                    .accessibilityLabel("Send the last reply to " + phone.name)
+            }
             Button("Remove") { leaving = phone }.accessibilityLabel("Remove \(phone.name)")
         }
     }

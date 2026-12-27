@@ -17,12 +17,12 @@ Everyone works on a branch of their own and adds it to `main` through a pull req
 | 8 | Shows you where on the Mac's screen: arrows, boxes, circles and a note that goes away once read | the Mac app itself | in |
 | 10 | Unlocks the Mac when the owner's voice asks for it, by typing the password on the lock screen | the Mac app itself | in |
 
-Not planned: controlling the phone itself, an iPhone app from the App Store (the web app works there).
+The [iOS companion](../iOS/README.md) is built locally. See the [mobile release checklist](mobile-release.md) for store readiness. Controlling the phone itself is outside the scope of this project.
 
 ## How it fits together
 
 ```
-headphones ⇄ phone (web app or Android app) ⇄ Tailscale ⇄ `tailscale serve` (HTTPS) ⇄ 127.0.0.1:47615 in Aurafall
+headphones ⇄ phone (web, iOS or Android app) ⇄ Tailscale ⇄ `tailscale serve` (HTTPS) ⇄ 127.0.0.1:47615 in Aurafall
 ```
 
 The phone only records and plays. Turning speech into text, checking the voice, Claude and the spoken reply all happen on the Mac.

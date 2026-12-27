@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 /** The headset button after Android closed the app: starts the service again, which Android allows for a button the user pressed. */
 class HeadsetButton : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (!context.phone.headsetSession) return
         val key = key(intent)?.takeIf(::isPress) ?: return
         // "Play" may come from a car that has just connected, so that only wakes the app up.
         val action = if (key.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) TalkService.WAKE else TalkService.TALK
@@ -93,6 +94,10 @@ class TalkService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (phone.ui.value.macName == null || !phone.canRecord || (!phone.visible && !phone.headsetSession)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             STOP -> phone.stop()
             ENGLISH -> phone.choose(Lang.EN)
@@ -117,6 +122,7 @@ class TalkService : Service() {
             val microphone = if (phone.canRecord && Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
             startForeground(ID, notification(shown(phone.ui.value, phone.language.value)), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or microphone)
             phone.connect()
+            phone.headsetSession = true
             isOn = true
         } catch (e: IllegalStateException) { cannotStart(e) } catch (e: SecurityException) { cannotStart(e) }
         return isOn
@@ -128,7 +134,8 @@ class TalkService : Service() {
     }
 
     override fun onDestroy() {
-        phone.disconnect()
+        phone.headsetSession = false
+        if (!phone.visible) phone.disconnect()
         if (Build.VERSION.SDK_INT >= 31) session.setMediaButtonBroadcastReceiver(null)   // turned off means off
         session.release()
         scope.cancel()

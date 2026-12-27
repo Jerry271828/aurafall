@@ -117,16 +117,16 @@ enum AppControl {
             }
         }
         let launched = !before.contains(app.processIdentifier)
-        let ready = await waitUntil(launched ? 2 : 0.6) { isFront(app) && hasWindow(app) }
+        let ready = await Readiness.wait(for: app, seconds: launched ? 2 : 0.6) { isFront(app) && hasWindow(app) }
         if launched, ready { try? await Task.sleep(for: .milliseconds(200)) }   // a brand-new window needs a beat to take keys
     }
 
     /// Brings a running app to the front with a window showing, and checks that it worked: macOS can ignore a plain activate().
     static func bringForward(_ app: NSRunningApplication) async -> Bool {
         app.unhide(); app.activate()
-        if await waitUntil(0.4, { isFront(app) && hasWindow(app) }) { return true }
+        if await Readiness.wait(for: app, seconds: 0.4, until: { isFront(app) && hasWindow(app) }) { return true }
         AXUIElementSetAttributeValue(AX.app(app.processIdentifier), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-        if await waitUntil(0.3, { isFront(app) && hasWindow(app) }) { return true }
+        if await Readiness.wait(for: app, seconds: 0.3, until: { isFront(app) && hasWindow(app) }) { return true }
         // Like clicking its Dock icon, which also reopens a closed window. Skipped when two copies run: it could pick the other one.
         if instances(app).count == 1, let url = app.bundleURL {
             let config = NSWorkspace.OpenConfiguration()
@@ -165,10 +165,16 @@ enum AppControl {
     private static let appFolders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities",
                                      "/System/Library/CoreServices", NSHomeDirectory() + "/Applications"]
 
+    private static var diskNames: (until: ContinuousClock.Instant, names: [String])?
+
     /// The installed or running app a person clearly means by this name, or nil.
     static func installedName(_ name: String) -> String? {
+        if let cached = diskNames, cached.until > .now {
+            return bestName(name, among: regularApps().compactMap(\.localizedName) + cached.names)
+        }
         let onDisk = appFolders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0)) ?? [] }
             .filter { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) }
+        diskNames = (.now + .seconds(5), onDisk)
         return bestName(name, among: regularApps().compactMap(\.localizedName) + onDisk)
     }
 

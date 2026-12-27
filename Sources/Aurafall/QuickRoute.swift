@@ -23,25 +23,85 @@ enum QuickRoute: Equatable {
         "google docs": "https://docs.google.com", "google drive": "https://drive.google.com", "google calendar": "https://calendar.google.com",
     ]
 
+    // Exact, context-free phrases only. Never cache a plan or an app lookup.
+    private static let direct: [String: QuickRoute] = {
+        var commands: [String: QuickRoute] = [
+            "scroll down": .scroll(ComputerControl.pageScroll), "scroll up": .scroll(-ComputerControl.pageScroll),
+            "zoom in": .press("cmd+=", done: "Zoomed in."), "zoom out": .press("cmd+-", done: "Zoomed out."),
+            "undo": .press("cmd+z", done: "Undid that."), "redo": .press("cmd+shift+z", done: "Redid that."),
+            "click": .clickHere(.left, count: 1), "double click": .clickHere(.left, count: 2),
+            "right click": .clickHere(.right, count: 1),
+            "select all": .press("cmd+a", done: "Selected all."),
+            "copy selection": .press("cmd+c", done: "Copied selection."),
+            "copy the selection": .press("cmd+c", done: "Copied selection.")
+        ]
+        for (number, word) in [(2, "two"), (3, "three"), (4, "four"), (5, "five")] {
+            for n in [String(number), word] {
+                commands["scroll down \(n) pages"] = .scroll(number * ComputerControl.pageScroll)
+                commands["scroll up \(n) pages"] = .scroll(-number * ComputerControl.pageScroll)
+            }
+        }
+        return commands
+    }()
+    private static let browserCommands: [String: QuickRoute] = [
+        "next tab": .press("ctrl+tab", done: "Next tab."),
+        "previous tab": .press("ctrl+shift+tab", done: "Previous tab."),
+        "new tab": .press("cmd+t", done: "New tab."),
+        "go back": .press("cmd+[", done: "Went back."),
+        "go forward": .press("cmd+]", done: "Went forward."),
+        "reload": .press("cmd+r", done: "Reloaded."),
+        "find on this page": .press("cmd+f", done: "Opened find."),
+        "focus address bar": .press("cmd+l", done: "Focused address bar."),
+        "focus the address bar": .press("cmd+l", done: "Focused address bar."),
+        "reopen closed tab": .press("cmd+shift+t", done: "Reopened tab."),
+        "reopen the last closed tab": .press("cmd+shift+t", done: "Reopened tab."),
+        "find next": .press("cmd+g", done: "Next match."),
+        "find previous": .press("cmd+shift+g", done: "Previous match."),
+        "reset zoom": .press("cmd+0", done: "Reset zoom."),
+        "open a new window": .press("cmd+n", done: "New window.")
+    ]
+
+    private static func exact(_ text: String, browser: Bool) -> QuickRoute? {
+        guard text.utf8.prefix(33).count <= 32 else { return nil }
+        let key = text.lowercased()
+        return direct[key] ?? (browser ? browserCommands[key] : nil)
+    }
+
     /// `appNamed` returns the installed app's name for an exact, case-insensitive match.
     static func parse(_ text: String, inBrowser: Bool = false, lastScroll: Int? = nil, appNamed: (String) -> String?) -> QuickRoute? {
         let whole = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let route = exact(whole, browser: inBrowser) { return route }
         if let task = capture(#"^(?:(?:please|hey|ok)\s+)?(?:ask|tell|have|get|use)\s+"# + sentientName + #"\s+(?:to\s+)?(\S.*)$"#, whole)
             ?? capture("^" + sentientName + #"\s*[,:]\s*(\S.*)$"#, whole) { return .askSentient(task) }
         let s = core(whole)
+        if s != whole, let route = exact(s, browser: inBrowser) { return route }
         return away(s) ?? move(s, inBrowser: inBrowser, appNamed: appNamed) ?? input(s, lastScroll: lastScroll) ?? open(s, appNamed: appNamed)
     }
 
     /// The request without the "hey, can you" and "please" around it.
     static func core(_ text: String) -> String {
-        text.replacingOccurrences(of: lead, with: "", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: trail, with: "", options: [.regularExpression, .caseInsensitive])
+        removing(trail, from: removing(lead, from: text))
+    }
+
+    private static func removing(_ pattern: String, from s: String) -> String {
+        expression(pattern)?.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "") ?? s
     }
 
     private static let joints = #"\s*[,.;]?\s+(?:(?:and\s+then|and\s+after\s+that|after\s+that|then|and)[\s,]+)|\s*[,;]\s+"#
     private static func parts(_ text: String) -> [String] {
-        text.replacingOccurrences(of: lead, with: "", options: [.regularExpression, .caseInsensitive]).replacingOccurrences(of: joints, with: "\u{1}", options: [.regularExpression, .caseInsensitive])
-            .split(separator: "\u{1}").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        // Skip quoted spans so a literal "and", comma or semicolon cannot start an action.
+        let s = removing(lead, from: text)
+        guard let re = expression(#""[^"]*"|“[^”]*”|("# + joints + ")") else { return [] }
+        var parts = [String](), start = s.startIndex
+        for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)) where m.range(at: 1).location != NSNotFound {
+            guard let range = Range(m.range, in: s) else { return [] }
+            let part = s[start..<range.lowerBound].trimmingCharacters(in: .whitespaces)
+            guard !part.isEmpty else { return [] }
+            parts.append(part)
+            start = range.upperBound
+        }
+        let last = s[start...].trimmingCharacters(in: .whitespaces)
+        return last.isEmpty ? [] : parts + [last]
     }
 
     /// Everything asked for, in order, if each part is simple enough; else nil and Claude does all of it.
@@ -98,7 +158,7 @@ enum QuickRoute: Equatable {
         if let kind = capture(#"^((?:(?:double|right|left)[\s-]+)?click)(?:\s+(?:here|there|it|that|this))?$"#, s)?.lowercased() {
             return .clickHere(kind.hasPrefix("right") ? .right : .left, count: kind.hasPrefix("double") ? 2 : 1)
         }
-        if let quoted = capture(#"^type\s+["“](.+)["”]$"#, s) { return .type(quoted) }
+        if let quoted = capture(#"^type\s+"([^"]+)"$"#, s) ?? capture(#"^type\s+“([^”]+)”$"#, s) { return .type(quoted) }
         // "type a reply to Anna" or "type hello in the search box" need Claude to work out what or where.
         if let words = capture(#"^type\s+(.+)$"#, s), !matches(#"^(?:an?|the|my|some|this|that|out|up)\b|\b(?:and|then|in|into|on|to|with|for|from|at|about|after|before)\b|[,;:\n"“”]"#, words) {
             return .type(words)
@@ -155,6 +215,8 @@ enum QuickRoute: Equatable {
            !matches(#"\b(?:and|then)\b"#, query) {   // "… and open the first one" is more than a search
             var url = URLComponents(string: "https://www.google.com/search")!
             url.queryItems = [URLQueryItem(name: "q", value: query)]
+            // Form-style query parsers read a raw plus as a space (e.g. C++).
+            url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
             return url.url.map(QuickRoute.openURL)
         }
         guard let raw = capture(#"^(?:open(?:\s+up)?|launch|start|show\s+me|bring\s+up|pull\s+up|take\s+me\s+to|(?:go|switch)(?:\s+back)?(?:\s+over)?\s+to)\s+(?:the\s+)?(.+?)(?:\s+app)?$"#, s) else { return nil }
@@ -172,12 +234,25 @@ enum QuickRoute: Equatable {
     }
 
     private static func matches(_ pattern: String, _ s: String) -> Bool {
-        s.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+        expression(pattern)?.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+    }
+
+    private static let expressions: NSCache<NSString, NSRegularExpression> = {
+        let cache = NSCache<NSString, NSRegularExpression>()
+        cache.countLimit = 128
+        return cache
+    }()
+
+    private static func expression(_ pattern: String) -> NSRegularExpression? {
+        if let hit = expressions.object(forKey: pattern as NSString) { return hit }
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return nil }
+        expressions.setObject(re, forKey: pattern as NSString)
+        return re
     }
 
     /// `orEmpty`: a match whose group is missing counts as "".
     private static func capture(_ pattern: String, _ s: String, orEmpty: Bool = false) -> String? {
-        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]),
+        guard let re = expression(pattern),
               let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) else { return nil }
         return Range(m.range(at: 1), in: s).map { String(s[$0]) } ?? (orEmpty ? "" : nil)
     }
@@ -200,11 +275,16 @@ enum QuickRoute: Equatable {
             return pixels < 0 ? "Scrolled up." : "Scrolled down."
         case .press(let keys, let done):
             try AX.ensureTrusted()
+            // A browser may have lost focus since the chain was planned.
+            // An explicit "press cmd+l" remains valid in other applications.
+            if Self.browserCommands.values.contains(self), !Browser.isFront {
+                throw ToolError.invalid("Stopped because the browser is no longer in front.")
+            }
             try ComputerControl.shared.press(keys)
             return done
         case .type(let text):
             try AX.ensureTrusted()
-            await ComputerControl.shared.type(text)
+            try await ComputerControl.shared.type(text)
             return "Typed it."
         case .clickHere(let button, let count):
             try await ComputerControl.shared.clickHere(button, count: count)

@@ -1,4 +1,5 @@
 import AppKit
+import CoreML
 import SwiftUI
 
 @main
@@ -6,6 +7,15 @@ struct AurafallApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
 
     init() {
+        if CommandLine.arguments.dropFirst().first == "--check-bundle" {
+            do {
+                try MainActor.assumeIsolated { try Self.checkBundle() }
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("Bundle check failed: \(error)\n".utf8))
+                exit(1)
+            }
+        }
         AwayWatchdog.runIfAsked()
         // Build-time hook: scripts/bundle.sh renders the Dock/Finder icon from the logo view.
         if let i = CommandLine.arguments.firstIndex(of: "--export-icon"), i + 1 < CommandLine.arguments.count {
@@ -13,6 +23,33 @@ struct AurafallApp: App {
             let ok = MainActor.assumeIsolated { AppIcon.writePNG(to: url) }
             exit(ok ? 0 : 1)
         }
+    }
+
+    /// Exercise the shipped resources before starting input monitors, accounts or network services.
+    @MainActor private static func checkBundle() throws {
+        let config = MLModelConfiguration()
+        config.computeUnits = .cpuOnly
+        for name in ["VoiceCheck", "SpeechDetector"] {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "mlmodelc") else {
+                throw ToolError.failed("Missing bundled model \(name)")
+            }
+            _ = try MLModel(contentsOf: url, configuration: config)
+        }
+        for path in ["Phone/index.html", "Phone/app.js", "Phone/link.js", "Phone/recorder.js", "Phone/sound.js", "Logo.png"] {
+            guard let url = Bundle.main.resourceURL?.appendingPathComponent(path), try !Data(contentsOf: url).isEmpty else {
+                throw ToolError.failed("Missing resource \(path)")
+            }
+        }
+        let tools = Tools.definitions.compactMap { $0["name"] as? String }
+        let required = ["do_steps", "ui_tree", "browser_read", "start_agents", "agent_results", "confirm_action", "annotate"]
+        guard tools.count == Set(tools).count, required.allSatisfy(tools.contains),
+              JSONSerialization.isValidJSONObject(Tools.definitions),
+              QuickRoute.chain(HeardNames.correct("Open nodes and scroll down two pages"), appNamed: { $0 == "Notes" ? $0 : nil })
+                == [.openApp("Notes"), .scroll(2 * ComputerControl.pageScroll)],
+              LiveGuide.question("/live check") == "check" else {
+            throw ToolError.failed("Tool registration or local routing failed")
+        }
+        print("Bundle OK. \(tools.count) tools, local command chain, live command, phone assets and two Core ML models.")
     }
 
     var body: some Scene {

@@ -76,7 +76,7 @@ enum PowerTools {
         case "activate_app":
             let app = try AppControl.find(try Tools.string(a, "app"))
             guard await AppControl.bringForward(app) else { throw ToolError.failed("\(app.localizedName ?? "App") didn't come to the front") }
-            return try await Tools.actionResult("Activated \(app.localizedName ?? "app").")
+            return try await Tools.actionResult("Activated \(app.localizedName ?? "app").", verified: true)
         case "hide_app":
             let app = try AppControl.find(try Tools.string(a, "app"))
             app.hide()
@@ -118,13 +118,13 @@ enum PowerTools {
             return ToolResult(text: try AXTree.tree(app: app, mapping: try await mapping(), maxNodes: limit))
         case "ui_press":
             guard let index = Tools.int(a["index"]) else { throw ToolError.invalid("Missing 'index'") }
-            if let center = try AXTree.press(index) { await ComputerControl.shared.click(at: center) }
+            if let center = try AXTree.press(index) { try await ComputerControl.shared.click(at: center) }
             return try await Tools.actionResult("Pressed #\(index).")
         case "ui_set_value":
             guard let index = Tools.int(a["index"]) else { throw ToolError.invalid("Missing 'index'") }
             session.phase = .acting("Typing")
             try AXTree.setValue(index, a["text"] as? String ?? "")
-            return try await Tools.actionResult("Set #\(index) and verified the value.")
+            return try await Tools.actionResult("Set #\(index) and verified the value.", verified: true)
         default:
             throw ToolError.invalid("Unknown tool \(name)")
         }
@@ -164,7 +164,7 @@ enum PowerTools {
         Session.shared.phase = .acting("Searching")
         try control.press("cmd+space")
         try? await Task.sleep(for: .milliseconds(450))
-        await control.type(try Tools.string(a, "query"))
+        try await control.type(try Tools.string(a, "query"))
         if a["open"] as? Bool == true {
             try? await Task.sleep(for: .milliseconds(600))   // let results populate
             try control.press("return")
@@ -191,8 +191,8 @@ enum PowerTools {
             }
             Session.shared.phase = .acting("Opening page")
             try BrowserControl.run(BrowserScript.navigate(b, url: url.absoluteString, newTab: a["new_tab"] as? Bool ?? false), browser: b)
-            await BrowserControl.waitForPage(b)
-            return try await Tools.actionResult("Navigated \(b.name) to \(url.absoluteString).")
+            let loaded = try await BrowserControl.waitForPage(b)
+            return try await Tools.actionResult("Navigated \(b.name) to \(url.absoluteString).", verified: loaded)
         case "browser_switch_tab":
             try BrowserControl.run(BrowserScript.switchTab(b, window: window, tab: try tabIndex()), browser: b)
             return try await Tools.actionResult("Switched tab.")
@@ -202,8 +202,8 @@ enum PowerTools {
         case "browser_back", "browser_forward", "browser_reload":
             let combo = ["browser_back": "cmd+[", "browser_forward": "cmd+]", "browser_reload": "cmd+r"][name]!
             try await BrowserControl.keyCommand(b, combo)
-            await BrowserControl.waitForPage(b)
-            return try await Tools.actionResult("\(name.replacingOccurrences(of: "browser_", with: "").capitalized) in \(b.name).")
+            let loaded = try await BrowserControl.waitForPage(b)
+            return try await Tools.actionResult("\(name.replacingOccurrences(of: "browser_", with: "").capitalized) in \(b.name).", verified: loaded)
         case "browser_read":
             let text = try BrowserControl.run(BrowserScript.readPage(b), browser: b)
             return ToolResult(text: BrowserControl.truncate(text))

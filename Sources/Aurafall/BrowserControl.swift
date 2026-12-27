@@ -190,13 +190,27 @@ enum BrowserControl {
     }
 
     /// Returns as soon as the page has loaded where the browser can say so, else after a fixed wait.
-    static func waitForPage(_ b: Browser) async {
-        try? await Task.sleep(for: .milliseconds(150))   // let the navigation start
-        guard !b.isSafari, let state = try? run(BrowserScript.isLoading(b), browser: b), ["true", "false"].contains(state) else {
-            try? await Task.sleep(for: .milliseconds(650))
-            return
+    static func waitForPage(_ b: Browser) async throws -> Bool {
+        try await Task.sleep(for: .milliseconds(150))   // let the navigation start
+        guard !b.isSafari else {
+            try await Task.sleep(for: .milliseconds(650))
+            return false
         }
-        await AppControl.waitUntil(2.5) { (try? run(BrowserScript.isLoading(b), browser: b)) != "true" }
+        let source = BrowserScript.isLoading(b)
+        let end = ContinuousClock.now + .seconds(2.5)
+        var sawLoading = false
+        repeat {
+            if Tools.isStopped { throw CancellationError() }
+            switch try? run(source, browser: b) {
+            case "false": return sawLoading
+            case "true": sawLoading = true
+            default:
+                try await Task.sleep(for: .milliseconds(650))
+                return false
+            }
+            try await Task.sleep(for: .milliseconds(30))
+        } while ContinuousClock.now < end
+        return false
     }
 
     /// Back/forward/reload use the standard shortcuts, which every supported browser honours without extra permissions.

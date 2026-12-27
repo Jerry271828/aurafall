@@ -8,13 +8,19 @@ BUNDLE_ID="${AURAFALL_BUNDLE_ID:-local.aurafall.app}"
 [[ "$NAME" =~ ^[A-Za-z0-9][A-Za-z0-9\ -]*$ && "$BUNDLE_ID" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "The name may only have letters, digits, spaces and -, and the bundle id letters, digits, . and -" >&2; exit 1; }
 swift build -c release
 BIN=.build/release/Aurafall
-APP="build/$NAME.app"
-rm -rf "$APP" && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+OUTPUT="${AURAFALL_OUTPUT_DIR:-build}"
+mkdir -p "$OUTPUT"
+STAGE=$(mktemp -d "$OUTPUT/.bundle.XXXXXX")
+trap 'rm -rf "$STAGE"' EXIT
+APP="$STAGE/$NAME.app"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Aurafall"
 
-ICONSET=$(mktemp -d)/Aurafall.iconset && mkdir -p "$ICONSET"
+ICONSET="$STAGE/Aurafall.iconset" && mkdir -p "$ICONSET"
 cp Assets/Logo.png "$APP/Contents/Resources/Logo.png"
 cp -R Phone Assets/VoiceCheck.mlmodelc Assets/SpeechDetector.mlmodelc "$APP/Contents/Resources/"
+cp Assets/README.md Assets/VoiceCheck-LICENSE.txt "$APP/Contents/Resources/"
+cp -R .build/release/FluidAudio_LuxTtsG2pResources.bundle "$APP/Contents/Resources/"
 cp Assets/Logo.png "$ICONSET/base.png"
 for s in 16 32 128 256 512; do
   sips -z $s $s "$ICONSET/base.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
@@ -45,4 +51,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 # Ad-hoc signatures change every build, so macOS forgets permission grants; set AURAFALL_SIGN_ID to a stable identity to keep them.
 codesign --force --deep --sign "${AURAFALL_SIGN_ID:--}" "$APP"
-echo "Built $APP"
+plutil -lint "$APP/Contents/Info.plist"
+codesign --verify --deep --strict "$APP"
+"$APP/Contents/MacOS/Aurafall" --check-bundle
+# Keep the previous app until the new one has passed all checks.
+TARGET="$OUTPUT/$NAME.app"
+if [[ -e "$TARGET" ]]; then mv "$TARGET" "$STAGE/previous.app"; fi
+if ! mv "$APP" "$TARGET"; then
+  if [[ -d "$STAGE/previous.app" ]]; then mv "$STAGE/previous.app" "$TARGET"; fi
+  exit 1
+fi
+echo "Built $TARGET"

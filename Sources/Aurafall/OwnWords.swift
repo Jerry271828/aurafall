@@ -70,10 +70,30 @@ final class OwnWords {
         return (0..<count).map { stretch.lowerBound + $0 * length..<($0 == count - 1 ? stretch.upperBound : stretch.lowerBound + ($0 + 1) * length) }
     }
 
+    // One utterance only. Reuse transcription when all the added samples are
+    // below the noise floor. Even a single possible consonant triggers a new read.
+    private var prior: (audio: [Float], text: String)?
+    static func unchanged(_ before: [Float], _ after: [Float]) -> Bool {
+        !before.isEmpty && after.count >= before.count && after.count - before.count <= 8000 &&
+            after.dropFirst(before.count).allSatisfy { abs($0) < 0.0001 } &&
+            after.prefix(before.count).elementsEqual(before)
+    }
+    private func transcript(_ samples: [Float]) async -> String? {
+        if let prior, Self.unchanged(prior.audio, samples) {
+            Performance.trace.emitEvent("ReusedTranscript")
+            return prior.text
+        }
+        let end = Performance.span("Transcription")
+        defer { end() }
+        let result = await Dictation.shared.transcribe(samples)
+        if let result, !Task.isCancelled { prior = (samples, result) }
+        return result
+    }
+
     /// What was said and by whom. What somebody else says is left out, except for a "stop".
     func words(in said: [Float]) async -> (text: String?, who: VoiceCheck.Verdict) {
         async let picked = pick(from: said)
-        let all = await Dictation.shared.transcribe(said), own = await picked
+        let all = await transcript(said), own = await picked
         guard isCut, own.who == .owner, !Session.shared.asksToStop(all ?? "") else { return (all, own.who) }
         return (await Dictation.shared.transcribe(own.samples), own.who)
     }

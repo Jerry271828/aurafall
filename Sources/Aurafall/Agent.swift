@@ -65,7 +65,7 @@ final class Agent {
     - Run commands (tests, git, servers, installs) yourself in the terminal. If the request hangs on a result ("if it fails"), get that result first.
     - Writing or fixing code and questions for other AIs go to start_agents, not to a terminal or chat window, unless the user names one: they run at \
     the same time in the background. Pass on what you have found out, such as the error. Give each a complete, self-contained task, including preparation such as a new branch. Start independent jobs together in one call. \
-    They can take minutes and the user hears when they finish, so reply as soon as they have started. Call agent_results only if the user \
+    They can take minutes and the user hears when they finish, so reply as soon as they have started. Use agent_results with ids to wait for specific jobs and first=true for the earliest result. Call agent_results only if the user \
     asked for something more that needs the answers (compare, combine, write them somewhere), after your other work.
     - Use ask_sentient only when the user asks for Sentient (Sentient OS, sometimes heard as "sentinel").
     - The bar already shows what each action does. Use set_status (2–4 words), inside do_steps, only for a long wait or a long task.
@@ -130,6 +130,7 @@ final class Agent {
     private func deliver(_ text: String, _ alsoHeard: String?) {
         dropCheck()
         turnStart = Date()
+        requestFront = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         (request, callsInTurn, routine) = (text, 0, nil)
         Tools.lastTyped?.isLeft = true   // from now on it only counts if its window is in front
         // Mid-turn, a new capture could remap the coordinates Claude is already using, so only look when idle.
@@ -161,6 +162,7 @@ final class Agent {
             let begun = first.map { "[\(AppName.current) itself is bringing \($0) to the front, so don't open it again.\(early != nil ? " The picture may be from just before that." : "")]" }
             let full = [past, cutOff, takeNotes(), text, alsoHeard.map { "[A second speech recognizer heard: \"\($0)\". Either can be right in part.]" }, inChinese, begun, AgentJobs.shared.takeNews()].compactMap { $0 }.joined(separator: "\n\n")
             do {
+                Performance.trace.emitEvent("ModelWrite")
                 try target.write(contentsOf: Self.userMessage(full, screen: screen))
                 historyOwed = false
                 droppedEarly = false
@@ -169,7 +171,9 @@ final class Agent {
         }
     }
 
-    private var turnActive = false
+    private var turnActive = false {
+        didSet { ScreenCapture.shared.streaming = turnActive }
+    }
     /// A message sent in the middle of a turn may get a turn of its own, which begins when nothing seems to be under way any more.
     private var joinedTurn = false, isReplying = false
     /// Claude is doing something for the user; a head start doesn't count until the user has finished.
@@ -198,6 +202,7 @@ final class Agent {
     private static let checks: Set<String> = ["remember", "screenshot", "wait", "ui_tree", "browser_read", "browser_tabs", "list_windows"]
     private var request = "", callsInTurn = 0
     private var routine: Routine?
+    private var requestFront: String?
 
     /// Gives the user the reply Claude wrote along with steps that have now worked. Returns what to tell Claude about it.
     func tell(_ say: Any?, steps: [[String: Any]]? = nil) -> String {
@@ -681,7 +686,7 @@ final class Agent {
             recordUsage(e, seconds: Date().timeIntervalSince(turnStart))
             if told != nil {   // checked, and right
                 told = nil
-                if callsInTurn == 1, e["is_error"] as? Bool != true, let routine { Routine.learn(routine) }
+                if callsInTurn == 1, e["is_error"] as? Bool != true, let routine { Routine.learn(routine, front: requestFront) }
                 recycleIfLarge()
                 return
             }

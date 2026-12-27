@@ -58,6 +58,7 @@ final class Voice {
     }
 
     func start() async {
+        LiveGuide.shared.cancel()
         let session = Session.shared
         Speaker.shared.stop()   // turning the mic on means the user wants to talk
         guard await Self.requestAuthorization() else {
@@ -127,6 +128,7 @@ final class Voice {
     func setMuted(_ muted: Bool) { tap.setMuted(muted) }
 
     func stop() {
+        ear = OwnWords()
         follower?.cancel()
         follower = nil
         Agent.shared.cancelEarly()
@@ -191,7 +193,7 @@ final class Voice {
             let isPause = tap.quietTime >= Self.looks[1]
             guard isPause ? lookedAt != voiceEnd : Date() > nextLook else { continue }
             nextLook = Date().addingTimeInterval(Self.nameLookEvery)
-            let isLocked = Self.isScreenLocked(), mayWake = !Away.isUserGone() && (!isLocked || Session.shared.unlocker.isOn && VoiceCheck.shared.isOn)
+            let isLocked = Self.isScreenLocked(), mayWake = !LiveGuide.shared.active && !Away.isUserGone() && (!isLocked || Session.shared.unlocker.isOn && VoiceCheck.shared.isOn)
             tap.keepLast(isLocked ? Self.unlockWindow : Self.nameWindow)
             guard isPause || !isLocked else { continue }   // there only the whole request counts
             lookedAt = voiceEnd
@@ -347,6 +349,7 @@ final class Voice {
                 continue
             }
             if looked < Self.looks.count, tap.quietTime >= Self.looks[looked] {
+                Performance.trace.emitEvent("SpeechPause")
                 let voiceEnd = tap.lastLoud
                 if !liveText.isEmpty, isOwner { Agent.shared.glanceAhead() }
                 let said = tap.samplesSoFar(), heard = await ear.words(in: said)
@@ -395,6 +398,7 @@ final class Voice {
     }
 
     private func ignoreNoise() {
+        ear = OwnWords()
         follower = nil
         openedAhead = nil
         Agent.shared.cancelEarly()
@@ -423,6 +427,7 @@ final class Voice {
         utterance += 1   // late results for this request must not count towards the next
         openedAhead = nil
         let session = Session.shared, finished = partials, samples = tap.takeSamples(), live = liveText, ear = ear
+        self.ear = OwnWords()
         follower = nil
         liveText = ""
         let listening = Task {
