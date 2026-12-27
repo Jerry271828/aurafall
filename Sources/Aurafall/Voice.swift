@@ -226,12 +226,11 @@ final class Voice {
     /// If only some people count, what others say isn't even turned into text.
     private func listenForName() async {
         var lookedAt: Date?, nextLook = Date().addingTimeInterval(Self.nameLookEvery)   // when the voice looked at last had ended
-        var givenUp = Self.nameGivenUp, isAfterPause = false
+        var givenUp = AudioTap.longPause, heardOwner = Date()
         while tap.quietTime < givenUp || lookedAt != tap.lastLoud {
             try? await Task.sleep(for: .milliseconds(30))
             guard !Task.isCancelled else { return }
-            if tap.quietTime >= Self.nameGivenUp { isAfterPause = true }
-            let voiceEnd = tap.lastLoud
+            let voiceStart = tap.lastStart, voiceEnd = tap.lastLoud
             let isPause = tap.quietTime >= Self.looks[1]
             guard isPause ? lookedAt != voiceEnd : Date() > nextLook else { continue }
             nextLook = Date().addingTimeInterval(Self.nameLookEvery)
@@ -242,8 +241,8 @@ final class Voice {
             let check = VoiceCheck.shared, heard = tap.samplesSoFar(), near = AudioTap.nearVoice(in: heard, latest: true)
             var who = mayWake ? await check.verdict(near.samples) : .someoneElse
             // The last words may be too few to tell. But after a longer pause somebody else may be speaking, for whom the owner's "Hey Jarvis" doesn't count.
-            if isLocked, mayWake, who == .someoneElse, !isAfterPause { who = await check.verdict(heard) }
-            if who.isObeyed { isAfterPause = false }
+            if isLocked, mayWake, who == .someoneElse, voiceStart < heardOwner { who = await check.verdict(heard) }
+            if who.isObeyed { heardOwner = voiceEnd }
             guard !Task.isCancelled else { return }
             if isLocked, mayWake { Self.unlockLog.notice("Heard a voice: \(String(describing: who), privacy: .public)") }
             // When others are talking too, the name is easily lost among their words, so then also on its own.
@@ -292,7 +291,6 @@ final class Voice {
     }
     /// While someone keeps talking: how often to look for the name, and how far back.
     private static let nameLookEvery: TimeInterval = 1.5, nameWindow: TimeInterval = 4, nameOnset: TimeInterval = 0.5
-    private static let nameGivenUp: TimeInterval = 0.8
     /// On a locked Mac the name and the request are looked at together. In between, the owner may wait for the screen to light up.
     private static let unlockWindow: TimeInterval = 10, unlockWait: TimeInterval = 5, unlockPause: TimeInterval = 0.7
 
@@ -552,7 +550,7 @@ final class AudioTap: @unchecked Sendable {
     private enum Ear: Equatable { case open, deaf, overhearing, takingOver, echoing(until: Date) }
     private var ear = Ear.open
     private var loudness: Float = 0
-    private var lastLoudAt = Date.distantPast
+    private var lastLoudAt = Date.distantPast, startedAt = Date.distantPast
     private var isWaiting = true   // nothing said yet, so old silence can go
     private var isAnnounced = false     // onVoice was called for what is being said now
     private var background: Float = 1   // how loud it is when nobody talks
@@ -613,6 +611,9 @@ final class AudioTap: @unchecked Sendable {
     /// Seconds since the microphone last heard anything close to the speaker's own loudness.
     var quietTime: TimeInterval { Date().timeIntervalSince(lastLoud) }
     var lastLoud: Date { lock.withLock { lastLoudAt } }
+    /// After this long somebody else may be the next to speak. `lastStart` is when anybody last did, noted here as whoever listens may be busy just then.
+    static let longPause: TimeInterval = 0.8
+    var lastStart: Date { lock.withLock { startedAt } }
     func keepEverything() { lock.withLock { isWaiting = false } }
     func waitForVoice() { lock.withLock { (isWaiting, isAnnounced) = (true, false); past = [] } }
 
@@ -667,7 +668,11 @@ final class AudioTap: @unchecked Sendable {
         let isLoud = level > max(loudness * Self.quietShare, nearLevel, background * Self.talkOverBackground)
         if !isWaiting { past.append((level, detector.hear(resampled))) }
         softLeft = isLoud ? Self.softEnd : softLeft - resampled.count
-        if isLoud || detector.hearsVoice && softLeft > 0 && level > loudness * Self.softShare && !isAmongOthers(resampled.count) { lastLoudAt = Date() }
+        if isLoud || detector.hearsVoice && softLeft > 0 && level > loudness * Self.softShare && !isAmongOthers(resampled.count) {
+            let now = Date()
+            if now.timeIntervalSince(lastLoudAt) >= Self.longPause { startedAt = now }
+            lastLoudAt = now
+        }
         if level > 0 { background = min(level, background * Self.backgroundRise) }
         let isVoice = isLoud && isWaiting && !isAnnounced && level > max(Self.voiceLevel, background * Self.voiceOverBackground)
         if isVoice {
