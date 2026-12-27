@@ -75,6 +75,22 @@ enum QuickRoute: Equatable {
             ?? capture("^" + sentientName + #"\s*[,:]\s*(\S.*)$"#, whole) { return .askSentient(task) }
         let s = core(whole)
         if s != whole, let route = exact(s, browser: inBrowser) { return route }
+        // These verbs have disjoint grammars. Preserve browser precedence for "open a new tab".
+        // Leave any unrecognized or ambiguous prefix on the full parser.
+        if let boundary = s.firstIndex(of: " ") {
+            switch s[..<boundary].lowercased() {
+            case "open":
+                if inBrowser && matches(#"^open\s+(?:(?:an?\s+|the\s+)?new\s+ta[bg]|(?:the\s+)?find(?:\s+bar)?)$"#, s) {
+                    return move(s, inBrowser: true, appNamed: appNamed)
+                }
+                return open(s, appNamed: appNamed)
+            case "find", "scroll":
+                return move(s, inBrowser: inBrowser, appNamed: appNamed) ?? (lastScroll == nil ? nil : input(s, lastScroll: lastScroll))
+            case "press", "hit", "type":
+                return input(s, lastScroll: lastScroll)
+            default: break
+            }
+        }
         return away(s) ?? move(s, inBrowser: inBrowser, appNamed: appNamed) ?? input(s, lastScroll: lastScroll) ?? open(s, appNamed: appNamed)
     }
 

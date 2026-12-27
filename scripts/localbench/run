@@ -1,0 +1,6 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/../.."
+py=.build/benchmark/osworld/.venv/bin/python
+if [[ ! -x "$py" ]]; then echo "Run scripts/osworld/setup.sh first." >&2; exit 1; fi
+exec "$py" scripts/localbench/runner.py "$@"
