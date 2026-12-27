@@ -24,8 +24,11 @@ final class BarController {
         isVisible ? hide() : show()
     }
 
-    /// Shows the bar without taking the keyboard, for when nobody asked for it by hand. Tests have no app to show it in.
-    func reveal() { if NSApp != nil, !isVisible { show(focus: false) } }
+    /// False in tests. NSApp can't tell: it is there as soon as a test makes any window.
+    nonisolated static let isInApp = Bundle.main.bundlePath.hasSuffix(".app")
+
+    /// Shows the bar without taking the keyboard, for when nobody asked for it by hand. Tests must not put it on the user's screen.
+    func reveal() { if Self.isInApp, !isVisible { show(focus: false) } }
 
     func show(focus: Bool = true) {
         let front = NSWorkspace.shared.frontmostApplication
@@ -97,6 +100,9 @@ final class BarController {
         guard let vf = screen?.visibleFrame else { return }
         panel.setFrameOrigin(CGPoint(x: Self.anchorX(AppSettings.shared.barAnchor, in: vf), y: vf.maxY - panel.frame.height - 8))
     }
+
+    /// After the place was changed somewhere else than by dragging.
+    func moveToAnchor() { if let panel, panel.isVisible { position(panel) } }
 
     static func anchorX(_ anchor: String, in vf: CGRect) -> CGFloat {
         switch anchor {

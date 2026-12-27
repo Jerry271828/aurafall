@@ -344,6 +344,14 @@ func e2eEarlyStartWaitsForTheUser() async throws {
 
 /// These share the one agent and its tools, so they run one at a time.
 @Suite(.serialized) struct SharedAgentTests {
+    /// Whoever runs the tests is using this screen.
+    @MainActor @Test func testsNeverShowTheBar() {
+        _ = NSApplication.shared   // as any window made by a test does
+        #expect(NSApp != nil && !BarController.isInApp)
+        BarController.shared.reveal()
+        #expect(!BarController.shared.isVisible)
+    }
+
     @MainActor @Test func agentStreamUpdatesReplyAndPhase() {
         AppSettings.shared.speakReplies = false   // keep the test run silent
         defer { AppSettings.shared.speakReplies = true }
