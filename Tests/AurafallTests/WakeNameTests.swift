@@ -10,7 +10,7 @@ import Testing
         #expect(jarvis.rest(of: heard) == rest, "\(heard)")
     }
     for text in ["Jarvis is a film character", "Hi Travis", "Hey Marvin, lunch?", "Okay, jobs are done", "Hey drivers", "Hi James", "Okay, the service is down", "Hi there", "", "I said hi"] { #expect(jarvis.rest(of: text) == nil, "\(text)") }
-    for (heard, rest) in [("Hijaravis.", ""), ("A Jarvis, open Cursor", "open Cursor"), ("I Jarvis.", ""), ("Ha Javis", ""), ("K. Jarvis", ""), ("I'm Jarvis", ""), ("Hey Jivas, open cursor.", "open cursor"), ("Hey Jivers.", ""), ("Hi Jabis", ""), ("Hajabis.", "")] { #expect(jarvis.rest(of: heard) == rest, "\(heard)") }   // what some voices come out as
+    for (heard, rest) in [("Hijaravis.", ""), ("A Jarvis, open Cursor", "open Cursor"), ("I Jarvis.", ""), ("Ha Javis", ""), ("K. Jarvis", ""), ("I'm Jarvis", ""), ("Hey Jivas, open cursor.", "open cursor"), ("Hey Jivers.", ""), ("Hi Jabis", ""), ("Hajabis.", ""), ("Faye Jarvis.", "")] { #expect(jarvis.rest(of: heard) == rest, "\(heard)") }   // what some voices come out as
     #expect(WakeName("Nova").rest(of: "ANOVA, open cursor") == "open cursor" && WakeName("Friday").rest(of: "A Friday, open Cursor") == "open Cursor")
     for (name, text) in [("Friday", "A Friday would work"), ("Friday", "It was a Friday, I think"), ("Computer", "A computer is on the desk"), ("Max", "IMAX."), ("Jarvis", "A service, please"), ("Jarvis", "He drives.")] {
         #expect(WakeName(name).rest(of: text) == nil, "\(text)")
@@ -23,6 +23,12 @@ import Testing
     let jarvis = WakeName("Jarvis")
     for text in ["Bye.", "bye bye", "Goodbye, Jarvis!", "Okay, thanks, bye", "Bye Jervis", "Thank you so much, bye for now", "By.", "Buy Jarvis"] { #expect(jarvis.isGoodbye(text), "\(text)") }
     for text in ["Say bye to Maya", "Buy now", "Write goodbye in the note", "By the way", "Buy milk", "Jarvis", "Okay", "Thank you", "Buy that one", ""] { #expect(!jarvis.isGoodbye(text), "\(text)") }
+    // Its name makes it clear, whatever else is said around it.
+    for text in ["Bye Jarvis. So what were you saying?", "Okay thanks, bye Jarvis, I need to go", "Bye. Okay. Holy", "Goodbye Jervis", "Bye, Jeremy.", "Okay, bye Javit"] { #expect(jarvis.isGoodbye(text), "\(text)") }
+    for text in ["Open Notes, bye Jarvis", "I think that was everything, goodbye Jarvis."] { #expect(!jarvis.isGoodbye(text) && jarvis.bye(in: text).isLast, "\(text)") }   // done first
+    for text in ["Say bye to Jarvis", "Write bye Jarvis in the note", "Buy Jarvis a coffee", "It was made by Jarvis", "Bye Maya. Open Notes", "Say goodbye", "Hi Jarvis"] {
+        #expect(!jarvis.isGoodbye(text) && !jarvis.bye(in: text).isLast, "\(text)")
+    }
 }
 
 @Test func theNearestVoiceIsFoundAmongOthers() {

@@ -197,14 +197,16 @@ final class Voice {
             guard isPause || !isLocked else { continue }   // there only the whole request counts
             lookedAt = voiceEnd
             let check = VoiceCheck.shared, heard = tap.samplesSoFar(), near = AudioTap.nearVoice(in: heard, latest: true)
-            var who = mayWake ? await check.verdict(near.samples) : .someoneElse, isInDoubt = false
+            var who = mayWake ? await check.verdict(near.samples) : .someoneElse
             if isLocked, mayWake, who == .someoneElse { who = await check.verdict(heard) }   // the last words may be too few to tell
             guard !Task.isCancelled else { return }
             // When others are talking too, the name is easily lost among their words, so then also on its own.
             for (start, samples) in who == .someoneElse ? [] : isPause && near.start > AudioTap.onset ? [(0, heard), near] : [(0, heard)] {
                 let text = await Dictation.shared.transcribe(samples)
                 guard !Task.isCancelled else { return }
-                guard let text, let rest = Self.name.rest(of: text) else { continue }
+                guard let text else { continue }
+                if isLeaving(text, atPause: isPause) { return Session.shared.leave() }
+                guard let rest = Self.name.rest(of: text) else { continue }
                 if Self.isScreenLocked() {   // also if it only just was
                     guard isPause, Unlock.asks(rest) else { continue }
                     while tap.lastLoud == voiceEnd, tap.quietTime < Self.unlockPause { try? await Task.sleep(for: .milliseconds(30)) }
@@ -216,27 +218,26 @@ final class Voice {
                     _ = tap.takeSamples()
                     return
                 }
-                guard who.isObeyed else {
-                    isInDoubt = true
-                    continue
-                }
-                tap.drop(start)
+                tap.drop(start)   // also if it isn't sure who that was: "hi Jarvis" is short, and whatever is asked for then is looked at again
                 return await wake(saying: rest)
             }
             // Somebody who counts may have said it at the same time as others said something.
             let isMixed = mayWake && !isLocked && check.isOn ? await check.mayBeMixed(heard) : false
             for share in isMixed ? await OwnWords().pick(from: heard).shares : [] {
-                let text = await Dictation.shared.transcribe(share.sound)
+                let text = await Dictation.shared.transcribe(share.sound) ?? ""
                 guard !Task.isCancelled else { return }
-                if let rest = text.flatMap(Self.name.rest), !Self.isScreenLocked() { return await wake(saying: rest) }
+                if isLeaving(text, atPause: isPause) { return Session.shared.leave() }
+                if let rest = Self.name.rest(of: text), !Self.isScreenLocked() { return await wake(saying: rest) }
             }
-            if isInDoubt {
-                tap.drop(heard.count)
-                check.turnedAway(who)
-            } else if who == .someoneElse, !isMixed { tap.keepLast(Self.nameOnset) }   // the owner may be the next to speak
+            if who == .someoneElse, !isMixed { tap.keepLast(Self.nameOnset) }   // the owner may be the next to speak
         }
         follower = nil
         _ = tap.takeSamples()
+    }
+    /// "Bye Jarvis" also puts away a bar that isn't listening. Without the name, "bye" could be the beginning of something else.
+    private func isLeaving(_ text: String, atPause isPause: Bool) -> Bool {
+        let bye = Self.name.bye(in: text)
+        return (bye.isFirst || bye.isLast || isPause && Self.isGoodbye(text)) && Session.shared.isOpen && !Self.isScreenLocked()
     }
     /// While someone keeps talking: how often to look for the name, and how far back.
     private static let nameLookEvery: TimeInterval = 1.5, nameWindow: TimeInterval = 4, nameOnset: TimeInterval = 0.5
@@ -274,6 +275,7 @@ final class Voice {
         AppSettings.shared.wakeByName ? Self.name.rest(of: text) ?? text : text
     }
     static func isGoodbye(_ text: String) -> Bool { name.isGoodbye(text) }
+    static func endsInGoodbye(_ text: String) -> Bool { name.bye(in: text).isLast }
 
     /// Apple's new on-device SpeechTranscriber when its model is installed, else the older SFSpeechRecognizer.
     private func makePartials() async -> PartialRecognizer? {
@@ -387,7 +389,7 @@ final class Voice {
             guard looked == Self.looks.count else { continue }
             // Of a mumbled short command, Apple's recognizer may get what the model didn't. With fewer words it may only be the beginning.
             if let said = transcript, !isInstant, who.isObeyed, !ear.isCut, Self.words(liveText).count >= Self.words(said).count, session.isInstant(liveText) { (transcript, isInstant) = (liveText, true) }
-            if let transcript, who.isObeyed, Self.isGoodbye(transcript) {
+            if let transcript, who != .someoneElse, Self.isGoodbye(transcript) {   // too short to be sure who it was, and harmless
                 session.input = ""
                 return session.leave()
             }
@@ -453,7 +455,7 @@ final class Voice {
         guard session.micOn else { return }
         if Self.isScreenLocked(), !session.asksToStop(heard) { return stop() }   // locked while they were talking
         if ear.isOwner || !VoiceCheck.shared.isOn { session.input = "" }   // what others say never got there
-        let isIgnored = !who.isObeyed && !session.asksToStop(heard)
+        let isIgnored = !who.isObeyed && !session.asksToStop(heard) && !(who == .unsure && Self.isGoodbye(heard))
         if isIgnored, !heard.isEmpty { VoiceCheck.shared.turnedAway(who) }
         if heard.isEmpty || isIgnored { Agent.shared.cancelEarly() } else { session.submit(heard, note: note(on: heard, live: live, by: who, ear)) }
         await listening.value

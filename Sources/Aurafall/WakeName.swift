@@ -6,7 +6,7 @@ struct WakeName {
     static let standard = "Jarvis"
     private static let greetings: Set<String> = ["hi", "hey", "hello", "hiya", "high", "ok", "okay", "yo"]
     /// What "hi" and "hey" are misheard as. Ordinary words, so they only count at the very start: "A Jarvis, open Chrome".
-    private static let misheardGreetings = ["hey", "hi", "he", "hay", "ha", "a", "i", "i'm", "k"]
+    private static let misheardGreetings = ["hey", "hi", "he", "hay", "ha", "a", "i", "i'm", "k", "fay", "faye", "pei"]
     private let letters: String, wordCount: Int
 
     init(_ name: String) {
@@ -38,12 +38,28 @@ struct WakeName {
             .min { distance(words[start...$0]) < distance(words[start...$1]) }
     }
 
-    /// Only "bye" and what people say around it, so "say bye to Maya" is still a request.
-    func isGoodbye(_ text: String) -> Bool {
-        let said = Self.words(text).map(\.text).filter { !matches($0) }
-        if said.contains(where: ["bye", "goodbye", "byebye"].contains) { return said.allSatisfy(Self.farewell.contains) }
-        return said.contains { ["by", "buy"].contains($0) } && said.allSatisfy(["by", "buy", "good", "ok", "okay", "thanks", "thank", "you"].contains)   // "bye", misheard
+    /// "Bye Jarvis", said to it: whether nothing but "okay, thanks" comes before it, and after it. Neither is so in "write bye Jarvis in the note".
+    func bye(in text: String) -> (isFirst: Bool, isLast: Bool) {
+        let words = Self.words(text)
+        func isAside(_ part: ArraySlice<(text: String, range: Range<String.Index>)>) -> Bool { part.allSatisfy { Self.farewell.contains($0.text) || matches($0.text) } }
+        for i in words.indices where Self.byes.contains(words[i].text) || Self.misheardByes.contains(words[i].text) {
+            guard let end = nameEnd(in: words, from: i + 1) else { continue }
+            let isFirst = isAside(words[..<i]), isLast = isAside(words[(end + 1)...])
+            return Self.byes.contains(words[i].text) ? (isFirst, isLast) : (isFirst && isLast, isFirst && isLast)   // "buy Jarvis a coffee"
+        }
+        return (false, false)
     }
+
+    /// "Bye Jarvis", or "bye" with only what people say around it, so "say bye to Maya" is still a request.
+    func isGoodbye(_ text: String) -> Bool {
+        if bye(in: text).isFirst { return true }
+        func said(_ text: some StringProtocol) -> [String] { Self.words(String(text)).map(\.text).filter { !matches($0) } }
+        let words = said(text), first = said(text.prefix { !".!?".contains($0) })
+        // "Bye, Jeremy" is what a noisy "bye Jarvis" comes out as, and nothing to do in any case.
+        for part in [words, words.last.map(Self.farewell.contains) == false ? words.dropLast() : [], first] where part.contains(where: Self.byes.contains) && part.allSatisfy(Self.farewell.contains) { return true }   // `first`: "Bye. Okay. Holy"
+        return words.contains(where: Self.misheardByes.contains) && words.allSatisfy(["by", "buy", "good", "ok", "okay", "thanks", "thank", "you"].contains)
+    }
+    private static let byes: Set<String> = ["bye", "goodbye", "byebye"], misheardByes: Set<String> = ["by", "buy"]
     private static let farewell: Set<String> = ["bye", "goodbye", "byebye", "good", "ok", "okay", "alright", "great", "perfect", "thanks", "thank", "you", "so", "much", "very", "for", "now", "then", "see",
                                                 "later", "that's", "all", "well", "um", "uh", "and", "hey", "by", "buy", "everyone", "there", "have", "a", "nice", "day", "night"]
 
