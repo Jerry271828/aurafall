@@ -95,7 +95,7 @@ Say "Hey Jarvis, unlock my Mac" in one breath, into your paired phone or at the 
 3. Click **Try it.** Your Mac locks and unlocks itself a few seconds later. Stay at the Mac for this, in case you have to sign in yourself.
 4. To ask at the Mac itself, also switch on **Listen for its name** in Settings › General.
 
-macOS has no way for an app to unlock the screen, so Aurafall types your password on the lock screen for you.
+macOS has no way for an app to unlock the screen, so Aurafall types your password on the lock screen for you. The screen lights up as soon as it hears its name in your voice, to save time.
 
 This is new, and has worked on the real lock screen of one Mac so far (macOS 27.3). Click **Try it** before you count on it.
 
