@@ -31,6 +31,27 @@ extension SharedAgentTests {
         }
     }
 
+    /// The same with the iPhone app's network code (RealMacTests.swift). Needs an iPhone simulator.
+    /// Opt-in: AURAFALL_E2E=1 swift test --filter e2eIOSApp   (AURAFALL_SIMULATOR=name if it isn't called iPhone 17)
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["AURAFALL_E2E"] == "1"))
+    func e2eIOSApp() async throws {
+        let speech = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
+        defer { try? FileManager.default.removeItem(at: speech) }
+        let say = Process()
+        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        say.arguments = ["-o", speech.path, "--data-format=LEI16@16000", "Tell Sam I'm running late"]
+        try say.run()
+        say.waitUntilExit()
+        try await serve { base, code in
+            let p = Process(), environment = ProcessInfo.processInfo.environment
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/xcodebuild")
+            p.arguments = ["test", "-project", Self.repo.appendingPathComponent("iOS/Jarvis.xcodeproj").path, "-scheme", "Jarvis",
+                           "-destination", "platform=iOS Simulator,name=\(environment["AURAFALL_SIMULATOR"] ?? "iPhone 17")", "-only-testing:JarvisTests/RealMacTests"]
+            p.environment = environment.merging(["TEST_RUNNER_AURAFALL_MAC": base, "TEST_RUNNER_AURAFALL_CODE": code, "TEST_RUNNER_AURAFALL_SPEECH": speech.path]) { $1 }
+            return p
+        }
+    }
+
     private static let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardizedFileURL
 
     /// Runs a phone app's test, which gets the server's address and a code, and expects it to end well.

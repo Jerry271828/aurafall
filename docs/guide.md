@@ -78,7 +78,7 @@ Your phone and your Mac find each other through [Tailscale](https://tailscale.co
 
 1. Install Tailscale on your Mac and your phone, and sign in to the same account on both.
 2. In Aurafall, open **Settings › Phone** and switch on **Use Aurafall from my phone**. If a **Turn on HTTPS** button appears, click it: phones only allow the microphone on a secure page. The certificate lists your Mac's Tailscale name publicly.
-3. Click **Show a code** and point your phone's camera at it. On an iPhone, add the page to your Home Screen first and pair it from there. On Android, the page works as it is, or tap **Open in the app** if you have installed [the Android app](../Android/Jarvis/README.md), which also works with the screen off.
+3. Click **Show a code** and point your phone's camera at it. On an iPhone, add the page to your Home Screen first and pair it from there, or scan the code in [the iPhone app](../iOS/README.md), which also works while the iPhone is locked. On Android, the page works as it is, or tap **Open in the app** if you have installed [the Android app](../Android/Jarvis/README.md), which also works with the screen off.
 
 Hold the button to talk, or tap to start and tap to send. You can also type, stop the Mac, look at its screen, and answer its questions. If the network drops, the phone sends your request again, and your Mac still does it only once. Your Mac has to be awake and unlocked. **Leave it running** sees to that while you're out, and your voice can [unlock it](#unlocking-by-voice).
 
@@ -109,7 +109,7 @@ This is new. So far it has been tested with a stand-in for the lock screen, so c
 
 ## Safety and privacy
 
-- **A paired phone can do everything Aurafall can,** and that is nearly everything on your Mac. Only pair your own phones, and click **Remove** in Settings › Phone if you lose one. Codes work once, for five minutes. When a phone's request needs your OK, Aurafall waits for a clear yes and never goes ahead by itself. With the Android app, whoever holds your locked phone can talk to your Mac with the headphones' button; **Only my voice** keeps most people out.
+- **A paired phone can do everything Aurafall can,** and that is nearly everything on your Mac. Only pair your own phones, and click **Remove** in Settings › Phone if you lose one. Codes work once, for five minutes. When a phone's request needs your OK, Aurafall waits for a clear yes and never goes ahead by itself. With the Android or iPhone app, whoever holds your locked phone can talk to your Mac; **Only my voice** keeps most people out.
 - **Screenshots go to Claude, or to the [other AI](#other-ais) you chose.** Most requests include one, so close anything private first.
 - **It pauses before acting on your behalf.** Aurafall is told to check before it sends, buys or permanently deletes anything, and always checks before a coding agent starts. The countdown **continues on its own** after 4 seconds unless you cancel. You can make it longer in Settings.
 - **Waking it by name keeps the microphone on,** so macOS shows its orange dot. What it hears is turned into text on your Mac and forgotten unless it starts with a greeting and the name. With **Only my voice** on, what others say isn't even turned into text. Once awake it follows voices about as near as yours, but someone close by can still set it off. A locked Mac ignores the name.
@@ -133,6 +133,7 @@ Tests/AurafallTests/  unit and end-to-end tests
 Phone/                the web app for phones: plain HTML, CSS and JavaScript
 Android/Jarvis/       the Android app, in Chinese and English: Kotlin and Compose
 Android/archive/      the earlier Aurafall for Android, kept for reference
+iOS/                  the iPhone app, in English and Chinese: SwiftUI
 scripts/install.sh    builds Aurafall.app and puts it in Applications
 scripts/bundle.sh     only builds and signs it, into build/
 docs/                 the guide, and how the phone link works
@@ -146,4 +147,5 @@ AURAFALL_E2E=1 swift test --filter e2eVibeCoding   # 15 developer chains: real C
 bunx playwright@1.65.2 install --only-shell chromium   # once, for the next one; needs Bun (https://bun.sh)
 AURAFALL_E2E=1 swift test --filter e2ePhoneApp     # the phone app in a headless browser with a fed microphone, no Claude
 AURAFALL_E2E=1 swift test --filter e2eAndroidApp   # the Android app's network code with the Mac's real server, no Claude
+AURAFALL_E2E=1 swift test --filter e2eIOSApp       # the same for the iPhone app, in a simulator
 ```

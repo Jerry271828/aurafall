@@ -1,0 +1,122 @@
+import XCTest
+
+/// Clicks through the app against the pretend Mac in Android/Jarvis/mock_mac.py, which has to be running. The test report keeps a picture of every screen.
+final class FlowTests: XCTestCase {
+    private static let mac = "127.0.0.1:47616"
+
+    override func setUp() { continueAfterFailure = false }
+
+    @MainActor func testTyping() async throws {
+        let app = try await open()
+        app.buttons["Type"].tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)))
+        XCTAssert(app.buttons["Type"].waitForExistence(timeout: 5))   // the keyboard can be pulled away again
+        type("Open Chrome", app)
+        shoot("typing")
+        Self.send(app).tap()
+        XCTAssert(app.staticTexts["Chrome is open."].waitForExistence(timeout: 20))
+        XCTAssert(app.buttons["Talk"].waitForExistence(timeout: 5))
+        shoot("reply")
+    }
+
+    @MainActor func testTalkingAndSayingYes() async throws {
+        let app = try await open()
+        try await mock("hear", "send Sam a message")
+        app.buttons["Talk"].tap()
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+        if allow.waitForExistence(timeout: 2) {
+            shoot("microphone")
+            allow.tap()
+        }
+        shoot("listening")
+        XCTAssert(app.buttons["Yes"].waitForExistence(timeout: 30))   // it noticed by itself that nobody talks any more
+        shoot("confirm")
+        app.buttons["Yes"].tap()
+        XCTAssert(app.staticTexts["Sent."].waitForExistence(timeout: 20))
+        shoot("sent")
+    }
+
+    @MainActor func testStopping() async throws {
+        let app = try await open()
+        type("Something slow", app)
+        app.keyboards.buttons["Send"].tap()
+        XCTAssert(app.buttons["Stop Everything"].waitForExistence(timeout: 5))
+        shoot("working")
+        app.buttons["Stop Everything"].tap()
+        XCTAssert(app.buttons["Stop Everything"].waitForNonExistence(timeout: 4))   // it would have taken 8 seconds
+    }
+
+    @MainActor func testLookingAtTheMacsScreen() async throws {
+        let app = try await open()
+        app.buttons["See Your Mac’s Screen"].tap()
+        XCTAssert(app.images["The screen of Test Mac"].waitForExistence(timeout: 20))
+        shoot("screen")
+        app.buttons["Close"].tap()
+        XCTAssert(app.buttons["Type"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testHelpAndRemoving() async throws {
+        let app = try await open()
+        app.buttons["More"].tap()
+        shoot("menu")
+        app.buttons["Help"].tap()
+        XCTAssert(app.staticTexts["Talking"].waitForExistence(timeout: 10))
+        shoot("help")
+        app.buttons["Close"].tap()
+        app.buttons["More"].tap()
+        app.buttons["Remove This Mac…"].tap()
+        XCTAssert(app.buttons["Remove"].waitForExistence(timeout: 10))
+        shoot("remove")
+        app.buttons["Remove"].tap()
+        XCTAssert(app.buttons["Scan Code"].waitForExistence(timeout: 10))
+        shoot("connect")
+    }
+
+    /// Opens the app, connected to the pretend Mac. Instead of the microphone it hears somebody talk for a second and a half.
+    @MainActor private func open() async throws -> XCUIApplication {
+        do { try await mock("hear", "open chrome") } catch { throw XCTSkip("Start the pretend Mac first: python3 Android/Jarvis/mock_mac.py") }
+        let file = FileManager.default.temporaryDirectory.appending(path: "voice.pcm")
+        let voice = (0 ..< 24_000).map { i -> Int16 in
+            let t = Double(i) / 16_000
+            return Int16(sin(t * 1_382) * 5_000 * (0.6 + 0.4 * sin(t * 10)))
+        }
+        try voice.withUnsafeBytes { try Data($0).write(to: file) }
+        let app = XCUIApplication()
+        app.launchEnvironment["JARVIS_HEARS"] = file.path
+        app.launch()
+        app.terminate()
+        app.launch()   // the first time iOS may have been quicker, to update an old Live Activity, and then it would hear the real microphone
+        if !app.buttons["Talk"].waitForExistence(timeout: 3) {
+            app.open(URL(string: "jarvis://pair?host=\(Self.mac)&code=Ab3dE6gH9k")!)
+            app.alerts.buttons["Connect"].tap()
+            XCTAssert(app.buttons["Talk"].waitForExistence(timeout: 10))
+        }
+        return app
+    }
+
+    @MainActor private func type(_ words: String, _ app: XCUIApplication) {
+        app.buttons["Type"].tap()
+        for _ in 1 ... 5 {   // the keyboard of a simulator that has only just started misses them
+            app.typeText(words)
+            if Self.send(app).wait(for: \.isEnabled, toEqual: true, timeout: 3) { return }
+        }
+    }
+
+    /// The app's own button. The keyboard has a key with the same name, which is always enabled.
+    @MainActor private static func send(_ app: XCUIApplication) -> XCUIElement { app.buttons["arrow.up"] }
+
+    private func mock(_ what: String, _ value: String) async throws {
+        var request = URLRequest(url: URL(string: "http://\(Self.mac)/mock/\(what)")!)
+        request.httpMethod = "POST"
+        request.httpBody = Data(value.utf8)
+        _ = try await URLSession.shared.data(for: request)
+    }
+
+    @MainActor private func shoot(_ name: String) {
+        Thread.sleep(forTimeInterval: 1)   // until nothing moves any more
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
+}

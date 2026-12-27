@@ -1,0 +1,6 @@
+// The app's name on the iPhone, and what Apple knows it by. Two people can't use the same one, so put yours into Local.xcconfig, which git ignores:
+//   DEVELOPMENT_TEAM = ABCDE12345
+//   APP_ID = com.example.jarvis
+APP_NAME = Jarvis
+APP_ID = local.aurafall.jarvis
+#include? "Local.xcconfig"
