@@ -116,7 +116,7 @@ This is new. So far it has been tested with a stand-in for the lock screen, so c
 - **Away mode leaves your Mac unlocked with the lid closed,** behind a black screen, because Aurafall can't use a locked Mac. It locks when someone opens the lid or touches it. This needs no password. Until then it ignores voices in the room and says nothing aloud, and anything that needs your OK waits for a yes from your phone. Don't put your Mac in a bag while it's on: it keeps running.
 - **You choose whom it listens to** in **Settings › My voice**: everyone (as it comes), only you, or you and people you add by name.
   - Each of you reads four sentences aloud once, which takes about 20 seconds. You can whisper or mumble afterwards.
-  - Everybody else is left out, even while you talk, except when they say "stop". With several people, Claude is told who said what.
+  - Everybody else is left out, even while you talk, except when they say "stop". If they talk the whole time, a few of their words can still slip in. With several people, Claude is told who said what.
   - If it isn't sure it was one of you, it does nothing and says so. "Hi Jarvis" and "bye Jarvis" still work then.
   - It isn't a lock: someone who sounds like you, a recording or an AI copy of your voice can get through.
   - Your Mac keeps numbers that describe each voice and three seconds of its sound, and sends them nowhere. **Delete** removes them.
