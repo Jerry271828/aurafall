@@ -18,7 +18,7 @@ struct PairScreen: View {
             ScrollView {
                 VStack(spacing: 40) {
                     VStack(spacing: 20) {
-                        Image(.mark).resizable().scaledToFit().frame(width: 88).foregroundStyle(.coral.gradient).accessibilityHidden(true)
+                        GlassMark(width: 132)
                         Text("Connect to Your Mac").font(.largeTitle.bold()).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
                     }
                     Button("Practice confirmations") { practice = true }

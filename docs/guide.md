@@ -34,7 +34,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 |---|---|
 | Show or hide the bar | <kbd>⌃</kbd> <kbd>Space</kbd> |
 | Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic. While it listens, the bar glows orange. A soft sound tells you when it starts and stops; **Settings › General › Voice** turns that off |
-| Talk without touching it | Say "Hi Jarvis" to bring it up and "bye Jarvis" to put it away. Off at first; switch it on and pick a name in **Settings › General › Voice** |
+| Talk without touching it | Say "Hi Jarvis" to bring it up and "bye Jarvis" to put it away. Off at first; switch it on and pick a name in **Settings › General › Voice**. It can also [hear you from further away](#hearing-you-from-further-away) |
 | Keep the Mac awake | Say "keep my Mac awake for two hours", or pick a time in **Settings › Stay awake** and click **Start**. The time that is left counts down in the bar. The screen stays on, so it doesn't lock by itself either |
 | Leave it running while you're out | Say "turn on away mode", then close the lid. That is **Stay awake** with both of its switches on: **Keep running when I close the lid** and **Black screen when I leave**. A test for your own MacBook is in the same place. To have Aurafall back after a restart, switch on **Start Aurafall at login** in General |
 | Hear shorter or fuller answers | Say "too long" or "next time just say done" after a reply, or pick what you'd like to hear in 30 examples in **Settings › Teach** |
@@ -56,6 +56,18 @@ Things to try:
 - `Ask Sentient to plan my week` (experimental, needs the Sentient OS app)
 
 Change the shortcut, model, speed and colours in **Settings** (<kbd>⌘</kbd> <kbd>,</kbd>). The default model is Sonnet; Opus is one click away.
+
+## Hearing you from further away
+
+If "Hi Jarvis" only works when you're close, turn up your microphone. Go to **System Settings › Sound › Input**, choose the microphone you use, and move **Input volume** to the maximum.
+
+On one MacBook Air, that took it from about 3 meters to roughly 8–10, by one person's estimate. Your Mac and your room may differ.
+
+- **Each microphone has its own level.** Some, such as many Bluetooth headsets, may not have a slider.
+- **Other apps can change the level,** such as video call apps. If it stops hearing you from far away, check it again.
+- **It also picks up other people and the TV more easily.** Choosing **Only me** in Settings › My voice helps.
+- **If your voice sounds distorted when you sit close,** turn it down a little.
+- **Noise, echo and walls** still limit the distance.
 
 ## Other AIs
 
