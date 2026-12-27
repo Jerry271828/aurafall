@@ -146,7 +146,7 @@ docs/                 the guide, and how the phone link works
 Assets/               logo and illustration
 ```
 
-Run `scripts/release.sh` for a timestamped Mac app and ZIP in `build/`. It uses the Unified bundle identifier, preserves earlier releases and runs `--check-bundle` before packaging and after extraction. This offline startup check loads both bundled Core ML models, verifies the phone files and exercises command routing and tool registration. It exits before registering shortcuts or starting the agent.
+Run `scripts/release.sh` for a timestamped Mac app and ZIP in `build/`. It defaults to the installed app identifier (`local.aurafall.app`). Set `AURAFALL_BUNDLE_ID=local.aurafall.unified` for the separate test identity. The script preserves earlier releases and runs `--check-bundle` before packaging and after extraction. This offline startup check loads both bundled Core ML models, verifies the phone files and exercises command routing and tool registration. It exits before registering shortcuts or starting the agent.
 
 For mobile packaging and test instructions see the [mobile release checklist](mobile-release.md).
 
