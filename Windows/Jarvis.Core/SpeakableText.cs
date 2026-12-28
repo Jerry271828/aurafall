@@ -111,6 +111,13 @@ public static partial class SpeakableText
             if (all.Count > 0 && (shortened.Contains(word) || word.Length <= 3 && word.EndsWith('.') && word[..^1].All(char.IsDigit) || word.Length == 2 && char.IsLetter(word[0]) && word[0] != 'I' && word[1] == '.' || last.Length < 12)) all[^1] = last + " " + piece;
             else all.Add(piece);
         }
+        // Nothing is heard until the first one is made, so a long one begins at its first pause.
+        if (all.Count > 0 && all[0].Length > 60 && all[0].IndexOf(", ", 15, StringComparison.Ordinal) is > 0 and var pause && all[0].Length - pause > 15)
+        {
+            var first = all[0];
+            all[0] = first[..(pause + 1)];
+            all.Insert(1, first[(pause + 2)..]);
+        }
         return all;
     }
 }

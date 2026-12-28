@@ -16,6 +16,9 @@ public sealed class SpeechFactAttribute : FactAttribute
 
 public sealed class SpeechTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    /// The recognizer misses a last word that ends with the recording, so there is a moment of quiet around it, as with people.
+    private static float[] Quiet(float[] speech) => [.. new float[Wave.Rate / 4], .. speech, .. new float[Wave.Rate / 2]];
+
     /// What the natural voice says has to be understood by the recognizer, which has never heard of it. Names and words it has no entry for are the hard part.
     [SpeechFact] public async Task TheNaturalVoiceIsUnderstood()
     {
@@ -31,16 +34,21 @@ public sealed class SpeechTests(Xunit.Abstractions.ITestOutputHelper output)
             ("Your calendar is free for the rest of the day.", "Your calendar is free for the rest of the day"),
             ("Notepad is on the left half and the browser is on the right.", "Notepad is on the left half and the browser is on the right"),
         ];
-        int wrong = 0;
+        int wrong = 0, all = 0;
         foreach (var (id, _, _) in NaturalVoice.Voices)
-            foreach (var speed in new[] { 1, 1.5 })
-                foreach (var (text, wanted) in plain)
+            foreach (var (text, wanted) in plain)
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var sound = voice.Say(text, id, 1);
+                output.WriteLine($"{id}: {clock.Elapsed.TotalSeconds:0.0} s to make {(double)sound.Length / voice.Rate:0.0} s");
+                foreach (var speed in new[] { 1, 1.5 })
                 {
-                    var sound = voice.Say(text, id, speed);
-                    var heard = await ears.Recognize(Wave.Resample(sound, voice.Rate), default);
+                    all++;
+                    var heard = await ears.Recognize(Quiet(Wave.Resample(Tempo.Change(sound, speed, voice.Rate), voice.Rate)), default);
                     if (Plain(heard) != Plain(wanted)) { wrong++; output.WriteLine($"{id} {speed}: {text} → {heard}"); }
                 }
-        Assert.True(wrong <= 3, $"{wrong} of {NaturalVoice.Voices.Length * 2 * plain.Length} sentences weren't understood");
+            }
+        Assert.True(wrong <= 3, $"{wrong} of {all} sentences weren't understood");
     }
 
     [SpeechFact] public async Task TheNaturalVoiceSaysNamesAndNumbers()
@@ -56,7 +64,7 @@ public sealed class SpeechTests(Xunit.Abstractions.ITestOutputHelper output)
         var missing = new List<string>();
         foreach (var (text, part) in hard)
         {
-            var heard = await ears.Recognize(Wave.Resample(voice.Say(text, NaturalVoice.Voices[0].Id, 1), voice.Rate), default);
+            var heard = await ears.Recognize(Quiet(Wave.Resample(voice.Say(text, NaturalVoice.Voices[0].Id, 1), voice.Rate)), default);
             output.WriteLine($"{text} [{SpeakableText.Of(text, voice.Knows)}] → {heard}");
             if (!heard.Contains(part, StringComparison.OrdinalIgnoreCase)) missing.Add(text);
         }

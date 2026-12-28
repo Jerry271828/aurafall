@@ -48,6 +48,8 @@ public sealed class SpeakableTests
         Assert.Equal(["Done. The page is open now."], SpeakableText.Sentences("Done. The page is open now."));
         Assert.Equal(["第一句话在这里已经完整了。", "第二句。"], SpeakableText.Sentences("第一句话在这里已经完整了。第二句。"));
         Assert.Empty(SpeakableText.Sentences("  "));
+        // What is waited for is short.
+        Assert.Equal(["I opened your notes on the left,", "and the browser with the page you asked for is on the right."], SpeakableText.Sentences("I opened your notes on the left, and the browser with the page you asked for is on the right."));
     }
 
     [Theory] [InlineData(0.5)] [InlineData(0.75)] [InlineData(1.5)] [InlineData(2)]
@@ -61,5 +63,28 @@ public sealed class SpeakableTests
         Assert.InRange(Crossings(changed) / (changed.Length / (double)rate), 194, 206);   // still 200 Hz
         Assert.InRange(changed.Max(), 0.4f, 0.56f);
         Assert.Same(tone, Tempo.Change(tone, 1, rate));
+    }
+}
+
+public sealed class PronunciationTests
+{
+    private static readonly Pronunciation say = new(["open ˈ O p ᵊ n", "arrive ə ɹ ˈ I v", "return ɹ ə t ˈ ɜ ɹ n", "stop s t ˈ ɑ p", "finish f ˈ ɪ n ə ʃ", "wait w ˈ A t", "need n ˈ i d", "try t ɹ ˈ I", "box b ˈ ɑ k s", "make m ˈ A k", "door d ˈ ɔ ɹ", "way w ˈ A", "bell b ˈ ɛ l", "the ð i", "file f ˈ I l", "it ɪ t"]);
+    private static string Of(string text) => string.Concat(say.Of(text));
+
+    [Theory]
+    [InlineData("opened", "ˈOpᵊnd")] [InlineData("arrives", "əɹˈIvz")] [InlineData("arrived", "əɹˈIvd")] [InlineData("returned", "ɹətˈɜɹnd")] [InlineData("stops", "stˈɑps")] [InlineData("stopped", "stˈɑpt")] [InlineData("stopping", "stˈɑpɪŋ")]
+    [InlineData("finished", "fˈɪnəʃt")] [InlineData("finishes", "fˈɪnəʃᵻz")] [InlineData("waited", "wˈAɾᵻd")] [InlineData("waiting", "wˈAɾɪŋ")] [InlineData("needed", "nˈidᵻd")] [InlineData("tried", "tɹˈId")] [InlineData("tries", "tɹˈIz")]
+    [InlineData("boxes", "bˈɑksᵻz")] [InlineData("making", "mˈAkɪŋ")] [InlineData("file's", "fˈIlz")]
+    [InlineData("the file", "ðə fˈIl")] [InlineData("The opened file.", "ði ˈOpᵊnd fˈIl.")] [InlineData("I wait", "ˌI wˈAt")]
+    [InlineData("doorway", "dˈɔɹwˌA")] [InlineData("P C", "pˈi sˈi")] [InlineData("npm", "ˈɛn pˈi ˈɛm")] [InlineData("PDF", "pˈi dˈi ˈɛf")] [InlineData("Jarvis", "ʤˈɑɹvɪs")]
+    public void EndingsNamesAndLetters(string text, string sounds) => Assert.Equal(sounds, Of(text));
+
+    /// Whatever it is, something is said: a word that is left out changes what a sentence means.
+    [Theory] [InlineData("Zürich")] [InlineData("Kubernetes")] [InlineData("xkcd")] [InlineData("Eunchan")] [InlineData("brrr")] [InlineData("Nguyen's")] [InlineData("a")] [InlineData("Schwarzenegger")]
+    public void NoWordIsLeftOut(string word)
+    {
+        var sounds = say.Of("it " + word + " it");
+        Assert.Equal(3, string.Concat(sounds).Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 3 ? 3 : 0);
+        Assert.All(sounds, s => Assert.Contains(s, " .,!?ˈˌ" + "AIOQSTWYabcdefhijklmnopqrstuvwxyzæɑɐɒɔəɚɛɜɪɨʊʌᵊᵻɡŋɹɾʃʒʧʤθðɫː"));
     }
 }

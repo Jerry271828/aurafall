@@ -11,11 +11,11 @@ public sealed class NaturalVoice : IDisposable
     public static bool Is(string voice) => Voices.Any(v => v.Id == voice);
 
     private readonly OfflineTts tts;
-    private readonly HashSet<string> words;
+    private readonly Pronunciation words;
     private readonly Lock guard = new();
     private bool isOver;
 
-    private NaturalVoice(OfflineTts tts, HashSet<string> words) => (this.tts, this.words) = (tts, words);
+    private NaturalVoice(OfflineTts tts, Pronunciation words) => (this.tts, this.words) = (tts, words);
 
     /// Takes a second or two. Null: its files aren't there.
     public static NaturalVoice? Load(ModelStore store)
@@ -28,16 +28,15 @@ public sealed class NaturalVoice : IDisposable
         config.Model.Kokoro.Voices = Of("voices.bin");
         config.Model.Kokoro.Tokens = Of("tokens.txt");
         config.Model.Kokoro.Lexicon = Of("lexicon-us-en.txt");
-        config.Model.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
-        var words = File.ReadLines(Of("lexicon-us-en.txt")).Select(l => l.IndexOf(' ') is > 0 and var at ? l[..at] : "").Where(w => w.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return new(new OfflineTts(config), words);
+        config.Model.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 2);   // measured: more only get in each other's way
+        return new(new OfflineTts(config), new(File.ReadLines(Of("lexicon-us-en.txt"))));
     }
 
     public int Rate => tts.SampleRate;
     /// Whether it can say this word as it is written.
-    public bool Knows(string word) => words.Contains(word) || word.Contains('\'') && words.Contains(word[..word.IndexOf('\'')]);
+    public bool Knows(string word) => words.Knows(word);
 
-    /// One sentence. Takes about a third of the time it lasts.
+    /// One sentence. On a slow PC it takes nearly as long as the sentence lasts.
     public float[] Say(string sentence, string voice, double speed)
     {
         var text = SpeakableText.Of(sentence, Knows);
@@ -46,7 +45,8 @@ public sealed class NaturalVoice : IDisposable
         lock (guard)
         {
             ObjectDisposedException.ThrowIf(isOver, this);
-            var sound = tts.Generate(text, 1, place);
+            // By its sounds, not its letters: the library leaves out every word that isn't in its dictionary.
+            var sound = tts.GenerateWithConfig(text, new() { Sid = place, Speed = 1, Tokens = [[.. words.Of(text)]] }, null);
             float[] samples;
             try { samples = sound.Samples; } finally { sound.Dispose(); }
             // It could talk faster itself, but from 1.5 on it swallows words.
