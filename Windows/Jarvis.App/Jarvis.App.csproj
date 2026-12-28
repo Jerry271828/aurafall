@@ -19,6 +19,8 @@
     <ProjectReference Include="../Jarvis.Speech/Jarvis.Speech.csproj" />
     <!-- The microphone. MIT. -->
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
+    <!-- Windows' own voices. MIT, from Microsoft. -->
+    <PackageReference Include="System.Speech" Version="10.0.16" />
     <Resource Include="Logo.png" />
     <Resource Include="Jarvis.ico" />
     <Using Include="System.IO" />

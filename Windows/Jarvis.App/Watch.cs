@@ -22,6 +22,8 @@ internal sealed class Watch : IDisposable
     public volatile bool KeepsTalkKey;
     /// Raised on the watching thread, so whoever listens has to be quick.
     public event Action<TalkKeyEvent>? Talk;
+    /// Esc, anywhere. Raised on the watching thread.
+    public event Action? Escaped;
 
     public Watch(Takeover takeover)
     {
@@ -100,7 +102,7 @@ internal sealed class Watch : IDisposable
                 if (isDown)
                 {
                     bool isOnJarvis = IsJarvis(Native.GetForegroundWindow());
-                    if (e.Code == 0x1B) takeover.PressedEsc(isOnJarvis); else takeover.Used(isOnJarvis);
+                    if (e.Code == 0x1B) { takeover.PressedEsc(isOnJarvis); Escaped?.Invoke(); } else takeover.Used(isOnJarvis);
                 }
                 if (isTalk)
                 {

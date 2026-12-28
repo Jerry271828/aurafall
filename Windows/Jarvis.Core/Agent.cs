@@ -38,6 +38,8 @@ public sealed class Agent : IDisposable
     public Func<CancellationToken, Task<ToolResult?>> Look { get; set; } = _ => Task.FromResult<ToolResult?>(null);
     /// What the user has to be told once a request is over. Tests wait for it.
     public event Action? Finished;
+    /// A request ended with an answer or a problem to tell, not because it was stopped. With what the user is told.
+    public event Action<string>? Answered;
 
     /// What the present request may do things with. Cancelled: there is none any more.
     public CancellationToken Pass { get; private set; } = new(canceled: true);
@@ -124,6 +126,7 @@ public sealed class Agent : IDisposable
         session.Reply = why;
         session.Phase = new(PhaseKind.Error, why);
         Finished?.Invoke();
+        Answered?.Invoke(why);
     }
 
     private void Remember(string turn)
@@ -298,6 +301,7 @@ public sealed class Agent : IDisposable
                 session.Settle();
                 session.Phase = Phase.Idle;
                 Finished?.Invoke();
+                Answered?.Invoke(session.Reply);
                 break;
             case "system" when message.Text("subtype") == "api_retry":
                 if (!session.IsUsersTurn) session.Phase = Phase.Acting("Reconnecting");

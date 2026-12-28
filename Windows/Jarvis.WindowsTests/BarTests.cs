@@ -88,6 +88,32 @@ public sealed class BarTests
         Assert.Equal([Watch.TalkKeyEvent.Down, Watch.TalkKeyEvent.Other, Watch.TalkKeyEvent.Up], seen);
     });
 
+    /// Into a file instead of the speakers, which these machines may not have; Stop has to silence it at once all the same.
+    [Fact] public void AVoiceIsQuietAtOnce() => Desk.Run(async () =>
+    {
+        Assert.NotEmpty(WindowsVoice.Names());
+        using var sound = new MemoryStream();
+        using var voice = new WindowsVoice("", sound);
+        voice.Speak(string.Concat(Enumerable.Repeat("This is a long answer that goes on and on for a while. ", 400)));
+        await Desk.Until(() => voice.IsSpeaking && sound.Length > 0, "it speaks");
+        var asked = Environment.TickCount64;
+        voice.Stop();
+        await Desk.Until(() => !voice.IsSpeaking, "it stops", seconds: 2);
+        Assert.True(Environment.TickCount64 - asked < 500, $"It took {Environment.TickCount64 - asked} ms to be quiet.");
+        long after = sound.Length;
+        await Task.Delay(500);
+        Assert.Equal(after, sound.Length);
+    });
+
+    [Fact] public void EscIsNoticedAnywhere() => Desk.Run(async () =>
+    {
+        using var watch = new Watch(new Takeover(new Gate()));
+        int escaped = 0;
+        watch.Escaped += () => Interlocked.Increment(ref escaped);
+        Desk.Keys((0x1B, true), (0x1B, false));
+        await Desk.Until(() => escaped == 1, "Esc is noticed");
+    });
+
     [Fact] public void SaysWhatIsMissing() => Desk.Run(async () =>
     {
         using var jarvis = new RunningJarvis(claude: @"C:\nowhere\claude.exe");

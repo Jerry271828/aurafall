@@ -198,7 +198,7 @@ internal sealed class BarWindow : Window
         };
         label.Foreground = session.IsListening ? Look.Coral : label.Foreground;
         hint.Visibility = If(input.Text.Length == 0);
-        stop.Visibility = If(session.IsWorking);
+        stop.Visibility = If(session.IsWorking || session.IsSpeaking || session.IsListening);
         var waiting = session.Confirmation;
         question.Visibility = If(waiting is not null);
         if (waiting is not null && waiting.Id != shownQuestion)

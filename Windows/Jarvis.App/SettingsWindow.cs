@@ -48,6 +48,14 @@ internal sealed class SettingsWindow : Window
 
         Add(Talking(models));
 
+        Add(Head("Reading aloud"), Note("Jarvis reads the beginning of each answer with a voice of Windows. It stays on this PC. Press Esc, Stop, or start talking, and it is quiet at once."));
+        var speaks = new CheckBox { Content = "Read answers aloud", IsChecked = now.SpeaksReplies, Margin = new(0, 4, 0, 0) };
+        speaks.Click += (_, _) => Change(s => s with { SpeaksReplies = speaks.IsChecked == true });
+        Add(speaks);
+        IReadOnlyList<string> voices;
+        try { voices = WindowsVoice.Names(); } catch (Exception e) when (e is InvalidOperationException or PlatformNotSupportedException) { voices = []; }
+        Add(Choice("Voice", [("Windows' default", ""), .. voices.Select(v => (v, v))], voices.Contains(now.Voice) ? now.Voice : "", v => Change(s => s with { Voice = v })));
+
         Add(Head("What it should know"), Note("Your wishes, in your own words. Jarvis follows them with every request."), Words("Your wishes", now.Instructions, Settings.InstructionsLimit, v => Change(s => s with { Instructions = v })));
         Add(Note("What it has remembered. Change or delete anything here.", 14), Words("What it has remembered", now.Memory, Settings.MemoryLimit, v => Change(s => s with { Memory = v })));
 

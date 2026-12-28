@@ -30,6 +30,9 @@ public sealed class Session(TimeProvider? clock = null)
     private string heard = "";
     /// The microphone is on, while the user holds the key to talk.
     public bool IsListening { get => isListening; set { if (isListening != value) { isListening = value; Changed?.Invoke(); } } }
+    private bool isSpeaking;
+    /// An answer is being read aloud, so Stop has something to stop.
+    public bool IsSpeaking { get => isSpeaking; set { if (isSpeaking != value) { isSpeaking = value; Changed?.Invoke(); } } }
     /// What was understood the last time the user talked, so they can see it.
     public string Heard { get => heard; set { if (heard != value) { heard = value; Changed?.Invoke(); } } }
     /// What the user typed instead of a yes to the last question, if it was more than a no.

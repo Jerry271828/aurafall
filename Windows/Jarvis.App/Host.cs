@@ -26,6 +26,8 @@ internal sealed class Host : IDisposable
     private HoldToTalk? talk;
     private Recognizer? speech;
     private Task? loading;
+    private WindowsVoice? voice;
+    private SpokenReplies? replies;
     private bool isOver;
 
     public Host(Application app, string? data)
@@ -62,6 +64,7 @@ internal sealed class Host : IDisposable
         takeover.Taken += isStop => app.Dispatcher.BeginInvoke(() =>
         {
             talk?.Cancel();
+            replies?.Stop();
             if (!agent.IsBusy) return;
             agent.Stop();
             session.Reply = isStop ? "Stopped." : "You took over, so I stopped.";
@@ -74,12 +77,16 @@ internal sealed class Host : IDisposable
         {
             switch (happened)
             {
-                case Watch.TalkKeyEvent.Down: bar.Open(toType: false); talk.Pressed(); break;
+                case Watch.TalkKeyEvent.Down: replies?.Stop(); bar.Open(toType: false); talk.Pressed(); break;
                 case Watch.TalkKeyEvent.Up: _ = talk.Released(); break;
                 default: talk.OtherKey(); break;
             }
         });
         ApplyTalk(settings.Now);
+        replies = new(new Lazy(this), settings);
+        agent.Answered += reply => replies.Answered(reply);
+        // Esc anywhere silences a voice at once; a second one stops the rest as before.
+        watch.Escaped += () => app.Dispatcher.BeginInvoke(() => replies.Stop());
         bar.Asked += text => { session.Heard = ""; Ask(text); };
         bar.Stopped += Stop;
         bar.WantsSettings += OpenSettings;
@@ -92,6 +99,8 @@ internal sealed class Host : IDisposable
             bar.Place = now.BarPlace;
             if (before.StartsWithWindows != now.StartsWithWindows && data is null) Startup.Set(now.StartsWithWindows);
             if (before.HoldToTalk != now.HoldToTalk || before.TalkKey != now.TalkKey) ApplyTalk(now);
+            if (!now.SpeaksReplies) replies?.Stop();
+            if (before.Voice != now.Voice) voice?.Choose(now.Voice);
         };
         if (isQuiet) return;
         OpenBar();
@@ -117,7 +126,26 @@ internal sealed class Host : IDisposable
     private void Stop()
     {
         talk?.Cancel();
+        replies?.Stop();
         agent?.Stop();
+    }
+
+    /// The voice is made the first time something is said, so that it costs nothing while reading aloud is off.
+    private sealed class Lazy(Host host) : ISpeaker
+    {
+        private WindowsVoice Voice
+        {
+            get
+            {
+                if (host.voice is { } made) return made;
+                made = host.voice = new(host.settings.Now.Voice);
+                made.Speaking += on => host.app.Dispatcher.BeginInvoke(() => host.session.IsSpeaking = on && made.IsSpeaking);
+                return made;
+            }
+        }
+        public bool IsSpeaking => host.voice?.IsSpeaking ?? false;
+        public void Speak(string text) => Voice.Speak(text);
+        public void Stop() { host.voice?.Stop(); host.session.IsSpeaking = false; }
     }
 
     /// Listens for the key only while talking is on, and has the model ready by then. Off: the model leaves memory, and the key goes to apps again.
@@ -174,6 +202,7 @@ internal sealed class Host : IDisposable
     private void Ask(string text)
     {
         if (Words.IsStop(text)) { Stop(); return; }   // also when something waits for an answer
+        replies?.Stop();
         if (session.TakeAnswer(text)) return;
         takeover.Forget();
         if (agent!.IsBusy) agent.Stop();
@@ -189,6 +218,7 @@ internal sealed class Host : IDisposable
         talk?.Cancel();
         microphone?.Dispose();
         speech?.Dispose();
+        voice?.Dispose();
         watch?.Dispose();
         server.Dispose();
         hotkey?.Dispose();

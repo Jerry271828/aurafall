@@ -144,6 +144,17 @@ public sealed class AgentTests : IDisposable
         Assert.Equal(PhaseKind.Idle, s.Session.Phase.Kind);
     });
 
+    [Fact] public void OnlyAnswersAreAnswered() => Run(async s =>
+    {
+        var answers = new List<string>();
+        s.Agent.Answered += answers.Add;
+        await s.Ask("say Hello");
+        await s.Agent.Send("wait 2000\nsay never");
+        s.Agent.Stop();   // stopped: nothing to read aloud
+        Assert.Equal(ClaudeCode.Offline, await s.Ask("offline"));
+        Assert.Equal(["Hello", ClaudeCode.Offline], answers);
+    });
+
     [Fact] public void ThePictureGoesAlong() => Run(async s =>
     {
         s.Agent.Look = _ => Task.FromResult<ToolResult?>(new("The screen.", [1, 2, 3]));

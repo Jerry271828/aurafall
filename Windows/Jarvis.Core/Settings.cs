@@ -23,6 +23,10 @@ public sealed record Settings
     /// The key to hold: "rctrl" or a function key.
     public string TalkKey { get; init; } = DefaultTalkKey;
     public const string DefaultTalkKey = "rctrl";
+    /// Answers read aloud by a voice of Windows. Off until the user switches it on.
+    public bool SpeaksReplies { get; init; }
+    /// Its name; empty: Windows' default voice.
+    public string Voice { get; init; } = "";
 
     public const string DefaultShortcut = "ctrl+space";
     public const int MemoryLimit = 4000, InstructionsLimit = 4000;
