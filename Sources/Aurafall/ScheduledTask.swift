@@ -31,6 +31,8 @@ struct ScheduledTask: Codable, Equatable, Identifiable {
     var keepsAwake = true
     var phone: UUID?
     var language = Language.en
+    /// The shortcut it was started from, if any.
+    var shortcut: UUID?
 
     var state = State.waiting
     var made = Date()

@@ -3,6 +3,7 @@ import SwiftUI
 /// Settings › Tasks: what is waiting for its time or its condition, and what came of the rest.
 struct TaskSettings: View {
     @ObservedObject var scheduler = TaskScheduler.shared
+    @ObservedObject var shortcuts = TaskShortcuts.shared
     @State private var draft: TaskDraft?
     @State private var problem: String?
 
@@ -23,6 +24,30 @@ struct TaskSettings: View {
             }
             ForEach(waiting) { task in
                 Section { TaskRow(task: task, scheduler: scheduler, edit: { edit(task) }, run: { run(task) }) }
+            }
+            Section {
+                ForEach(shortcuts.all) { shortcut in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(verbatim: "\(shortcut.number)").font(.title3.monospacedDigit().bold()).frame(width: 30, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(shortcut.action).lineLimit(2)
+                            Text(shortcut.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer()
+                        Button("Edit") { problem = nil; draft = TaskDraft(shortcut) }
+                        Button { shortcuts.remove(shortcut.id) } label: { Image(systemName: "trash") }.help("Delete this shortcut").accessibilityLabel("Delete shortcut \(shortcut.number)")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            } header: {
+                HStack {
+                    Text("Shortcuts")
+                    Spacer()
+                    Button("New shortcut") { problem = nil; draft = TaskDraft(shortcut: shortcuts.free()) }.disabled(shortcuts.free() == nil)
+                }
+            } footer: {
+                Hint("Say or type a shortcut's number to start it, on your Mac or your phone: “27”. It is read back first and starts after your yes.",
+                     more: "Or make one by voice: “Make shortcut 27: when my GPT usage has reset, send Continue in my ChatGPT chat. Check every 5 minutes, give up after 2 hours.” Saving starts nothing. A change counts from the next start: a task already waiting keeps the version you confirmed.")
             }
             if !over.isEmpty {
                 Section("Finished") {
@@ -106,7 +131,8 @@ private struct TaskRow: View {
 
 /// What is being filled in. Nothing counts before Start or Save.
 struct TaskDraft: Identifiable {
-    enum Kind: Hashable { case condition, time }
+    /// `now` only for shortcuts.
+    enum Kind: Hashable { case condition, time, now }
     enum Where: Hashable { case usage, app, page, folder }
 
     let id = UUID()
@@ -116,8 +142,63 @@ struct TaskDraft: Identifiable {
     var place = Where.app, placeText = "", reload = false
     var sends = false, message = "", messageApp = "", chat = ""
     var keepsAwake = true
+    /// For a shortcut: its number, and how long it may go on instead of until when.
+    var isShortcut = false, number: Int?, giveUpMinutes: Int?, oldShortcut: TaskShortcut?
 
     init() {}
+
+    init(shortcut number: Int?) { (isShortcut, self.number) = (true, number) }
+
+    init(_ shortcut: TaskShortcut) {
+        (isShortcut, oldShortcut, number) = (true, shortcut, shortcut.number)
+        (action, every, giveUpMinutes, keepsAwake) = (shortcut.action, shortcut.every, shortcut.giveUpMinutes, shortcut.keepsAwake)
+        switch shortcut.when {
+        case .now: kind = .now
+        case .at(let hour, let minute): (kind, at) = (.time, Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date()) ?? at)
+        case .condition(let text): condition = text
+        }
+        switch shortcut.place {
+        case .usage: place = .usage
+        case .app(let name): (place, placeText) = (.app, name)
+        case .page(let url, let reload): (place, placeText, self.reload) = (.page, url, reload)
+        case .folder(let path): (place, placeText) = (.folder, path)
+        case nil: break
+        }
+        if let sent = shortcut.message { (sends, message, messageApp, chat) = (true, sent.text, sent.app, sent.chat) }
+    }
+
+    /// Nil while something is missing.
+    var shortcut: TaskShortcut? {
+        guard let number else { return nil }
+        let words = placeText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let when: TaskShortcut.When
+        switch kind {
+        case .now: when = .now
+        case .time:
+            let time = Calendar.current.dateComponents([.hour, .minute], from: at)
+            when = .at(hour: time.hour ?? 0, minute: time.minute ?? 0)
+        case .condition: when = .condition(condition)
+        }
+        var shortcut = oldShortcut ?? TaskShortcut(number: number, when: when, action: action)
+        (shortcut.number, shortcut.when, shortcut.action, shortcut.every, shortcut.giveUpMinutes, shortcut.keepsAwake) = (number, when, action, every, giveUpMinutes, keepsAwake)
+        if kind == .condition {
+            guard place == .usage || !words.isEmpty else { return nil }
+            shortcut.place = switch place { case .usage: .usage; case .app: .app(words); case .page: .page(words, reload: reload); case .folder: .folder(words) }
+        }
+        shortcut.message = sends ? .init(text: message, app: messageApp.trimmingCharacters(in: .whitespaces), chat: chat.trimmingCharacters(in: .whitespaces)) : nil
+        return shortcut.tidied
+    }
+
+    private func shortcutProblem(now: Date) -> String? {
+        guard let number, TaskShortcut.numbers.contains(number) else { return "Choose a number from 10 to 99." }
+        if kind == .condition, condition.isEmpty { return "Say when to do it." }
+        if action.isEmpty { return "Say what to do." }
+        if kind == .condition, place == .page, !placeText.hasPrefix("http") { return "The page needs its whole address, starting with https." }
+        if kind == .condition, place != .usage, placeText.isEmpty { return "Choose where to look." }
+        if kind == .condition, every == nil { return "Choose how often to check." }
+        if kind != .now, giveUpMinutes == nil { return kind == .time ? "Choose how long it may still try." : "Choose when to give up." }
+        return shortcut?.problem(now: now) ?? (shortcut == nil ? "Something is missing." : nil)
+    }
     init(_ task: ScheduledTask, asNew: Bool) {
         old = asNew ? nil : task
         (action, every, keepsAwake) = (task.action, task.every, task.keepsAwake)
@@ -151,6 +232,7 @@ struct TaskDraft: Identifiable {
 
     /// What is still in the way of starting it.
     func problem(now: Date = Date()) -> String? {
+        if isShortcut { return shortcutProblem(now: now) }
         if kind == .condition, condition.isEmpty { return "Say when to do it." }
         if action.isEmpty { return "Say what to do." }
         if kind == .condition, place == .page, !placeText.hasPrefix("http") { return "The page needs its whole address, starting with https." }
@@ -164,6 +246,7 @@ struct TaskDraft: Identifiable {
 struct TaskEditor: View {
     @State var draft: TaskDraft
     @ObservedObject var scheduler: TaskScheduler
+    @ObservedObject var shortcuts = TaskShortcuts.shared
     let onDone: () -> Void
     @State private var problem: String?
     @State private var isStarting = false
@@ -174,13 +257,26 @@ struct TaskEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             Form {
+                if draft.isShortcut {
+                    Section {
+                        TextField("Number", value: $draft.number, format: .number.grouping(.never), prompt: Text(verbatim: "27"))
+                    } footer: {
+                        Hint("Say or type it to start the task. Saving starts nothing.")
+                    }
+                }
                 Section("When") {
                     Picker("Start", selection: $draft.kind) {
                         Text("When something happens").tag(TaskDraft.Kind.condition)
                         Text("At a set time").tag(TaskDraft.Kind.time)
+                        if draft.isShortcut { Text("Right away").tag(TaskDraft.Kind.now) }
                     }
-                    if draft.kind == .time {
+                    if draft.kind == .time, draft.isShortcut {
+                        DatePicker("Time", selection: $draft.at, displayedComponents: .hourAndMinute)
+                        Hint("Each start waits for the next time it is that late.")
+                    } else if draft.kind == .time {
                         DatePicker("Time", selection: $draft.at, in: Date()...)
+                    } else if draft.kind == .now {
+                        Hint("As soon as you have said yes and your Mac is free.")
                     } else {
                         TextField("Condition", text: $draft.condition, prompt: Text("My GPT usage has reset"), axis: .vertical)
                         Picker("Look in", selection: $draft.place) {
@@ -210,13 +306,21 @@ struct TaskEditor: View {
                         Hint("Only these words, in this chat, once. If it can't be sent there, it is skipped and you are told.")
                     }
                 }
-                Section(draft.kind == .condition ? "Check and give up" : "Give up") {
+                Section(draft.kind == .condition ? "Check and give up" : draft.kind == .now ? "While it waits" : "Give up") {
                     if draft.kind == .condition {
                         Picker("Check every", selection: $draft.every) {
                             Text("Choose").tag(Int?.none)
                             ForEach(Self.checks + (draft.every.map { Self.checks.contains($0) ? [] : [$0] } ?? []), id: \.self) { Text(StayAwakeRequest.spoken($0, inChinese: false)).tag(Int?.some($0)) }
                         }
                     }
+                    if draft.isShortcut {
+                        if draft.kind != .now {
+                            Picker(draft.kind == .time ? "If it can't then, try for" : "Give up after", selection: $draft.giveUpMinutes) {
+                                Text("Choose").tag(Int?.none)
+                                ForEach(Self.spans + (draft.giveUpMinutes.map { Self.spans.contains($0) ? [] : [$0] } ?? []), id: \.self) { Text(StayAwakeRequest.spoken($0, inChinese: false)).tag(Int?.some($0)) }
+                            }
+                        }
+                    } else {
                     LabeledContent("Give up") {
                         HStack {
                             if let giveUp = draft.giveUp { DatePicker("Give up", selection: Binding(get: { giveUp }, set: { draft.giveUp = $0 }), in: Date()...).labelsHidden() }
@@ -228,16 +332,18 @@ struct TaskEditor: View {
                             .fixedSize()
                         }
                     }
+                    }
                     Toggle("Keep my Mac awake until it's done", isOn: $draft.keepsAwake)
+                    if let old = draft.oldShortcut, shortcuts.started(old) != nil { Hint("A task started from it is waiting or running. It keeps the version you confirmed; a change counts from the next start.") }
                 }
             }
             .formStyle(.grouped).scrollContentBackground(.hidden)
             HStack {
-                Text(problem ?? draft.problem() ?? "").font(.caption).foregroundStyle(problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                Text(problem ?? draft.problem() ?? taken ?? "").font(.caption).foregroundStyle(problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
                 Spacer()
                 if isStarting { ProgressView().controlSize(.small) }
                 Button("Cancel", action: onDone).buttonStyle(.glass).keyboardShortcut(.cancelAction)
-                Button(draft.old == nil ? "Start" : "Save", action: start).buttonStyle(.glassProminent).disabled(draft.problem() != nil || isStarting)
+                Button(draft.old == nil && !draft.isShortcut ? "Start" : "Save", action: start).buttonStyle(.glassProminent).disabled(draft.problem() != nil || taken != nil || isStarting)
             }
             .padding()
         }
@@ -245,7 +351,15 @@ struct TaskEditor: View {
         .onDisappear { scheduler.editing = nil }   // or it would wait for ever
     }
 
+    /// Another shortcut has that number.
+    private var taken: String? { draft.isShortcut ? draft.number.flatMap { shortcuts.taken($0, by: draft.oldShortcut?.id) } : nil }
+
     private func start() {
+        if draft.isShortcut {
+            guard let shortcut = draft.shortcut else { return }
+            do { try shortcuts.save(shortcut); onDone() } catch { problem = (error as? ToolError)?.message ?? error.localizedDescription }
+            return
+        }
         guard let task = draft.task else { return }
         (isStarting, problem) = (true, nil)
         Task {

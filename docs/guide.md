@@ -153,6 +153,7 @@ Say it, from your phone too, or fill it in under **Settings › Tasks**. If some
 - **If you're using the Mac** when it starts, it waits until you leave the mouse and keyboard alone for 3 seconds. The stop button and <kbd>Esc</kbd> <kbd>Esc</kbd> end it.
 - **Your Mac stays awake** until the task is over, unless you turn that off, and until the battery is as low as chosen under Stay awake or the Mac gets too hot. It has to be unlocked, with Aurafall open. With the lid closed, turn on Stay awake too.
 - **If it didn't happen in time,** the task expires and Aurafall tells you, also if it couldn't look.
+- **Shortcuts** keep a task under a number from 10 to 99: "Make shortcut 27: when my GPT usage has reset, send Continue in my ChatGPT chat. Check every 5 minutes, give up after 2 hours." It can also start right away or at a time of day. Saving it starts nothing. Later, say or type just "27" (or "shortcut 27", "二十七"), on the Mac or your phone: Aurafall reads it back and starts it after one yes. Change, move or delete one by voice or in **Settings › Tasks**; a task already waiting keeps the version you confirmed.
 
 ## Safety and privacy
 

@@ -112,6 +112,7 @@ enum SettingsFile {
             teach["briefReplies"] = settings.briefReplies
             file["teach"] = teach
         }
+        if !TaskShortcuts.shared.all.isEmpty, let shortcuts = try JSONSerialization.jsonObject(with: JSONEncoder().encode(TaskShortcuts.shared.all)) as? [Any] { file["shortcuts"] = shortcuts }
         if withNotes {
             var notes: [String: Any] = [:]
             if !settings.customInstructions.isEmpty { notes["customInstructions"] = settings.customInstructions }
@@ -186,6 +187,19 @@ enum SettingsFile {
             if let change = item.change(raw, settings) { add(change) } else { found.skipped.append("\(item.title): not a possible value") }
         }
 
+        // Added to those there are; only a number in both is replaced. Nothing starts.
+        if let raw = file["shortcuts"] {
+            let given = raw as? [Any] ?? [], store = TaskShortcuts.shared, now = store.all, read = shortcuts(from: given, over: now)
+            if read.count < max(given.count, 1) { found.skipped.append("Shortcuts: \(raw is [Any] ? "\(given.count - read.count)" : "all") not readable") }
+            let numbers = Set(read.map(\.number)), new = (now.filter { !numbers.contains($0.number) } + read).sorted { $0.number < $1.number }
+            if !read.isEmpty {
+                add(Change(title: "Shortcuts", old: list(now), new: list(new), isInstruction: true) {
+                    store.replace(with: new)
+                    return { store.replace(with: now) }
+                })
+            }
+        }
+
         let notes = section("notes")
         text(notes["customInstructions"], "Custom instructions", limit: textLimit, \.customInstructions)
         text(notes["memory"], "Memory", limit: Tools.memoryLimit, \.memory)
@@ -214,6 +228,24 @@ enum SettingsFile {
                   !comment.isEmpty, request.count <= 200, reply.count <= 300, comment.count <= 200 else { return nil }
             return .init(request: cleaned(request), reply: cleaned(reply), comment: cleaned(comment))
         }
+    }
+    /// Each is checked as if it were made here. One that is the same as the one under its number here stays that one.
+    private static func shortcuts(from raw: [Any], over now: [TaskShortcut]) -> [TaskShortcut] {
+        var found: [Int: TaskShortcut] = [:]
+        for one in raw.prefix(TaskShortcut.numbers.count) {
+            guard JSONSerialization.isValidJSONObject(one), let data = try? JSONSerialization.data(withJSONObject: one), var shortcut = (try? JSONDecoder().decode(TaskShortcut.self, from: data))?.tidied,
+                  found[shortcut.number] == nil, shortcut.action.count <= ScheduledTask.textLimit, shortcut.problem() == nil else { continue }
+            shortcut.action = cleaned(shortcut.action)
+            if case .condition(let text) = shortcut.when { shortcut.when = .condition(cleaned(text)) }
+            if let message = shortcut.message { shortcut.message = .init(text: cleaned(message.text), app: cleaned(message.app), chat: cleaned(message.chat)) }
+            let here = now.first { $0.number == shortcut.number }
+            shortcut.id = here.flatMap { var same = shortcut; same.id = $0.id; return same == $0 ? $0.id : nil } ?? UUID()
+            found[shortcut.number] = shortcut
+        }
+        return found.values.sorted { $0.number < $1.number }
+    }
+    private static func list(_ shortcuts: [TaskShortcut]) -> String {
+        shortcuts.map { $0.readBack(in: .en) }.joined(separator: "\n\n")
     }
     private static func list(_ lessons: [Teaching.Lesson]) -> String {
         lessons.map { "\($0.request) (\($0.facts))\n→ \($0.wanted.isEmpty ? "Nothing" : $0.wanted)" }.joined(separator: "\n\n")

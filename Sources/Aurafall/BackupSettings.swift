@@ -30,7 +30,7 @@ struct BackupSettings: View {
             }
             if let news { Text(news.text).font(.caption).foregroundStyle(news.isGood ? AnyShapeStyle(.green) : AnyShapeStyle(.red)) }
         } footer: {
-            Hint("Your settings and Teach answers as a file, to keep or to take to another Mac.",
+            Hint("Your settings, Teach answers and shortcuts as a file, to keep or to take to another Mac.",
                  more: "Passwords, keys, paired phones, your voice and safety settings are never in it.")
         }
         .sheet(item: $found) { found in

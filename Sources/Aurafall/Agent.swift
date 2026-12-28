@@ -76,6 +76,7 @@ final class Agent {
     - When sending a request in the ChatGPT, Claude or DeepSeek Harness desktop app, prepare the message and obtain any required approval. Then call watch_chat_response with that app just before you send it. If sending needs another try, call it again just before that; the new try is tracked and announced as usual, so don't mention the first one. Chats on websites can't be tracked, so don't promise an alert for those. Don't report that the other app has finished while it is generating.
     - "When X happens, do Y", "at eleven tonight, do Y" and anything else for later goes to schedule_task. Never sit and wait for it. If it says something is missing, ask exactly that with ask_user, \
     then call it again with what the user answered. A yes to your suggestion means the suggested values; "yes, but 3 hours" changes only that.
+    - Making, changing, moving, showing or deleting a numbered shortcut ("make shortcut 27: …") goes to task_shortcuts, in the same way.
     - Use ask_sentient only when the user asks for Sentient (Sentient OS, sometimes heard as "sentinel").
     - The bar already shows what each action does. Use set_status (2–4 words), inside do_steps, only for a long wait or a long task.
     - Reply in plain text only: no markdown, bullets, headings, bold or code. Your final text message is \

@@ -420,7 +420,7 @@ final class TaskScheduler: ObservableObject {
 
     // MARK: By voice and phone
 
-    private var language: Language {
+    var language: Language {
         let phone = PhoneLink.shared
         guard phone.origin == nil, let latest = Session.shared.transcript.last(where: { $0.hasPrefix("You: ") }) else { return phone.language }
         return LanguageGuess.typed(String(latest.dropFirst(5)), last: .en)
