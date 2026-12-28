@@ -52,20 +52,29 @@ final class PhoneConnection {
         }
     }
 
-    func send(_ data: Data, isLast: Bool = false) async {
+    /// The last thing can only follow what is part of the same answer.
+    func send(_ data: Data, isLast: Bool = false, isAnswer: Bool = false) async {
         sending += 1
         await withCheckedContinuation { c in
-            conn.send(content: data, contentContext: isLast ? .finalMessage : .defaultMessage, isComplete: isLast, completion: .contentProcessed { _ in c.resume() })
+            conn.send(content: data, contentContext: isLast || isAnswer ? .finalMessage : .defaultMessage, isComplete: isLast, completion: .contentProcessed { _ in c.resume() })
         }
         sending -= 1
     }
 
     /// Answers, then lets the other side finish: closing while it still sends would throw the answer away.
-    func finish(_ answer: PhoneAnswer, linger: TimeInterval) async {
-        await send(answer.head() + answer.body, isLast: true)
+    func finish(_ answer: PhoneAnswer, linger: TimeInterval) async { await finish(sending: answer.head() + answer.body, linger: linger) }
+    private func finish(sending last: Data, linger: TimeInterval) async {
+        await send(last, isLast: true)
         close(after: linger)
         while await receive() != nil {}
         close()
+    }
+
+    /// Sends an answer piece by piece, as it is being made.
+    func pour(_ type: String, linger: TimeInterval, _ next: () async -> Data?) async {
+        await send(PhoneAnswer(type: type).head(isStream: true), isAnswer: true)
+        while let piece = await next() { await send(piece, isAnswer: true) }
+        await finish(sending: Data(), linger: linger)
     }
 
     /// Stays until the phone leaves or is thrown out.

@@ -61,7 +61,7 @@ class EndOfSpeech(private var background: Double = 0.0, private val nothingAfter
 
     companion object {
         const val MAX_MS = 60_000
-        const val PAUSE_MS = 1_300
+        const val PAUSE_MS = 900
         const val NOTHING_MS = 7_000
         const val MIN_SPEECH_MS = 150
         const val WARM_UP_MS = 150

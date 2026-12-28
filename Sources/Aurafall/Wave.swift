@@ -27,11 +27,16 @@ enum Wave {
         return nil
     }
 
-    static func encode(_ samples: [Float], rate: Int) -> Data {
+    static func encode(_ samples: [Float], rate: Int) -> Data { file(bytes(samples), rate: rate) }
+
+    /// 16-bit mono samples without a header.
+    static func bytes(_ samples: [Float]) -> Data { samples.map { Int16(max(-1, min(1, $0)) * 32767).littleEndian }.withUnsafeBytes { Data($0) } }
+
+    static func file(_ sound: Data, rate: Int) -> Data {
         func little<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
-        let size = UInt32(samples.count * 2)
+        let size = UInt32(sound.count)
         var file = Data("RIFF".utf8) + little(36 + size) + Data("WAVEfmt ".utf8) + little(UInt32(16)) + little(UInt16(1)) + little(UInt16(1))
         file += little(UInt32(rate)) + little(UInt32(rate * 2)) + little(UInt16(2)) + little(UInt16(16)) + Data("data".utf8) + little(size)
-        return file + samples.map { Int16(max(-1, min(1, $0)) * 32767).littleEndian }.withUnsafeBytes { Data($0) }
+        return file + sound
     }
 }

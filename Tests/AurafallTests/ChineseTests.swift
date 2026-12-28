@@ -100,7 +100,7 @@ extension SharedAgentTests {
         let told = FileManager.default.temporaryDirectory.appendingPathComponent("told-\(UUID().uuidString)"), claude = try listeningClaude(told)
         scene.settings.claudePath = claude.path
         defer { link.chineseVoice = voice; scene.settings.claudePath = silentClaude; scene.end(); [told, claude].forEach { try? FileManager.default.removeItem(at: $0) } }
-        link.chineseVoice = { { text in [Float](repeating: 0.1, count: 1000 + text.count) } }
+        link.chineseVoice = { { $1([Float](repeating: 0.1, count: 1000 + $0.count)) } }
         let phone = try scene.pair(), other = try scene.pair("Other")
         func state(_ token: String) async throws -> [String: Any] { try await scene.ask("GET", "/v1/state", token).json }
         func shown(_ key: String) async throws -> String? { try await state(phone.token)[key] as? String }

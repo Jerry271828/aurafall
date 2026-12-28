@@ -146,6 +146,8 @@ final class Voice {
         tap.setMuted(muted, overhearing: self.reply != nil)
     }
     private var reply: String?   // nil once somebody has talked over it
+    /// More of the same reply is on its way.
+    func replyGoesOn(_ whole: String) { if reply != nil { reply = whole } }
     var canBeTalkedOver: Bool { reply != nil }
     private var isLookingWhoTalks = false, hasTalkedOver = false, interruption = TalkOver.Interruption()
 
@@ -155,10 +157,10 @@ final class Voice {
         isLookingWhoTalks = true
         defer { isLookingWhoTalks = false }
         let heard = await OwnWords().words(in: tap.talkOver.words())
-        guard self.reply == reply, Session.shared.micOn, let text = heard.text.map(HeardNames.correct) else { return }
+        guard let now = self.reply, now.hasPrefix(reply), Session.shared.micOn, let text = heard.text.map(HeardNames.correct) else { return }
         let isStop = Session.shared.asksToStop(text)
         let addressed = Self.name.isNamedGoodbye(text) || Self.name.rest(of: text) == ""
-        guard heard.who != .someoneElse || isStop, interruption.isReal(Self.words(text), over: Self.words(reply), isStop: isStop || addressed, isSure: tap.talkOver.knowsTheRoom) else { return }
+        guard heard.who != .someoneElse || isStop, interruption.isReal(Self.words(text), over: Self.words(now), isStop: isStop || addressed, isSure: tap.talkOver.knowsTheRoom) else { return }
         letThemTalk()
         Speaker.shared.stop()
     }
