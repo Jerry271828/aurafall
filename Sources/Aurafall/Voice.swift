@@ -153,7 +153,7 @@ final class Voice {
 
     /// Somebody seems to talk over the reply. If they do, it stops, and what they have said so far is the beginning of a request.
     private func talkedOver() async {
-        guard let reply, !isLookingWhoTalks else { return }
+        guard let reply, reply != Self.greeting, !isLookingWhoTalks else { return }   // that is over in a moment, and what is left of its sound could be a "hey"
         isLookingWhoTalks = true
         defer { isLookingWhoTalks = false }
         let heard = await OwnWords().words(in: tap.talkOver.words())
@@ -171,11 +171,20 @@ final class Voice {
     /// The reply is over. Somebody may have begun to talk in its last moment.
     func heardOut() async {
         while isLookingWhoTalks { try? await Task.sleep(for: .milliseconds(15)) }
+        if reply == Self.greeting {
+            let text = await Dictation.shared.transcribe(tap.talkOver.words()) ?? ""
+            guard reply == Self.greeting else { return }
+            holdsHi = !Self.withoutGreeting(text).isEmpty || tap.talkOver.endsInWords(Self.greetingGone)
+            reply = nil
+            return tap.takeOver()
+        }
         if reply != nil, interruption.isLikely() { letThemTalk() }
     }
 
     func stop() {
         ear = OwnWords()
+        greeting?.cancel()
+        (wasGreeted, holdsHi) = (false, false)
         follower?.cancel()
         follower = nil
         Agent.shared.cancelEarly()
@@ -191,6 +200,26 @@ final class Voice {
     }
 
     // MARK: "Hi Jarvis"
+
+    static let greeting = "Hi!", farewell = "Bye!"
+    /// Its own "Hi" may be in the recording of the first request, if somebody spoke at the same time or the speakers are slow.
+    private var wasGreeted = false, holdsHi = false
+    private static let greetAfter: TimeInterval = 0.5, greetingGone: TimeInterval = 0.25, stillTheName: TimeInterval = 0.3
+    static func withoutGreeting(_ text: String) -> String {
+        text.replacingOccurrences(of: #"^\s*((hi|hey|high|hello|hai|ha|ah|uh|oh)\b[\s,.!?]*)+"#, with: "", options: [.regularExpression, .caseInsensitive])
+    }
+
+    /// Says hi once whoever called it waits for that. If they go on talking, that is answer enough.
+    private func greet(after nameEnded: Date) async {
+        while tap.quietTime < Self.greetAfter {
+            try? await Task.sleep(for: .milliseconds(20))
+            guard !Task.isCancelled, tap.lastLoud.timeIntervalSince(nameEnded) < Self.stillTheName else { return }
+        }
+        guard Session.shared.micOn, Session.shared.input.isEmpty, liveText.isEmpty else { return }
+        wasGreeted = true
+        Speaker.shared.greet()
+    }
+    private var greeting: Task<Void, Never>?
 
     private static var name: WakeName { WakeName(AppSettings.shared.wakeName) }
 
@@ -263,7 +292,7 @@ final class Voice {
                 let text = await Dictation.shared.transcribe(samples)
                 guard !Task.isCancelled else { return }
                 guard let text else { continue }
-                if isLeaving(text, atPause: isPause) { return Session.shared.leave() }
+                if isLeaving(text, atPause: isPause) { return Session.shared.leave(aloud: true) }
                 guard let rest = Self.name.rest(of: text) else { continue }
                 if Self.isScreenLocked() {   // also if it only just was
                     if who.isObeyed {
@@ -292,7 +321,7 @@ final class Voice {
                !Task.isCancelled, tap.lastLoud == voiceEnd,
                let retry = await Dictation.shared.transcribe(part.samples),
                !Task.isCancelled, tap.lastLoud == voiceEnd, !Self.isScreenLocked(), !LiveGuide.shared.active, !Away.isUserGone() {
-                if Session.shared.isOpen && Self.name.isNamedGoodbye(retry) { return Session.shared.leave() }
+                if Session.shared.isOpen && Self.name.isNamedGoodbye(retry) { return Session.shared.leave(aloud: true) }
                 if Self.name.rest(of: retry) == "" {
                     tap.drop(part.start)   // measure proximity from the greeting alone
                     return await wake(saying: "")
@@ -304,7 +333,7 @@ final class Voice {
             for share in isMixed ? await OwnWords().pick(from: heard).shares : [] {
                 let text = await Dictation.shared.transcribe(share.sound) ?? ""
                 guard !Task.isCancelled else { return }
-                if isLeaving(text, atPause: isPause) { return Session.shared.leave() }
+                if isLeaving(text, atPause: isPause) { return Session.shared.leave(aloud: true) }
                 if let rest = Self.name.rest(of: text), !Self.isScreenLocked() { return await wake(saying: rest) }
             }
             if isPause, who == .someoneElse, !isMixed, tap.lastLoud == voiceEnd { tap.keepLast(Self.nameOnset) }   // the owner may be the next to speak
@@ -341,13 +370,18 @@ final class Voice {
         }
         (follower, partials, liveText, liveTextChanged) = (nil, recognizer, rest, Date())
         tap.reset(sink: recognizer, keepSamples: true)
+        let greets = rest.isEmpty && Speaker.shared.answersToItsName
+        session.isWordEnough = greets
         session.micOn = true
+        (wasGreeted, holdsHi) = (false, false)
+        if greets { greeting = Task { await greet(after: nameEnded) } }
         if !isDone || tap.lastLoud != nameEnded { follow() }   // still talking, or again already
     }
 
     /// Said again while it is already listening, its name isn't part of the request.
     private func withoutName(_ text: String) -> String {
-        AppSettings.shared.wakeByName ? Self.name.rest(of: text) ?? text : text
+        if AppSettings.shared.wakeByName, let rest = Self.name.rest(of: text) { return rest }
+        return wasGreeted ? Self.withoutGreeting(text) : text
     }
     static func isGoodbye(_ text: String) -> Bool { name.isGoodbye(text) }
     static func endsInGoodbye(_ text: String) -> Bool { name.bye(in: text).isLast }
@@ -475,7 +509,7 @@ final class Voice {
                    tap.quietTime >= Self.looks[1], AudioTap.clearName(in: said) != nil,
                    tap.lastLoud == voiceEnd {
                     session.input = ""
-                    return session.leave()
+                    return session.leave(aloud: true)
                 }
                 looked += 1
                 // A later filtered pass can invalidate a provisional mixed transcript.
@@ -502,9 +536,9 @@ final class Voice {
             guard looked == Self.looks.count else { continue }
             // Of a mumbled short command, Apple's recognizer may get what the model didn't. With fewer words it may only be the beginning.
             if let said = transcript, !isInstant, who.isObeyed, !ear.isCut, Self.words(liveText).count >= Self.words(said).count, session.isInstant(liveText) { (transcript, isInstant) = (liveText, true) }
-            if let transcript, who != .someoneElse, Self.isGoodbye(transcript) {   // too short to be sure who it was, and harmless
+            if let transcript, who != .someoneElse, Self.isGoodbye(transcript), !holdsHi {   // too short to be sure who it was, and harmless
                 session.input = ""
-                return session.leave()
+                return session.leave(aloud: true)
             }
             if transcript == "" {   // only its name
                 _ = tap.takeSamples()
@@ -596,13 +630,13 @@ final class Voice {
         if Self.isScreenLocked(), !session.asksToStop(heard) { listening.cancel(); return stop() }   // locked while they were talking
         if ear.isOwner || !VoiceCheck.shared.isOn { session.input = "" }   // what others say never got there
         let isHush = hasTalkedOver && session.isFree && Self.onlyAsksForQuiet(heard)
-        hasTalkedOver = false
+        (hasTalkedOver, wasGreeted, holdsHi) = (false, false, false)
         let isIgnored = isHush || !who.isObeyed && !session.asksToStop(heard) && !(who == .unsure && Self.isGoodbye(heard))
         if isIgnored, !isHush, !heard.isEmpty { VoiceCheck.shared.turnedAway(who) }
         if heard.isEmpty || isIgnored { Agent.shared.cancelEarly() } else {
             let next = Agent.shared.opened   // they may already be saying something else
             Agent.shared.opened = opened
-            session.submit(heard, note: note(on: heard, live: live, by: who, ear))
+            session.submit(heard, note: note(on: heard, live: live, by: who, ear), isSpokenHere: true)
             Agent.shared.opened = next
         }
         await listening.value

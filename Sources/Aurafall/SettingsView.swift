@@ -60,7 +60,10 @@ struct GeneralSettings: View {
                 Toggle("Listening sounds", isOn: $settings.listeningSounds)
                 Toggle("Listen for its name", isOn: $settings.wakeByName)
                     .onChange(of: settings.wakeByName) { Voice.shared.updateStandby() }
-                if settings.wakeByName { TextField("Name", text: $settings.wakeName, prompt: Text(WakeName.standard)) }
+                if settings.wakeByName {
+                    TextField("Name", text: $settings.wakeName, prompt: Text(WakeName.standard))
+                    Toggle("Say hi and bye back", isOn: $settings.greetsBack).disabled(!settings.speakReplies)
+                }
             } header: { Text("Voice") } footer: {
                 Hint("“Hi \(settings.wakeName.isEmpty ? WakeName.standard : settings.wakeName)” opens the bar, “bye” closes it.",
                      more: "The microphone stays on, so macOS shows its orange dot. Until it hears the name, nothing leaves this Mac or is kept. To be heard from further away, turn up Input volume in System Settings › Sound › Input.")

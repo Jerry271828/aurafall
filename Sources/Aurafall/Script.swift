@@ -7,6 +7,7 @@ final class Script {
     var text: String { parts.joined(separator: " ") }
     /// Called whenever there is more.
     var onMore: (() -> Void)?
+    var isBrief = false   // nothing follows it, not even the usual pause
     private let limit: Int   // characters
     private var waiting: [CheckedContinuation<Void, Never>] = []
 
