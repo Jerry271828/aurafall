@@ -118,6 +118,11 @@ final class Session: ObservableObject {
         if Self.isComplaint(text), let last = lastRoutine, Date().timeIntervalSince(last.at) < 60 { Routine.forget(last.request) }
         lastRoutine = nil
         Performance.trace.emitEvent("Route")
+        if isFree, let number = TaskShortcut.number(in: text) {   // a shortcut's number, said or typed alone
+            ReactionLog.shared.chose("task shortcut")
+            Agent.shared.cancelEarly()
+            return TaskShortcuts.shared.start(number, said: text, from: phone)
+        }
         if let quick = quickRoutes(text) {
             ReactionLog.shared.chose("shortcut", apps: quick.compactMap { if case .openApp(let app) = $0 { app } else { nil } })
             Agent.shared.cancelEarly()
@@ -198,7 +203,7 @@ final class Session: ObservableObject {
     }
 
     /// Whether this can be done without Claude.
-    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || quickRoutes(text) != nil || (isFree && Routine.replay(text) != nil && !ReactionLog.shared.knowsBetter(text)) }
+    func isInstant(_ text: String) -> Bool { asksToStop(text) || Voice.isGoodbye(text) || isTasteComment(text) || Unlock.rest(of: text) == "" || (isFree && TaskShortcut.number(in: text) != nil) || quickRoutes(text) != nil || (isFree && Routine.replay(text) != nil && !ReactionLog.shared.knowsBetter(text)) }
 
     private var lastRoutine: (request: String, at: Date)?
     static func isComplaint(_ text: String) -> Bool {
@@ -233,7 +238,7 @@ final class Session: ObservableObject {
     }
 
     /// Shows, speaks and remembers the outcome of something done without Claude.
-    private func finish(_ text: String, _ outcome: String, spoken: Bool = true) {
+    func finish(_ text: String, _ outcome: String, spoken: Bool = true) {
         reply = outcome
         log("You: \(text)")
         Agent.record("User: \(text)")
@@ -394,8 +399,8 @@ final class Session: ObservableObject {
     /// Whether what waits for a yes is a task to schedule, read back as a whole. See `TaskAnswer`. See `TaskAnswer`.
     private(set) var confirmsTask = false
 
-    /// `takesYes`: true if only a yes will do, false if it may go ahead by itself, whoever asked.
-    func confirm(_ description: String, seconds: Double, takesYes: Bool? = nil, asTask: Bool = false) async -> Bool {
+    /// `takesYes`: true if only a yes will do, false if it may go ahead by itself, whoever asked. `spoken`: the question as it is said, if not "Should I go ahead?" and the description.
+    func confirm(_ description: String, seconds: Double, takesYes: Bool? = nil, asTask: Bool = false, spoken: String? = nil) async -> Bool {
         if takesYes == nil, TaskScheduler.shared.isActing, await TaskScheduler.shared.isCovered(description) { return true }   // agreed to when it was scheduled
         resolveConfirm(false)   // only one at a time
         confirmsTask = asTask
@@ -404,7 +409,7 @@ final class Session: ObservableObject {
         (confirmLimit, confirmNeedsYes, confirmID) = (seconds, needsYes, UUID())
         phase = .confirming(description)
         confirmRemaining = seconds
-        if needsYes { Speaker.shared.say("\(Language.of(description, expecting: PhoneLink.shared.language).own("Should I go ahead?")) \(description)") }
+        if needsYes { Speaker.shared.say(spoken ?? "\(Language.of(description, expecting: PhoneLink.shared.language).own("Should I go ahead?")) \(description)") }
         BarController.shared.reveal()   // it goes ahead by itself, so the user has to see it
         if !needsYes { Hotkey.shared.setTabCaptured(true) }   // two minutes is long enough to press Tab for something else
         confirmTask?.cancel()

@@ -39,7 +39,7 @@ enum Tools {
         "y": prop("number", ""),
     ]
 
-    static let definitions: [[String: Any]] = baseDefinitions + ScheduledTask.tools + PowerTools.definitions
+    static let definitions: [[String: Any]] = baseDefinitions + ScheduledTask.tools + [TaskShortcut.definition] + PowerTools.definitions
 
     /// A step the way Claude writes it, {"press_keys": "return"} or {"wait": {"until": "prompt"}}, in the form the rest of Aurafall uses.
     /// The user waits while Claude writes, and with "tool", "args" and "keys" in every step that is a seventh more.
@@ -324,6 +324,7 @@ enum Tools {
             return ToolResult(text: StayAwakeRequest.describe(away, inChinese: isChinese))
         case ScheduledTask.toolName: return try await TaskScheduler.shared.schedule(a)
         case ScheduledTask.manageName: return try await TaskScheduler.shared.manage(a)
+        case TaskShortcut.toolName: return try await TaskShortcuts.shared.handle(a)
         case "agent_results":
             session.phase = .acting("Waiting for agents")
             return ToolResult(text: await AgentJobs.shared.results(waitingUpTo: min(300, max(0, double(a["wait_seconds"]) ?? 0)), ids: (a["ids"] as? [Int]).map { Set($0) }, first: a["first"] as? Bool == true))

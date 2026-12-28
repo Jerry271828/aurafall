@@ -351,7 +351,8 @@ private let noon = Date(timeIntervalSince1970: 1_798_372_800)   // Sunday 2026-1
     let other = try await stage.add { ($0.trigger, $0.every, $0.place, $0.giveUp) = (.now, nil, nil, stage.now + 900) }
     await stage.step(after: 900)
     #expect(stage.task(other)?.state == .expired && stage.task(other)?.result?.contains("wasn't ready in time") == true)
-    // It survives a restart.
+    // It survives a restart. A task without a shortcut has no word of it in what is saved.
+    #expect(!String(decoding: try JSONEncoder().encode(stage.scheduler.tasks), as: UTF8.self).contains("shortcut"))
     #expect(stage.make().tasks.map(\.trigger) == [.now, .now])
 }
 
