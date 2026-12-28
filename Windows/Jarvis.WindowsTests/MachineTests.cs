@@ -12,7 +12,7 @@ internal sealed class TestWindow : IDisposable
     public readonly Process Process;
     public TestWindow(string program = "TestApp", string title = "Test window") =>
         Process = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, program + ".exe")) { ArgumentList = { file, title }, UseShellExecute = false })!;
-    public string[] Notes { get { try { return File.ReadAllLines(file); } catch (IOException) { return []; } } }
+    public string[] Notes { get { using var open = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)); return open.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries); } }
     public Task Has(string note) => Desk.Until(() => Notes.Contains(note), () => $"“{note}” is noted. Last came: {string.Join(" | ", Notes.TakeLast(6))}");
     public async Task Ready() { await Has("shown"); await Task.Delay(200); }
     public void Dispose() { try { Process.Kill(); Process.WaitForExit(5000); } catch (InvalidOperationException) { } File.Delete(file); }

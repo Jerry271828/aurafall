@@ -101,6 +101,8 @@ internal static class Desk
     /// Leaves an open Start menu, which some of these machines begin with.
     public static async Task CloseMenus()
     {
+        // GitHub's Windows 11 keeps offering to install Linux, in a window that comes to the front by itself. Only there: elsewhere it may be somebody's work.
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true") foreach (var p in Process.GetProcessesByName("wsl")) try { p.Kill(); } catch (Exception) { }
         for (int i = 0; i < 5 && Jarvis.App.OpenWindows.Front()?.App is "SearchHost" or "StartMenuExperienceHost"; i++) { Tap(0x1B); await Task.Delay(500); }
     }
     public static void Tap(params byte[] together) => Keys([.. together.Select(k => (k, true)), .. together.Reverse().Select(k => (k, false))]);

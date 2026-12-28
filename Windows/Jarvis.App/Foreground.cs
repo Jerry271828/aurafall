@@ -20,6 +20,7 @@ internal static class Foreground
             // An open Start menu keeps the keyboard until it is closed.
             if (attempt > 0 && front != 0 && menus.Contains(Native.ProgramOf(Native.ProcessOf(front))))
             {
+                await Hands.FreeKeys(pass);   // the user may still hold the shortcut, and Ctrl+Esc opens the Start menu
                 Hands.Press(escape, pass);
                 await Task.Delay(250, pass);
             }

@@ -18,6 +18,18 @@ public sealed class BarTests
         await Desk.Until(() => jarvis.Reply(bar) == "And again", "the second answer is shown");
     });
 
+    [Fact] public void OpensOverTheStartMenu() => Desk.Run(async () =>
+    {
+        await Desk.CloseMenus();
+        using var jarvis = new RunningJarvis();
+        var bar = await jarvis.Bar();
+        await Task.Delay(1500);
+        Desk.Tap(0x5B);
+        await Desk.Until(() => OpenWindows.Front()?.App is "SearchHost" or "StartMenuExperienceHost", () => "the Start menu is open. In front is " + OpenWindows.Front()?.App);
+        await jarvis.Ask("say Over the menu");
+        await Desk.Until(() => jarvis.Reply(bar) == "Over the menu", "the answer is shown");
+    });
+
     [Fact] public void TheCursorIsInTheFieldAtOnce() => Desk.Run(async () =>
     {
         var bar = new BarWindow(new Session());

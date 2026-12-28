@@ -86,6 +86,7 @@ internal sealed class BarWindow : Window
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(PutInPlace);
         reading.Tick += (_, _) => { reading.Stop(); if (!session.IsWorking && !HasKeyboard && !IsMouseOver) Hide(); else if (!session.IsWorking) reading.Start(); };
         SourceInitialized += (_, _) => Look.HideFromCapture(this);
+        IsVisibleChanged += (_, _) => { if (!IsVisible) taking?.Cancel(); };
         FocusManager.SetFocusedElement(this, input);
         Refresh();
     }
@@ -132,12 +133,17 @@ internal sealed class BarWindow : Window
         _ = TakeKeyboard();
     }
 
+    private CancellationTokenSource? taking;
     private async Task TakeKeyboard()
     {
+        // Only the latest wish counts: two at once would fight over the keyboard.
+        taking?.Cancel();
+        var pass = (taking = new()).Token;
         void Focus() { input.Focus(); Keyboard.Focus(input); }
         Activate();
         Focus();
-        try { await Jarvis.App.Foreground.Take(new WindowInteropHelper(this).Handle, default); } catch (ToolException) { }   // then the user has to click into it
+        try { await Jarvis.App.Foreground.Take(new WindowInteropHelper(this).Handle, pass); } catch (Exception e) when (e is ToolException or OperationCanceledException) { }   // then the user has to click into it
+        if (pass.IsCancellationRequested) return;
         // A window that has just been made only takes the cursor once it has been laid out.
         await Dispatcher.Yield(DispatcherPriority.Input);
         if (IsVisible && HasKeyboard) Focus();

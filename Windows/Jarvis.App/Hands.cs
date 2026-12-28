@@ -160,10 +160,24 @@ internal static class Hands
             }
             else if (hasKeys && rune.IsBmp && KeyFor((char)rune.Value, layout) is { } key)
             {
-                if (key.IsShifted) batch.Add(Key(0x10, true));
+                if (key.IsShifted)
+                {
+                    // Shift gets a moment of its own on both sides, as with fingers: some apps look at it a little later than at the key.
+                    await Flush();
+                    StillThere();
+                    Send(pass, Key(0x10, true));
+                    try
+                    {
+                        await Task.Delay(12, pass);
+                        Send(pass, Key(key.Code, true), Key(key.Code, false));
+                        await Task.Delay(12, pass);
+                    }
+                    finally { SendAlways(Key(0x10, false)); }   // also when stopped
+                    await Task.Delay(8, pass);
+                    continue;
+                }
                 batch.Add(Key(key.Code, true));
                 batch.Add(Key(key.Code, false));
-                if (key.IsShifted) batch.Add(Key(0x10, false));
                 if (batch.Count >= 8) await Flush();   // about 400 letters a second; much faster than that, some apps lose a few
             }
             else
@@ -188,13 +202,13 @@ internal static class Hands
     }
 
     /// With Ctrl or the Windows key held, letters would be shortcuts.
-    private static async Task FreeKeys(CancellationToken pass)
+    internal static async Task FreeKeys(CancellationToken pass)
     {
         for (int i = 0; i < 40; i++)
         {
             if (modifiers.All(m => Native.GetAsyncKeyState(m.Code) >= 0) && Native.GetAsyncKeyState(0x5C) >= 0) return;
             await Task.Delay(50, pass);
         }
-        throw new ToolException("The user is holding down Ctrl, Alt, Shift or the Windows key, so nothing was typed.");
+        throw new ToolException("The user is holding down Ctrl, Alt, Shift or the Windows key, so nothing was done.");
     }
 }
