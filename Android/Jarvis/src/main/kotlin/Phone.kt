@@ -16,6 +16,8 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
+import computer.iroh.IrohAndroid
+import computer.iroh.SecretKey
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.util.UUID
@@ -24,6 +26,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
@@ -127,6 +130,10 @@ class Phone(private val context: Context) {
 
     var visible = false
     var headsetSession = false
+    /** Off the screen it stays in touch, so that alerts come at once. */
+    var staysConnected by vault::staysConnected
+    /** [TalkService] is on. */
+    var isKept = false
     var pending = if (vault.consented) null else vault.load()
         private set
 
@@ -152,17 +159,37 @@ class Phone(private val context: Context) {
     // MARK: Pairing
 
     private fun use(paired: Paired) {
-        mac = Mac(PairingLink.address(paired.host), paired.token)
+        mac = Mac(route(paired.host, paired.ticket), paired.token)
         update { Ui(macName = paired.name) }
     }
 
+    /** Without a [ticket], or as long as that way doesn't work, it is the [host] on Tailscale, if there is one. */
+    private fun route(host: String, ticket: String?): Route {
+        val other = if (host.isEmpty()) null else HttpRoute(PairingLink.address(host))
+        val direct = ticket?.let {
+            IrohAndroid.installAndroidContext(context)
+            DirectRoute(it, vault.device { SecretKey.generate().toBytes() })
+        }
+        return if (direct != null && other != null) EitherRoute(direct, other) else direct ?: other ?: throw IllegalArgumentException("No way to the Mac")
+    }
+
     /** Returns what went wrong, or null. */
-    suspend fun pair(link: PairingLink): String? = try {
-        val (token, name) = Mac(PairingLink.address(link.host)).pair(link.code, phoneName())
-        val paired = Paired(link.host, name ?: link.host.substringBefore('.'), token)
+    suspend fun pair(link: PairingLink): String? {
+        // Two connections of the same phone would get in each other's way.
+        val old = mac
+        val wasOn = following != null
+        disconnect()
+        old?.rest()
+        return meet(link).also { if (it != null && wasOn) connect() }
+    }
+
+    private suspend fun meet(link: PairingLink): String? = try {
+        val mac = Mac(route(link.host, link.ticket))
+        val welcome = try { mac.pair(link.code, phoneName()) } finally { withContext(NonCancellable) { mac.rest() } }
+        val host = link.host.ifEmpty { welcome.host.orEmpty().takeIf { PairingLink.isMac(it) }.orEmpty() }
+        val paired = Paired(host, welcome.name ?: link.host.substringBefore('.').ifEmpty { "Mac" }, welcome.token, link.ticket)
         vault.save(paired)
         vault.usedCode = link.code
-        disconnect()
         use(paired)
         null
     } catch (e: Refused) { e.message } catch (e: IOException) {
@@ -186,6 +213,7 @@ class Phone(private val context: Context) {
                 if (e is CancellationException) throw e
                 update { copy(notice = context.getString(R.string.unpair_no_answer, BuildConfig.NAME)) }
             }
+            old?.rest()
         }
     }
 
@@ -248,6 +276,7 @@ class Phone(private val context: Context) {
         voice.cancelChildren()
         narrator.giveUp()
         sound.close()
+        mac?.let { scope.launch { it.rest() } }
         update { Ui(macName = macName) }
     }
 

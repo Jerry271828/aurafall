@@ -52,6 +52,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("speakReplies", store: .app) var speakReplies = true
     @AppStorage("voiceID", store: .app) var voiceID = ""                          // empty = best installed voice
     @AppStorage("phoneLink", store: .app) var phoneLink = false                   // lets paired phones control this Mac
+    @AppStorage("directLink", store: .app) var directLink = false                 // phones reach this Mac without Tailscale
     @AppStorage("understandChinese", store: .app) var understandChinese = false   // speech from phones set to Chinese
     @AppStorage("onboarded", store: .app) var onboarded = false
     @AppStorage("claudePath", store: .app) var claudePath = ""

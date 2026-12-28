@@ -26,6 +26,8 @@ The [iOS companion](../iOS/README.md) is built locally. See the [mobile release 
 headphones ⇄ phone (web, iOS or Android app) ⇄ Tailscale ⇄ `tailscale serve` (HTTPS) ⇄ 127.0.0.1:47615 in Aurafall
 ```
 
+Without Tailscale, the Android app and `DirectLink` find each other with [iroh](https://github.com/n0-computer/iroh-ffi) by their public keys (protocol `aurafall-phone/1`). Each request is the same HTTP on a stream of its own; `Host` doesn't matter there, and there is no web app. The phone's key is kept with its pairing, and its token counts only together with it. A device that isn't paired gets one request, to pair. The code then reads `aurafall://pair?link=<iroh ticket>&code=<code>`, and the answer to `/v1/pair` also has `host`, the Mac's Tailscale name if it is there as well.
+
 The phone only records and plays. Turning speech into text, checking the voice, Claude and the spoken reply all happen on the Mac.
 
 ## Phone protocol, version 1
@@ -40,11 +42,11 @@ Requests that Tailscale marks as coming from the open internet (Funnel) get 403.
 |---|---|---|
 | `GET /`, `/app.js`, … | | the web app |
 | `POST /v1/pair` | `{"code", "name", "platform"}` | `{"token", "mac"}`; 403 wrong or expired code, 429 too many tries |
-| `POST /v1/say` with `X-Request-ID: <uuid>` | `audio/wav` (16 kHz mono 16-bit, up to 60 s) or `{"text"}` | `{"status", "heard"}`; status is `accepted`, `stopped`, `nothing` (no words), `notYou`, or for a phone that listens by itself `bye`, `noName` or `locked` |
+| `POST /v1/say` with `X-Request-ID: <uuid>` | `audio/wav` (16 kHz mono 16-bit, up to 60 s), `audio/aac` (ADTS, up to 60 s) or `{"text"}` | `{"status", "heard"}`; status is `accepted`, `stopped`, `nothing` (no words), `notYou`, or for a phone that listens by itself `bye`, `noName` or `locked` |
 | `GET /v1/events` | | Server-Sent Events: `event: state`, data as below; a comment line every 15 s |
 | `GET /v1/state` | | the same state once |
 | `GET /v1/speech/<id>` | | the spoken reply, `audio/wav` |
-| `GET /v1/speech/<id>/parts`, perhaps with `X-From: <bytes>` | | the same while it is still being made, so that a phone can begin with the first sentence. Pieces of one byte (1), a length (4 bytes, big-endian) and so much 16-bit mono sound at 24 kHz. The last piece starts with 0 instead; its text, mostly empty, is what the phone has to read itself. After a break, `X-From` leaves out what has arrived. An older Mac answers 404: then use the one above |
+| `GET /v1/speech/<id>/parts`, perhaps with `X-From: <bytes>` | | the same while it is still being made, so that a phone can begin with the first sentence. Pieces of one byte (1), a length (4 bytes, big-endian) and so much 16-bit mono sound at 24 kHz. The last piece starts with 0 instead; its text, mostly empty, is what the phone has to read itself. After a break, `X-From` leaves out what has arrived. With `X-Sound: adpcm` the pieces start with 2 and take a quarter of the space: IMA ADPCM, each with its first sample (2 bytes, little-endian), the step index (1) and 1 if the last half byte is unused (1); `X-From` still counts 16-bit sound. Also for an agent alert. An older Mac answers 404: then use the one above |
 | `POST /v1/confirm` | `{"id", "approve"}` | 204; 409 if it is no longer waiting |
 | `POST /v1/stop` | | 204 |
 | `GET /v1/screen` | | the screen now, `image/jpeg`, password apps hidden |

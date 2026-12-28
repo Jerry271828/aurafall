@@ -88,7 +88,16 @@ Aurafall always runs on Claude Code, but Claude Code can send its requests to an
 
 ## From your phone
 
-Your phone and your Mac find each other through [Tailscale](https://tailscale.com), a private network of your own devices that is free for personal use. Nothing is opened to the internet.
+There are two ways to connect them, and both can be on at once.
+
+**Without any other app** (Jarvis for Android 2.2 or newer):
+
+1. In Aurafall, open **Settings › Phone**, switch on **Use Aurafall from my phone** and then **Connect without Tailscale**.
+2. Click **Show a code**, and in the app on your phone tap **Scan the code**.
+
+The two find each other with [iroh](https://www.iroh.computer), and everything between them is encrypted. Where they can't reach each other directly, one of iroh's free relays passes it on. It can't read any of it, but sees addresses, times and amounts. These relays are meant for hobby use and come without a guarantee. In the app's menu, **Stay connected** keeps the connection while you use other apps, so that alerts come at once; it needs a little more battery.
+
+**Through [Tailscale](https://tailscale.com)**, a private network of your own devices that is free for personal use. This works with every phone, also with the web app and on iPhone. Nothing is opened to the internet:
 
 1. Install Tailscale on your Mac and your phone, and sign in to the same account on both.
 2. In Aurafall, open **Settings › Phone** and switch on **Use Aurafall from my phone**. If a **Turn on HTTPS** button appears, click it: phones only allow the microphone on a secure page. The certificate lists your Mac's Tailscale name publicly.

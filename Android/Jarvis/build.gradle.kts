@@ -28,8 +28,9 @@ android {
         manifestPlaceholders["scheme"] = linkScheme
         minSdk = 29
         targetSdk = 37
-        versionCode = 13
+        versionCode = 14
         versionName = "2.2"
+        ndk { abiFilters += "arm64-v8a" }   // iroh is large. Phones that are only 32-bit, a few cheap ones, are left out
     }
     buildFeatures {
         compose = true
@@ -62,7 +63,7 @@ android {
         }
     }
     sourceSets.getByName("personal").setRoot("src/release")
-    packaging { resources.excludes += "/META-INF/**" }
+    packaging { resources.excludes += listOf("/META-INF/**", "darwin-*/**", "linux-*/**", "win32-*/**", "com/sun/jna/**/*.so", "com/sun/jna/**/*.dll", "com/sun/jna/**/*.jnilib") }   // iroh's for computers
 }
 
 /** "Bye" in the voices a Mac answers Chinese with. Apple allows recordings of them for personal use, so they are made here and not kept in this repository. Elsewhere the app has notes instead. */
@@ -95,6 +96,9 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.13.1")
+    implementation("computer.iroh:iroh-android:2.0.0")   // finds a way to the Mac without Tailscale
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")   // reads the code on the Mac
     testImplementation("junit:junit:4.13.2")
+    testImplementation("net.java.dev.jna:jna:5.17.0")   // iroh on this computer
     testImplementation("org.json:json:20261213")   // Android's own is only a stub in unit tests
 }
