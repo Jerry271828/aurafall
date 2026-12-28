@@ -16,6 +16,9 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Jarvis.Core/Jarvis.Core.csproj" />
+    <ProjectReference Include="../Jarvis.Speech/Jarvis.Speech.csproj" />
+    <!-- The microphone. MIT. -->
+    <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
     <Resource Include="Logo.png" />
     <Resource Include="Jarvis.ico" />
     <Using Include="System.IO" />

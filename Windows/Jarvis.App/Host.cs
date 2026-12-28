@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Threading;
 using Jarvis.Core;
+using Jarvis.Speech;
 
 namespace Jarvis.App;
 
@@ -20,6 +21,11 @@ internal sealed class Host : IDisposable
     private Hotkey? hotkey;
     private Watch? watch;
     private SettingsWindow? window;
+    private ModelStore? models;
+    private Microphone? microphone;
+    private HoldToTalk? talk;
+    private Recognizer? speech;
+    private Task? loading;
     private bool isOver;
 
     public Host(Application app, string? data)
@@ -40,7 +46,9 @@ internal sealed class Host : IDisposable
             agent?.Stop();
             session.Reply = $"Something went wrong inside Jarvis ({e.Exception.GetType().Name}), so I stopped. You can ask again.";
         };
-        var work = Path.Combine(data ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jarvis"), "work");
+        var local = data ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jarvis");
+        var work = Path.Combine(local, "work");
+        models = new(Path.Combine(local, "models"));
         bar = new(session) { Place = settings.Now.BarPlace };
         watch = new(takeover);
         var machine = new WindowsMachine { StepAside = bar.StepAside, ReleaseKeyboard = bar.GiveBackKeyboard };
@@ -53,15 +61,29 @@ internal sealed class Host : IDisposable
         agent.Finished += () => takeover.IsWorking = false;
         takeover.Taken += isStop => app.Dispatcher.BeginInvoke(() =>
         {
+            talk?.Cancel();
             if (!agent.IsBusy) return;
             agent.Stop();
             session.Reply = isStop ? "Stopped." : "You took over, so I stopped.";
             bar.Open(toType: false);
         });
-        bar.Asked += Ask;
-        bar.Stopped += agent.Stop;
+        microphone = new();
+        talk = new(session, microphone, () => speech);
+        talk.Heard += Ask;
+        watch.Talk += happened => app.Dispatcher.BeginInvoke(() =>
+        {
+            switch (happened)
+            {
+                case Watch.TalkKeyEvent.Down: bar.Open(toType: false); talk.Pressed(); break;
+                case Watch.TalkKeyEvent.Up: _ = talk.Released(); break;
+                default: talk.OtherKey(); break;
+            }
+        });
+        ApplyTalk(settings.Now);
+        bar.Asked += text => { session.Heard = ""; Ask(text); };
+        bar.Stopped += Stop;
         bar.WantsSettings += OpenSettings;
-        tray = new(OpenBar, OpenSettings, agent.Stop, app.Shutdown);
+        tray = new(OpenBar, OpenSettings, Stop, app.Shutdown);
         hotkey = new();
         hotkey.Pressed += () => { bar.Toggle(); agent.WarmUp(); };
         if (hotkey.Set(settings.Now.Shortcut) is { } problem) tray.Tell("The shortcut doesn't work", problem);
@@ -69,6 +91,7 @@ internal sealed class Host : IDisposable
         {
             bar.Place = now.BarPlace;
             if (before.StartsWithWindows != now.StartsWithWindows && data is null) Startup.Set(now.StartsWithWindows);
+            if (before.HoldToTalk != now.HoldToTalk || before.TalkKey != now.TalkKey) ApplyTalk(now);
         };
         if (isQuiet) return;
         OpenBar();
@@ -90,6 +113,39 @@ internal sealed class Host : IDisposable
         if (state is ClaudeCode.State.Ready) settings.Change(s => s with { HasSeenWelcome = true });
     }
 
+    /// Stop, from the bar or the icon: also what is being said or understood.
+    private void Stop()
+    {
+        talk?.Cancel();
+        agent?.Stop();
+    }
+
+    /// Listens for the key only while talking is on, and has the model ready by then. Off: the model leaves memory, and the key goes to apps again.
+    private void ApplyTalk(Settings now)
+    {
+        bool isOn = now.HoldToTalk && models!.Has(SpeechModel.English);
+        watch!.TalkKey = isOn ? TalkKeys.Code(now.TalkKey) ?? 0 : 0;
+        watch.KeepsTalkKey = TalkKeys.IsKeptFromApps(now.TalkKey);
+        if (!isOn)
+        {
+            talk?.Cancel();
+            speech?.Dispose();
+            speech = null;
+            return;
+        }
+        if (speech is not null || loading is not null) return;
+        loading = Load();
+        async Task Load()
+        {
+            Recognizer? loaded = null;
+            try { loaded = await Task.Run(() => Recognizer.Load(models!, SpeechModel.English)); }
+            catch (Exception e) when (e is not OutOfMemoryException) { tray?.Tell("Talking doesn't work", $"The speech model couldn't be loaded ({e.GetType().Name}). Remove it in the settings and download it again."); }
+            loading = null;
+            if (isOver || !settings.Now.HoldToTalk) { loaded?.Dispose(); return; }
+            speech = loaded;
+        }
+    }
+
     public void OpenBar()
     {
         bar?.Open(toType: true);
@@ -100,7 +156,7 @@ internal sealed class Host : IDisposable
     {
         if (window is null)
         {
-            window = new(settings, TryShortcut, mayStartWithWindows: data is null);
+            window = new(settings, models!, TryShortcut, mayStartWithWindows: data is null);
             window.Closed += (_, _) => window = null;
             window.Show();
         }
@@ -117,7 +173,7 @@ internal sealed class Host : IDisposable
 
     private void Ask(string text)
     {
-        if (Words.IsStop(text)) { agent!.Stop(); return; }   // also when something waits for an answer
+        if (Words.IsStop(text)) { Stop(); return; }   // also when something waits for an answer
         if (session.TakeAnswer(text)) return;
         takeover.Forget();
         if (agent!.IsBusy) agent.Stop();
@@ -130,6 +186,9 @@ internal sealed class Host : IDisposable
         if (isOver) return;
         isOver = true;
         agent?.Dispose();
+        talk?.Cancel();
+        microphone?.Dispose();
+        speech?.Dispose();
         watch?.Dispose();
         server.Dispose();
         hotkey?.Dispose();

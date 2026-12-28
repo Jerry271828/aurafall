@@ -190,7 +190,13 @@ internal sealed class BarWindow : Window
         bool isError = session.Phase.Kind == PhaseKind.Error;
         label.Text = session.Label;
         label.Foreground = isError || session.IsWorking ? Look.Coral : Look.Quiet;
-        hint.Text = session.Phase.Kind switch { PhaseKind.Asking => "Type your answer", PhaseKind.Confirming => "Or type yes or no", _ => "Ask Jarvis" };
+        hint.Text = session.IsListening ? "Talk, then let go of the key" : session.Phase.Kind switch
+        {
+            PhaseKind.Asking => "Type your answer", PhaseKind.Confirming => "Or type yes or no",
+            _ when session.IsWorking && session.Heard.Length > 0 => $"“{session.Heard}”",   // what it understood
+            _ => "Ask Jarvis",
+        };
+        label.Foreground = session.IsListening ? Look.Coral : label.Foreground;
         hint.Visibility = If(input.Text.Length == 0);
         stop.Visibility = If(session.IsWorking);
         var waiting = session.Confirmation;

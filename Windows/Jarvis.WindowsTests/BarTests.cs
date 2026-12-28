@@ -52,7 +52,7 @@ public sealed class BarTests
         var folder = Directory.CreateTempSubdirectory("jarvis-settings-").FullName;
         var bar = new BarWindow(new Session());
         SettingsWindow? settings = null;
-        bar.WantsSettings += () => { settings = new SettingsWindow(new SettingsStore(folder), _ => null, true); settings.Show(); settings.Activate(); };
+        bar.WantsSettings += () => { settings = new SettingsWindow(new SettingsStore(folder), new ModelStore(folder), _ => null, true); settings.Show(); settings.Activate(); };
         bar.Toggle();
         await Desk.Until(() => Native.ProcessOf(Native.GetForegroundWindow()) == Environment.ProcessId && bar.IsKeyboardFocusWithin, "the bar has the keyboard");
         Desk.Tap(0x11, 0xBC);   // Ctrl and the comma key
@@ -62,6 +62,30 @@ public sealed class BarTests
         await Desk.Until(() => settings is { IsVisible: false }, "Esc closes them");
         bar.Close();
         Directory.Delete(folder, true);
+    });
+
+    /// The key held to talk, as the watch on the keyboard sees it. Keys from keybd_event count as the user's.
+    [Fact] public void NoticesTheKeyHeldToTalk() => Desk.Run(async () =>
+    {
+        var takeover = new Takeover(new Gate());
+        using var watch = new Watch(takeover);
+        var seen = new List<Watch.TalkKeyEvent>();
+        watch.Talk += e => { lock (seen) seen.Add(e); };
+        Desk.Keys((0x78, true), (0x78, false));   // F9 while talking is off
+        await Task.Delay(300);
+        Assert.Empty(seen);
+
+        (watch.TalkKey, watch.KeepsTalkKey) = (0x78, true);
+        Desk.Keys((0x78, true), (0x78, true), (0x78, true));   // held: Windows repeats it
+        await Task.Delay(200);
+        Desk.Keys((0x78, false));
+        await Desk.Until(() => { lock (seen) return seen.Count == 2; }, "F9 down and up");
+        Assert.Equal([Watch.TalkKeyEvent.Down, Watch.TalkKeyEvent.Up], seen);
+
+        seen.Clear();
+        Desk.Keys((0x78, true), (0x41, true), (0x41, false), (0x78, false));   // F9 with A: not talking
+        await Desk.Until(() => { lock (seen) return seen.Count == 3; }, "down, other, up");
+        Assert.Equal([Watch.TalkKeyEvent.Down, Watch.TalkKeyEvent.Other, Watch.TalkKeyEvent.Up], seen);
     });
 
     [Fact] public void SaysWhatIsMissing() => Desk.Run(async () =>
@@ -85,7 +109,7 @@ public sealed class BarTests
         var folder = Directory.CreateTempSubdirectory("jarvis-settings-").FullName;
         var store = new SettingsStore(folder);
         store.Change(s => s with { ClaudePath = Desk.Fake, Instructions = "Call me Sam.", Memory = "- Uses Edge" });
-        var window = new SettingsWindow(store, _ => null, true);
+        var window = new SettingsWindow(store, new ModelStore(folder), _ => null, true);
         window.Show();
         await Task.Delay(2500);
         Desk.Draw(window, "settings");

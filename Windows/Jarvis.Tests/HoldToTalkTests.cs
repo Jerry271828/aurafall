@@ -154,5 +154,12 @@ public sealed class HoldToTalkTests
     {
         Assert.False(new Settings().HoldToTalk);
         Assert.Equal("rctrl", new Settings().TalkKey);
+        Assert.Equal(0xA3, TalkKeys.Code("rctrl"));
+        Assert.Equal(0x78, TalkKeys.Code("f9"));
+        Assert.Null(TalkKeys.Code("f4"));   // not offered: Alt+F4
+        Assert.Null(TalkKeys.Code("a"));
+        Assert.All(TalkKeys.Choices, c => Assert.NotNull(TalkKeys.Code(c.Name)));
+        Assert.False(TalkKeys.IsKeptFromApps("rctrl"));
+        Assert.True(TalkKeys.IsKeptFromApps("f9"));
     }
 }

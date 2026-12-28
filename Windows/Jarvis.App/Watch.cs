@@ -13,6 +13,15 @@ internal sealed class Watch : IDisposable
     private readonly ManualResetEventSlim knockedMouse = new(), knockedKeys = new();
     private Dispatcher? dispatcher;
     private nint keys, mouse;
+    private bool isTalkHeld;
+
+    public enum TalkKeyEvent { Down, Up, Other }
+    /// The key held to talk, as Windows numbers it; 0 while talking is off.
+    public volatile int TalkKey;
+    /// Whether apps in front get it. Not a key that also works with others, such as the right Ctrl.
+    public volatile bool KeepsTalkKey;
+    /// Raised on the watching thread, so whoever listens has to be quick.
+    public event Action<TalkKeyEvent>? Talk;
 
     public Watch(Takeover takeover)
     {
@@ -83,10 +92,24 @@ internal sealed class Watch : IDisposable
         {
             var e = Marshal.PtrToStructure<Native.KeyHook>(data);
             if (e.Extra == Hands.Mark) knockedKeys.Set();
-            else if (message is 0x0100 or 0x0104)   // going down
+            else
             {
-                bool isOnJarvis = IsJarvis(Native.GetForegroundWindow());
-                if (e.Code == 0x1B) takeover.PressedEsc(isOnJarvis); else takeover.Used(isOnJarvis);
+                bool isDown = message is 0x0100 or 0x0104, isUp = message is 0x0101 or 0x0105;
+                int talk = TalkKey;
+                bool isTalk = talk != 0 && e.Code == talk;
+                if (isDown)
+                {
+                    bool isOnJarvis = IsJarvis(Native.GetForegroundWindow());
+                    if (e.Code == 0x1B) takeover.PressedEsc(isOnJarvis); else takeover.Used(isOnJarvis);
+                }
+                if (isTalk)
+                {
+                    if (isDown && !isTalkHeld) { isTalkHeld = true; Talk?.Invoke(TalkKeyEvent.Down); }
+                    else if (isUp && isTalkHeld) { isTalkHeld = false; Talk?.Invoke(TalkKeyEvent.Up); }
+                    if (KeepsTalkKey) return 1;
+                }
+                else if (isDown && isTalkHeld) Talk?.Invoke(TalkKeyEvent.Other);
+                if (talk == 0) isTalkHeld = false;
             }
         }
         return Native.CallNextHookEx(0, code, message, data);

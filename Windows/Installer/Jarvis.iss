@@ -44,6 +44,7 @@ Filename: "{cmd}"; Parameters: "/c taskkill /im Jarvis.exe /f"; Flags: runhidden
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\Jarvis\work"
+Type: filesandordirs; Name: "{localappdata}\Jarvis\models"
 Type: dirifempty; Name: "{localappdata}\Jarvis"
 
 [Code]

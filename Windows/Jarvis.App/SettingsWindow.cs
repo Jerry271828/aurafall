@@ -19,12 +19,11 @@ internal sealed class SettingsWindow : Window
     private readonly Button install = new() { Content = "How to install it", Margin = new(0, 8, 8, 0) }, again = new() { Content = "Check again", Margin = new(0, 8, 8, 0) };
 
     /// `tryShortcut` returns why a shortcut can't be used, or null. `restore`: the shortcut works again once the keys have been chosen.
-    public SettingsWindow(SettingsStore store, Func<string, string?> tryShortcut, bool mayStartWithWindows)
+    public SettingsWindow(SettingsStore store, ModelStore models, Func<string, string?> tryShortcut, bool mayStartWithWindows)
     {
         (this.store, this.tryShortcut) = (store, tryShortcut);
         (Title, Width, Height, MinWidth, MinHeight) = ("Jarvis settings", 560, 720, 420, 360);
         (WindowStartupLocation, Icon, ThemeMode) = (WindowStartupLocation.CenterScreen, Look.Icon, ThemeMode.System);
-        KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };   // without the mouse too; the shortcut field lets Esc through
         var now = store.Now;
         var all = new StackPanel { Margin = new(28, 20, 28, 28) };
         void Add(params UIElement[] parts) { foreach (var part in parts) all.Children.Add(part); }
@@ -47,6 +46,8 @@ internal sealed class SettingsWindow : Window
         start.Click += (_, _) => Change(s => s with { StartsWithWindows = start.IsChecked == true });
         Add(start);
 
+        Add(Talking(models));
+
         Add(Head("What it should know"), Note("Your wishes, in your own words. Jarvis follows them with every request."), Words("Your wishes", now.Instructions, Settings.InstructionsLimit, v => Change(s => s with { Instructions = v })));
         Add(Note("What it has remembered. Change or delete anything here.", 14), Words("What it has remembered", now.Memory, Settings.MemoryLimit, v => Change(s => s with { Memory = v })));
 
@@ -60,6 +61,61 @@ internal sealed class SettingsWindow : Window
         SourceInitialized += (_, _) => Look.HideFromCapture(this);
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
         Loaded += (_, _) => _ = Check();
+    }
+
+    private CancellationTokenSource? downloading;
+
+    /// Hold a key to talk. Off at first; the model is fetched only after the user says yes to its size and source.
+    private StackPanel Talking(ModelStore models)
+    {
+        var model = SpeechModel.English;
+        var part = new StackPanel();
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new(0, 6, 0, 0) };
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        var on = new CheckBox { Content = "Hold a key to talk (English)", IsChecked = store.Now.HoldToTalk && models.Has(model), Margin = new(0, 4, 0, 0) };
+        var remove = new Button { Content = "Remove the speech model", Margin = new(0, 8, 8, 0), HorizontalAlignment = HorizontalAlignment.Left };
+        void Show() => remove.Visibility = models.Has(model) ? Visibility.Visible : Visibility.Collapsed;
+        part.Children.Add(Head("Talking"));
+        part.Children.Add(Note($"Hold the key, say what you want, and let go. Your voice is understood on this PC by {model.Title} ({model.Licence}) and never leaves it; only the words go to Claude, as when you type. The first time it needs a download of {model.SizeText} from Hugging Face."));
+        part.Children.Add(on);
+        part.Children.Add(Choice("Key to hold", TalkKeys.Choices.Select(c => (c.Text, c.Name)).ToArray(), store.Now.TalkKey, v => Change(s => s with { TalkKey = v })));
+        part.Children.Add(status);
+        part.Children.Add(remove);
+        Show();
+
+        on.Click += async (_, _) =>
+        {
+            if (on.IsChecked != true) { downloading?.Cancel(); Change(s => s with { HoldToTalk = false }); return; }
+            if (!models.Has(model))
+            {
+                var answer = MessageBox.Show(this, $"To understand you, Jarvis needs {model.Title}, {model.SizeText}, from Hugging Face. It stays on this PC.\n\nDownload it now?", "Jarvis", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+                if (answer != MessageBoxResult.Yes) { on.IsChecked = false; return; }
+                downloading = new();
+                remove.IsEnabled = false;
+                status.Text = "Downloading… 0 %";
+                try { await models.Fetch(model, new Progress<double>(p => status.Text = $"Downloading… {p:0 %}"), downloading.Token); }
+                catch (Exception e) when (e is ToolException or OperationCanceledException or IOException or UnauthorizedAccessException)
+                {
+                    status.Text = e is OperationCanceledException ? "The download was stopped." : e.Message;
+                    on.IsChecked = false;
+                    return;
+                }
+                finally { remove.IsEnabled = true; downloading = null; }
+            }
+            status.Text = $"Ready. Hold {TalkKeys.Choices.FirstOrDefault(c => c.Name == store.Now.TalkKey).Text ?? "the key"} and talk.";
+            Change(s => s with { HoldToTalk = true });
+            Show();
+        };
+        remove.Click += (_, _) =>
+        {
+            Change(s => s with { HoldToTalk = false });
+            on.IsChecked = false;
+            try { models.Remove(model); status.Text = "Removed."; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { status.Text = "It couldn't be removed yet: " + e.Message; }
+            Show();
+        };
+        Closed += (_, _) => downloading?.Cancel();
+        return part;
     }
 
     private void Change(Func<Settings, Settings> how)

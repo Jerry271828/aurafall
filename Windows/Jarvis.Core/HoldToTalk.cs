@@ -81,3 +81,21 @@ public sealed class HoldToTalk(Session session, IMicrophone microphone, Func<ISp
         microphone.Stop();
     }
 }
+
+/// The keys that can be held to talk. One that does nothing alone, or one that Jarvis keeps from the app in front while talking is on.
+public static class TalkKeys
+{
+    public static readonly (string Name, string Text)[] Choices = [("rctrl", "Right Ctrl"), ("f8", "F8"), ("f9", "F9"), ("f10", "F10"), ("pause", "Pause")];
+
+    /// Windows' virtual key, or null for one that isn't offered.
+    public static int? Code(string name) => name switch
+    {
+        "rctrl" => 0xA3,
+        "pause" => 0x13,
+        ['f', .. var n] when int.TryParse(n, out int f) && f is >= 1 and <= 24 && Choices.Any(c => c.Name == name) => 0x70 + f - 1,
+        _ => null,
+    };
+
+    /// The right Ctrl still works with other keys, so it isn't kept from apps; holding it and pressing another key isn't talking.
+    public static bool IsKeptFromApps(string name) => name != "rctrl";
+}
