@@ -230,7 +230,19 @@ extension SharedAgentTests {
     }
 
     /// The Mac's own Chinese voice, as the phone gets it.
-    @MainActor @Test(.enabled(if: ChineseVoice.macVoice != nil)) func theMacsChineseVoiceSpeaks() async throws {
+    @MainActor @Test(.enabled(if: !ChineseVoice.voices().isEmpty)) func theMandarinVoiceCanBeChosen() async throws {
+        let settings = AppSettings.shared, voices = ChineseVoice.voices(), before = settings.mandarinVoiceID
+        defer { settings.mandarinVoiceID = before }
+        #expect(voices.allSatisfy { ["zh-CN", "zh-TW"].contains($0.language) } && Set(voices.map(ChineseVoice.label)).count == voices.count)   // no Cantonese, and none twice
+        settings.mandarinVoiceID = ""
+        #expect(ChineseVoice.macVoice == voices[0])
+        settings.mandarinVoiceID = voices.last!.identifier
+        #expect(ChineseVoice.macVoice == voices.last)
+        settings.mandarinVoiceID = "com.example.deleted"
+        #expect(ChineseVoice.macVoice == voices[0])
+    }
+
+    @MainActor @Test(.enabled(if: !ChineseVoice.voices().isEmpty)) func theMacsChineseVoiceSpeaks() async throws {
         let read = try #require(ChineseVoice.reader()), samples = try await read("已经在 Safari 里打开了。要我告诉小王吗？")
         #expect(samples.count > ChineseVoice.rate && samples.contains { abs($0) > 0.1 })
     }

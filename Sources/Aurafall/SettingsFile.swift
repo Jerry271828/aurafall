@@ -64,6 +64,13 @@ enum SettingsFile {
         flag("sayHiBack", "Say hi and bye back", \.greetsBack),
         flag("readRepliesAloud", "Read replies aloud", \.speakReplies, .voice),
         choice("voice", "Voice", \.voiceID, .voice, show: voiceName) { id in id.isEmpty || NaturalVoice.voices.contains { $0.id == id } || Speaker.voices().contains { $0.identifier == id } },
+        choice("mandarinVoice", "Mandarin voice", \.mandarinVoiceID, show: { id in ChineseVoice.voices().first { id.isEmpty || $0.identifier == id }.map(ChineseVoice.label) ?? id }) { id in
+            id.isEmpty || ChineseVoice.voices().contains { $0.identifier == id }
+        },
+        item("speechSpeed", "Speed of the voice", \.speechSpeed, show: Tempo.label) { raw in
+            guard bool(raw) == nil, let speed = raw as? Double, Tempo.range.contains(speed) else { return nil }
+            return speed
+        },
         flag("understandChinese", "Understand Chinese", \.understandChinese, .chinese),
         choice("replyBackground", "Reply background", \.replyBackgroundHex, show: { $0.isEmpty ? "Glass" : $0.capitalized }, isValid: isColor),
         choice("replyText", "Reply text", \.replyTextHex, show: { $0.isEmpty ? "Standard" : $0.capitalized }, isValid: isColor),
@@ -157,7 +164,7 @@ enum SettingsFile {
         for item in items {
             guard let raw = values[item.key] else { continue }
             if let change = item.change(raw, settings) { add(change) } else {
-                found.skipped.append(item.key == "voice" && raw is String ? "Voice: not on this Mac" : "\(item.title): not a possible value")
+                found.skipped.append(["voice", "mandarinVoice"].contains(item.key) && raw is String ? "\(item.title): not on this Mac" : "\(item.title): not a possible value")
             }
         }
         let unknown = Set(values.keys).subtracting(items.map(\.key)).count
