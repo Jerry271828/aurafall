@@ -83,13 +83,13 @@ enum Chinese {
         "The alert has no number.": "这条提醒缺少编号。",
         "Hands-free listening has been removed. Update Jarvis on your phone and press Talk.": "已移除免按键唤醒。请更新手机上的 Jarvis，然后按讲话按钮。",
         // What the Mac is doing
-        "Ready": "就绪", "Your Mac is locked": "Mac 已锁定", "Thinking": "正在思考", "Working": "正在处理", "Looking": "正在查看", "Reconnecting": "正在重新连接",
+        "Ready": "就绪", "Your Mac is locked": "Mac 已锁定", "Thinking": "正在思考", "Working": "正在处理", "Starting your task": "正在开始你的任务", "Looking": "正在查看", "Reconnecting": "正在重新连接",
         "Clicking": "正在点击", "Double-clicking": "正在双击", "Dragging": "正在拖动", "Scrolling": "正在滚动", "Typing": "正在输入", "Pressing keys": "正在按键",
         "Opening": "正在打开", "Opening page": "正在打开网页", "Browsing": "正在浏览网页", "Searching": "正在搜索", "Showing you": "正在为你标出", "Arranging windows": "正在排列窗口",
         "Switching window": "正在切换窗口", "Quitting app": "正在退出 App", "Running script": "正在运行脚本", "Starting agents": "正在启动后台任务",
         "Waiting for agents": "正在等待后台任务", "Asking Sentient": "正在询问 Sentient", "Continuing": "继续进行", "Something went wrong": "出错了",  "Keeping your Mac awake": "正在让 Mac 保持唤醒", "Letting your Mac sleep": "正在恢复正常睡眠",
         "Waiting for you": "等你回答", "Waiting for an answer at the Mac": "正在 Mac 上等待回答", "Paused while someone uses your Mac": "有人在使用 Mac，已暂停",
-        "Should I go ahead?": "要继续吗？请回答“可以”或“取消”。", "Okay, I didn't do it.": "好的，没有执行。",
+        "Should I go ahead?": "要继续吗？请回答“可以”或“取消”。", TaskScheduler.unclear: "请回答“可以”或“取消”。", "Okay, I didn't do it.": "好的，没有执行。",
         // Unlocking
         "Unlocking": "正在解锁", Unlock.done: "Mac 已解锁。",
         Unlock.notSetUp: "还不能解锁 Mac。请先在 Mac 上打开 Settings › My voice，保存它的密码。",

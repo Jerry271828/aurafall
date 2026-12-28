@@ -2,7 +2,7 @@
 
 Everything it can do, how to set up your phone, and what to know about safety. For the short version, see the [README](../README.md).
 
-**Contents:** [Permissions](#permissions) · [What it can do](#what-it-can-do) · [Use it](#use-it) · [Other AIs](#other-ais) · [From your phone](#from-your-phone) · [Safety and privacy](#safety-and-privacy) · [Optional extras](#optional-extras) · [Development](#development)
+**Contents:** [Permissions](#permissions) · [What it can do](#what-it-can-do) · [Use it](#use-it) · [Other AIs](#other-ais) · [From your phone](#from-your-phone) · [Scheduled tasks](#scheduled-tasks) · [Safety and privacy](#safety-and-privacy) · [Optional extras](#optional-extras) · [Development](#development)
 
 ## Permissions
 
@@ -38,6 +38,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 | Keep the Mac awake | Say "keep my Mac awake for two hours", or pick a time in **Settings › Stay awake** and click **Start**. The time that is left counts down in the bar. The screen stays on, so it doesn't lock by itself either |
 | Leave it running while you're out | Say "turn on away mode", then close the lid. That is **Stay awake** with both of its switches on: **Keep running when I close the lid** and **Black screen when I leave**. A test for your own MacBook is in the same place. To have Aurafall back after a restart, switch on **Start Aurafall at login** in General |
 | Hear shorter or fuller answers | Say "too long" or "next time just say done" after a reply, or pick what you'd like to hear in 30 examples in **Settings › Teach** |
+| Have something done later | Say "when my GPT usage has reset, send Continue in my ChatGPT chat" or "at eleven tonight, run the tests", or use **Settings › Tasks**. [More](#scheduled-tasks) |
 | Move to another Mac, or keep a backup | **Settings › Backup** saves your settings and Teach answers in a file, and reads one back. You see every change first and can undo it |
 | Stop everything | Say or type "stop", or press <kbd>Esc</kbd> <kbd>Esc</kbd> |
 | Approve a pending action now | <kbd>Tab</kbd> |
@@ -121,6 +122,26 @@ This is new, and has worked on the real lock screen of one Mac so far (macOS 27.
 - **It doesn't work after a restart** until you have signed in once, or while your Mac is asleep.
 - **It stops after two failed tries** until you sign in yourself, so macOS doesn't lock you out. If you change your password, it removes the old one and asks for the new one.
 
+## Scheduled tasks
+
+A task is done once, at a set time or when a condition is met. It has four parts:
+
+| | Example |
+|---|---|
+| **When** | my GPT usage has reset |
+| **Then** | send "Continue" in my ChatGPT chat |
+| **Check** | every 5 minutes (not for a set time) |
+| **Give up** | after 2 hours |
+
+Say it, from your phone too, or fill it in under **Settings › Tasks**. If something is missing, Aurafall asks. It reads all of it back, and nothing starts without your yes. Until it starts you can edit or cancel it there, or say "give it another hour" or "cancel the GPT task".
+
+- **Where it can look:** an app's window, a web page open in a tab, a folder such as Downloads, or the usage limit of ChatGPT and Codex. It looks without bringing anything to the front. What it finds goes to Claude's small model, Haiku, which only says whether the condition is met. Unsure counts as no.
+- **The usage limit** is read from what the ChatGPT app writes down on your Mac, so it takes no AI and Aurafall simply waits for the reset. This isn't a documented feature of ChatGPT and may stop working.
+- **You confirm once.** After that Aurafall doesn't ask again. A message is sent only if exactly those words are in the field and the right chat is open; otherwise it is skipped and you are told. Other steps that send, buy or delete go ahead if they are plainly part of the task you confirmed, which Haiku checks. Only something you never agreed to still waits up to 10 minutes for a yes.
+- **If you're using the Mac** when it starts, it waits until you leave the mouse and keyboard alone for 3 seconds. The stop button and <kbd>Esc</kbd> <kbd>Esc</kbd> end it.
+- **Your Mac stays awake** until the task is over, unless you turn that off, and until the battery is as low as chosen under Stay awake or the Mac gets too hot. It has to be unlocked, with Aurafall open. With the lid closed, turn on Stay awake too.
+- **If it didn't happen in time,** the task expires and Aurafall tells you, also if it couldn't look.
+
 ## Safety and privacy
 
 - **A paired phone can do everything Aurafall can,** and that is nearly everything on your Mac. Only pair your own phones, and click **Remove** in Settings › Phone if you lose one. Codes work once, for five minutes. When a phone's request needs your OK, Aurafall waits for a clear yes and never goes ahead by itself. Lock Screen shortcuts on iPhone and optional headset sessions on Android can let someone else issue commands while the phone is locked; choosing **Only me** in Settings › My voice keeps most people out.
@@ -134,6 +155,7 @@ This is new, and has worked on the real lock screen of one Mac so far (macOS 27.
   - If it isn't sure it was one of you, it does nothing and says so. "Hi Jarvis" and "bye Jarvis" still work then.
   - It isn't a lock: someone who sounds like you, a recording or an AI copy of your voice can get through, and now and then so can a word or two from somebody else.
   - Your Mac keeps numbers that describe each voice and three seconds of its sound, and sends them nowhere. **Delete** removes them.
+- **A settings file isn't encrypted.** It never holds passwords, keys, paired phones or your voice, nor the settings that keep you safe, such as the review pause. Custom instructions, memory and your comments on replies are only in it if you tick **Include private notes**. Only import files you trust: some of the text becomes part of Claude's instructions, so read what is shown before you click **Import**.
 - **It can make mistakes.** Keep an eye on it, especially with anything important.
 - Memory and settings stay on your Mac. Usage counts toward your Claude plan, or is billed by the other AI you chose, and toward your ChatGPT plan if you use Codex. While you take a break, Aurafall sends Claude a few words about once an hour, for up to eight hours, which uses less than starting Claude again.
 - **A settings file isn't encrypted.** It never holds passwords, keys, paired phones or your voice, nor the settings that keep you safe, such as the review pause. Custom instructions, memory and your comments on replies are only in it if you tick **Include private notes**. Only import files you trust: some of the text becomes part of Claude's instructions, so read what is shown before you click **Import**.

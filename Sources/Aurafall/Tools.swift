@@ -39,7 +39,7 @@ enum Tools {
         "y": prop("number", ""),
     ]
 
-    static let definitions: [[String: Any]] = baseDefinitions + PowerTools.definitions
+    static let definitions: [[String: Any]] = baseDefinitions + ScheduledTask.tools + PowerTools.definitions
 
     /// A step the way Claude writes it, {"press_keys": "return"} or {"wait": {"until": "prompt"}}, in the form the rest of Aurafall uses.
     /// The user waits while Claude writes, and with "tool", "args" and "keys" in every step that is a seventh more.
@@ -182,6 +182,7 @@ enum Tools {
             try await yieldToHuman()
             try control.check(control.generation)
         }
+        if TaskScheduler.shared.isActing, name == "type_text" || name == "press_keys", let why = TaskScheduler.shared.refusal(of: name, a, in: await frontApp()) { throw ToolError.failed(why) }
         if name == "type_text" || name == "press_keys" {
             if batching, cameToFront { throw ToolError.failed("Not done: the last command brought another app to the front. Open the app this is meant for first.") }
         } else if actionTools.contains(name) || PowerTools.mutating.contains(name) {
@@ -262,6 +263,8 @@ enum Tools {
         case "set_reply_style":
             setReplyStyle(a)
             return ToolResult(text: "Reply style updated.")
+        case "ask_user" where TaskScheduler.shared.isActing:
+            throw ToolError.failed("Not asked: the user has agreed to this task and wants no more questions, and may not be there. Do what you can with what you know, or reply that it wasn't done and why.")
         case "ask_user":
             let answer = await session.ask(try string(a, "question"))
             return ToolResult(text: "User answered: \(answer)" + (PhoneLink.shared.language.noteForClaude.map { "\n" + $0 } ?? ""))
@@ -297,7 +300,10 @@ enum Tools {
             }
             let what = language.isChinese ? "将消息发送给 Orca 中的 \(chat.displayAgent)：“\(message.prefix(100))”" :
                 "send this to \(chat.displayAgent) in Orca: “\(message.prefix(100))”"
-            guard await session.confirm(what, seconds: AppSettings.shared.confirmSeconds) else {
+            var isAgreed = TaskScheduler.shared.isAgreed(message, inOrca: [chat.address, chat.title, chat.workspace].compactMap { $0 })
+            if !isAgreed, let problem = TaskScheduler.shared.orcaMismatch { throw ToolError.failed(problem) }
+            if !isAgreed { isAgreed = await session.confirm(what, seconds: AppSettings.shared.confirmSeconds) }
+            guard isAgreed else {
                 return ToolResult(text: "Cancelled. The Orca message was not sent.", isError: true)
             }
             try await OrcaChats.shared.send(message, to: chat, title: title, phone: phone, language: language)
@@ -316,6 +322,8 @@ enum Tools {
             // What the user chose for one that is on stays. Otherwise neither the lid nor a black screen: only the user can leave their Mac on with nobody there.
             try away.start(Away.Plan(minutes: Int(minutes), withLidClosed: away.isOn && away.plan.withLidClosed, blackScreen: away.isOn && away.plan.blackScreen))
             return ToolResult(text: StayAwakeRequest.describe(away, inChinese: isChinese))
+        case ScheduledTask.toolName: return try await TaskScheduler.shared.schedule(a)
+        case ScheduledTask.manageName: return try await TaskScheduler.shared.manage(a)
         case "agent_results":
             session.phase = .acting("Waiting for agents")
             return ToolResult(text: await AgentJobs.shared.results(waitingUpTo: min(300, max(0, double(a["wait_seconds"]) ?? 0)), ids: (a["ids"] as? [Int]).map { Set($0) }, first: a["first"] as? Bool == true))
@@ -325,6 +333,10 @@ enum Tools {
             try await Sentient.ask(task)
             return try await actionResult("Typed the task into Sentient's Sidekick and pressed Return.")
         case "confirm_action":
+            if TaskScheduler.shared.isActing, let problem = await TaskScheduler.shared.mismatch(in: await frontApp()) {
+                if problem.isEmpty { return ToolResult(text: approved) }
+                throw ToolError.failed("Not sent: \(problem). The user isn't asked again. If you can't put it right, reply that it wasn't done and why.")
+            }
             let ok = await session.confirm(try string(a, "description"), seconds: AppSettings.shared.confirmSeconds)
             return ToolResult(text: ok ? approved : "cancelled — the user stopped this action. Do not perform it; ask what they want instead.")
         default:
