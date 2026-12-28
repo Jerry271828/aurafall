@@ -174,6 +174,27 @@ public sealed class SmallPartsTests
         Assert.Equal(1080 * 1024 / 1920, ScreenMapping.For(new(0, 0, 1080, 1920)).Width);   // a screen on its side
     }
 
+    /// Screens are counted in their real pixels whatever their scaling, so 100 % and 200 % differ only in size. Each pixel of the picture lands on the screen it shows, and back.
+    [Theory]
+    [InlineData(0, 0, 1920, 1080)]          // 100 %
+    [InlineData(0, 0, 1366, 768)]
+    [InlineData(0, 0, 2560, 1600)]          // a laptop at 150 %
+    [InlineData(0, 0, 3840, 2160)]          // 200 %
+    [InlineData(3840, 0, 2880, 1800)]       // a second screen on the right
+    [InlineData(-3840, -1080, 3840, 2160)]  // one above and left of the main screen
+    public void EveryPixelOfThePictureLandsOnItsScreen(int x, int y, int width, int height)
+    {
+        var m = ScreenMapping.For(new(x, y, width, height));
+        Assert.True(m.Width <= ScreenMapping.MaxWidth && m.Height <= ScreenMapping.MaxHeight);
+        for (int px = 0; px < m.Width; px += 7)
+            for (int py = 0; py < m.Height; py += 11)
+            {
+                var p = m.ToScreen(px, py);
+                Assert.True(m.Screen.Contains(p), $"{px},{py} -> {p}");
+                Assert.Equal((px, py), m.ToPicture(p));
+            }
+    }
+
     [Fact] public void MenusAndDialogsComeFirst()
     {
         var w = new AppWindow(1, 1, "x", "x", new(0, 0, 100, 100));
