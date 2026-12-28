@@ -20,14 +20,20 @@ class MainActivity : ComponentActivity() {
     private var link by mutableStateOf("")
     private var previous by mutableStateOf<String?>(null)
     private var wantsHeadset = false
+    private var wantsName = false
+    /** Counts up whenever the app is back in front, as something may have been allowed in the phone's settings meanwhile. */
+    private var returns by mutableStateOf(0)
 
     /** Whatever the answer: without the microphone, typing still works. */
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (phone.visible && phone.ui.value.macName != null) {
-            if (wantsHeadset && phone.canRecord) TalkService.start(this)
+            if (wantsName) { if (phone.canRecord) { phone.listenForName(true); stay() } else phone.tell(getString(R.string.allow_microphone), aloud = false) }
+            else if (wantsHeadset && phone.canRecord) TalkService.start(this)
             else if (!phone.canRecord) phone.press()
         }
         wantsHeadset = false
+        wantsName = false
+        returns++
     }
 
     /** Whatever the answer: the connection stays, only without a notification to see it by. */
@@ -35,7 +41,8 @@ class MainActivity : ComponentActivity() {
 
     /** Off the screen too, unless the user has turned that off. */
     private fun stay() {
-        if (!phone.staysConnected || phone.pending != null || phone.ui.value.macName == null || phone.isKept) return
+        val listens = phone.listensForName.value
+        if (!phone.staysConnected && !listens || phone.pending != null || phone.ui.value.macName == null || phone.isKept && !listens) return
         try { TalkService.start(this, TalkService.STAY) } catch (e: IllegalStateException) { Log.w("Aurafall", "Can't stay connected", e) }
     }
 
@@ -53,7 +60,15 @@ class MainActivity : ComponentActivity() {
                         title = { Text(previous.orEmpty()) }, text = { Text(stringResource(R.string.disclosure)) },
                         confirmButton = { TextButton({ decide(true) }) { Text(stringResource(R.string.agree_connect)) } },
                         dismissButton = { TextButton({ decide(false) }) { Text(stringResource(R.string.remove)) } })
-                } else Aurafall(ui, phone, link, onLink = { link = it }, onPaired = {
+                } else Aurafall(ui, phone, link, returns, onName = { on ->
+                    if (on) {
+                        wantsName = true
+                        askThenStart(false)
+                    } else {
+                        phone.listenForName(false)
+                        if (!phone.staysConnected && !phone.headsetSession) TalkService.turnOff(this)
+                    }
+                }, onLink = { link = it }, onPaired = {
                     link = ""
                     phone.connect()
                     stay()
@@ -63,9 +78,9 @@ class MainActivity : ComponentActivity() {
                     if (wanted.isNotEmpty()) notifications.launch(wanted.toTypedArray())
                 }, onStay = { on ->
                     phone.staysConnected = on
-                    if (on) stay() else if (!phone.headsetSession) TalkService.turnOff(this)
+                    if (on) stay() else if (!phone.headsetSession && !phone.listensForName.value) TalkService.turnOff(this)
                 }, onHeadset = { askThenStart(true) },
-                    onTalk = { if (phone.canRecord) phone.press() else askThenStart(false) }, onTurnOff = {
+                    onTalk = { if (phone.canRecord) phone.toggle() else askThenStart(false) }, onTurnOff = {
                     TalkService.turnOff(this)
                     finish()
                 })
@@ -90,6 +105,11 @@ class MainActivity : ComponentActivity() {
         stay()
     }
 
+    override fun onResume() {
+        super.onResume()
+        returns++
+    }
+
     override fun onStop() {
         phone.visible = false
         if (!phone.isKept && !isChangingConfigurations) phone.disconnect()
@@ -105,7 +125,7 @@ class MainActivity : ComponentActivity() {
     private fun askThenStart(headset: Boolean) {
         wantsHeadset = headset
         permissions.launch(listOfNotNull(Manifest.permission.RECORD_AUDIO,
-            if (headset && Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null).toTypedArray())
+            if ((headset || wantsName) && Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null).toTypedArray())
     }
 
 

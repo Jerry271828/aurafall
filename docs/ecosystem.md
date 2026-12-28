@@ -42,7 +42,8 @@ Requests that Tailscale marks as coming from the open internet (Funnel) get 403.
 |---|---|---|
 | `GET /`, `/app.js`, … | | the web app |
 | `POST /v1/pair` | `{"code", "name", "platform"}` | `{"token", "mac"}`; 403 wrong or expired code, 429 too many tries |
-| `POST /v1/say` with `X-Request-ID: <uuid>` | `audio/wav` (16 kHz mono 16-bit, up to 60 s), `audio/aac` (ADTS, up to 60 s) or `{"text"}` | `{"status", "heard"}`; status is `accepted`, `stopped`, `nothing` (no words), `notYou`, or for a phone that listens by itself `bye`, `noName` or `locked` |
+| `POST /v1/say` with `X-Request-ID: <uuid>` | `audio/wav` (16 kHz mono 16-bit, up to 60 s), `audio/aac` (ADTS, up to 60 s) or `{"text"}` | `{"status", "heard"}`; status is `accepted`, `stopped`, `nothing` (no words), `notYou`, `bye`, or for a phone that listens by itself `locked` |
+| `POST /v1/wake`, perhaps with `X-Certain: 1` | the last 2 s, as for `/v1/say` | `{"status"}`: who answers to "Hey Jarvis", see below |
 | `GET /v1/events` | | Server-Sent Events: `event: state`, data as below; a comment line every 15 s |
 | `GET /v1/state` | | the same state once |
 | `GET /v1/speech/<id>` | | the spoken reply, `audio/wav` |
@@ -56,7 +57,7 @@ Requests that Tailscale marks as coming from the open internet (Funnel) get 403.
 
 `POST /v1/say` may also say which language the recording or text is in: `X-Language: zh` (Mandarin) or `en` (English). Older clients that send `yue` are treated as Mandarin. With `auto` the Mac works it out from what was said or typed. Without it, or with any other value, it is English. State has `"auto": true` if the Mac knows `auto`.
 
-Requests from older phones marked with `X-Name-Ends` return HTTP 410. `bye` means the user is finished. A spoken confirmation marked `X-Locked: 1` cannot approve an action.
+A phone that listens for "Hey Jarvis" by itself first asks with `POST /v1/wake`. The Mac listens to the name again, unless the phone is certain (`X-Certain: 1`), and answers `yes` (go ahead), `mac` (this Mac heard it too and answers itself, so the phone stays quiet), `noName` (it was something else) or `notYou`. What is said in the same breath comes to `/v1/say` with the name in it and `X-Name-Ends: <ms>`, where the name ends; the Mac leaves the name out. `bye` means the user is finished. A spoken confirmation marked `X-Locked: 1` cannot approve an action.
 
 Completed background jobs that the phone started appear separately from the conversation in the optional `agentAlerts` list. Each item contains `id`, `text`, and `lang`. Wait for `agentAlertsReady` and for local microphone or playback activity to finish. Fetch audio at `GET /v1/speech/<id>`, with text-to-speech on the phone as a fallback. After playback, send `POST /v1/agent-alert/ack` with the alert's ID as `{"id":"..."}`. The server retains unacknowledged alerts for their original phone, up to 24. The same acknowledgement can be retried. A phone that didn't pair with the platform `android` gets the same sentence as a `reply` instead, once the Mac is free.
 

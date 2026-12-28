@@ -10,6 +10,7 @@ final class PhoneLink: ObservableObject {
     static let answersKept: TimeInterval = 10 * 60
     private static let heartbeat: TimeInterval = 15, quickestUpdate: Duration = .milliseconds(80)
     private nonisolated static let maxSpoken = 600, maxSpokenChinese = 200   // about equally long when read out
+    private static let leastAfterName = 4_800   // 0.3 s
     private static let maxText = 4000, maxStreamsEach = 4, speechesKept = 4
 
     let server = PhoneServer(), tailscale = Tailscale(), direct = DirectLink()
@@ -182,7 +183,7 @@ final class PhoneLink: ObservableObject {
 
     /// What can be asked for, and how large its body may be.
     private static let routes: [String: (method: String, limit: Int)] = [
-        "/v1/pair": ("POST", 4096), "/v1/say": ("POST", Wave.maxBytes), "/v1/confirm": ("POST", 4096), "/v1/stop": ("POST", 4096), "/v1/unpair": ("POST", 4096),
+        "/v1/pair": ("POST", 4096), "/v1/say": ("POST", Wave.maxBytes), "/v1/wake": ("POST", Wave.maxBytes), "/v1/confirm": ("POST", 4096), "/v1/stop": ("POST", 4096), "/v1/unpair": ("POST", 4096),
         "/v1/agent-alert/ack": ("POST", 512),
         "/v1/events": ("GET", 0), "/v1/state": ("GET", 0), "/v1/screen": ("GET", 0), "/v1/screen/video": ("GET", 0),
     ]
@@ -245,6 +246,7 @@ final class PhoneLink: ObservableObject {
         phones.noteUse(of: phone.id)
         switch r.path {
         case "/v1/say": return await say(r, by: phone.id)
+        case "/v1/wake": return await wake(r)
         case "/v1/events": await follow(on: connection, phone.id); return nil
         case "/v1/state": return .json(numbered(state(for: phone.id)))
         case "/v1/confirm": return confirm(r.body)
@@ -298,21 +300,40 @@ final class PhoneLink: ObservableObject {
         return answer
     }
 
+    private static func recording(in r: HTTPRequest) async -> [Float]? { r.headers["content-type"] == "audio/aac" ? await Wave.decodeAAC(r.body) : Wave.decode(r.body) }
+
+    /// A phone that listens by itself thinks it heard "Hey Jarvis". Whether it did, whether that was someone who counts, and whether this Mac heard it as well.
+    private func wake(_ r: HTTPRequest) async -> PhoneAnswer {
+        guard let samples = await Self.recording(in: r) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
+        guard await canHear(), let heard = try? await words(samples, { [self] in await hear($0) }) else { return .error(503, "Your Mac is still getting ready to understand speech. Try again in a minute, or type.") }
+        let text = heard.text ?? "", isCertain = r.headers["x-certain"] != nil
+        // Bad recordings are misheard, so a phone that is certain is believed.
+        guard !Voice.isGoodbye(text), isCertain || Self.names.contains(where: { $0.isIn(text) }) else { return .json(["status": "noName"]) }
+        guard heard.who != .someoneElse else { return .json(["status": "notYou"]) }
+        return .json(["status": await isCalledToo() ? "mac" : "yes"])
+    }
+    /// Phones only know one name, whatever the Mac's is.
+    private static var names: [WakeName] { [WakeName(AppSettings.shared.wakeName), WakeName(WakeName.standard)] }
+    var isCalledToo: () async -> Bool = { await Voice.shared.isCalledToo() }
+
     private func run(_ r: HTTPRequest, by phone: UUID) async -> PhoneAnswer {
-        if r.headers["x-name-ends"] != nil { return .error(410, "Hands-free listening has been removed. Update Jarvis on your phone and press Talk.") }
         let said: String
         var language = language(of: r)
         let stopsBefore = Session.shared.stops
         var note: String?, byOwner = false   // typed words never unlock the Mac: anyone can type on a phone that isn't locked
         switch r.headers["content-type"]?.prefix(while: { $0 != ";" }).lowercased() {
         case "audio/wav", "audio/aac":
-            guard let samples = r.headers["content-type"] == "audio/aac" ? await Wave.decodeAAC(r.body) : Wave.decode(r.body) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
+            guard let samples = await Self.recording(in: r) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
             let named = isAuto(r) ? nil : language
             if named?.isChinese == true, let problem = await chineseProblem() { return .error(503, problem) }
             let who: VoiceCheck.Verdict
             do {
                 let heard = try await words(samples) { [self] in try await transcribe($0, in: named) }   // only from the voices that count, so nobody else decides on the language
-                (said, who, note) = (heard.text ?? "", heard.who, heard.who.note)
+                var text = heard.text ?? ""
+                // "Hey Jarvis" in the middle of Mandarin becomes some other word, so then what comes after it is heard on its own.
+                if let end = r.headers["x-name-ends"].flatMap(Int.init).map({ min(max($0, 0) * 16, samples.count) }), end > 0, text.unicodeScalars.contains(where: \.properties.isIdeographic),
+                   samples.count - end > Self.leastAfterName, let rest = try await words(Array(samples[end...]), { [self] in try await transcribe($0, in: named) }).text { text = rest }
+                (said, who, note) = (text, heard.who, heard.who.note)
             } catch is NotReady {
                 return .error(503, "Your Mac is still getting ready to understand speech. Try again in a minute, or type.")
             } catch {
@@ -334,7 +355,7 @@ final class PhoneLink: ObservableObject {
             if isAuto(r) { language = LanguageGuess.typed(text, last: language) }
         default: return .error(415, "Only speech or text can be sent.")
         }
-        let trimmed = said.trimmingCharacters(in: .whitespacesAndNewlines), text = WakeName(AppSettings.shared.wakeName).rest(of: trimmed) ?? trimmed
+        let trimmed = said.trimmingCharacters(in: .whitespacesAndNewlines), text = Self.names.lazy.compactMap { $0.rest(of: trimmed) }.first ?? trimmed
         if r.headers["x-parts"] != nil { followers.insert(phone) } else { followers.remove(phone) }
         guard !text.isEmpty else { return .json(["status": "nothing", "heard": ""]) }
         guard phones.contains(phone) else { return .error(401, "This phone isn't paired with this Mac any more.") }   // removed meanwhile

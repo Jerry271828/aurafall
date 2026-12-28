@@ -20,10 +20,14 @@ class NotReady(val why: String?) : IOException(why ?: "${BuildConfig.NAME} isn't
 /** The Mac's screen as an image file. Without a [tag] the Mac is an older one that doesn't wait for changes. */
 class Picture(val tag: String?, val file: ByteArray)
 
-/** The phone recorded this without a button: where the name ends in it, in ms, or null if it went on listening. Whoever talks to a locked phone may be anyone. */
+/** The phone recorded this without a button: where the name ends in it, in ms, if it was said. Whoever talks to a locked phone may be anyone. */
+class ByItself(val nameEnds: Int?, val isLocked: Boolean)
+
+/** Who answers to "Hey Jarvis": this phone, the Mac because it heard it too, or nobody, as it was something or somebody else. */
+enum class Call { PHONE, MAC, NOBODY }
 
 /** Something said to the Mac, perhaps in answer to [confirm]. Keeps its id for every try, so it never runs twice. */
-class Request(val type: String, val body: ByteArray, val confirm: Confirm? = null, val lang: String = Lang.EN.code) {
+class Request(val type: String, val body: ByteArray, val confirm: Confirm? = null, val lang: String = Lang.EN.code, val byItself: ByItself? = null) {
     val id = UUID.randomUUID().toString()
     val isSpoken get() = type == WAV
     /** A recording in less space, made once however often it is tried. */
@@ -36,7 +40,7 @@ class Request(val type: String, val body: ByteArray, val confirm: Confirm? = nul
     companion object {
         const val AUTO = "auto"
         var compress: (ByteArray) -> ByteArray? = { aac(it) }   // tests on a computer have no Android to do it
-        fun spoken(pcm: ByteArray, confirm: Confirm?, lang: String = Lang.EN.code) = Request(WAV, wav(pcm), confirm, lang)
+        fun spoken(pcm: ByteArray, confirm: Confirm?, lang: String = Lang.EN.code, byItself: ByItself? = null) = Request(WAV, wav(pcm), confirm, lang, byItself)
         fun typed(text: String, lang: String = Lang.EN.code) = Request(JSON, JSONObject().put("text", text).toString().toByteArray(), lang = lang)
     }
 }
@@ -77,6 +81,12 @@ class Mac(private val route: Route, private val token: String? = null) {
     suspend fun say(request: Request, left: Long): Answer =
         call("POST", "/v1/say", request.type, request.body, left, request) {
             answer(it) { json -> Answer(json.getString("status"), json.text("heard")) }
+        }
+
+    /** Asks about "Hey Jarvis" in [name]. [isCertain]: this phone has no doubt that it was said. A Mac that is too old refuses with 404. */
+    suspend fun wake(name: Request, isCertain: Boolean, left: Long): Call =
+        call("POST", "/v1/wake", name.type, name.body, left, headers = if (isCertain) mapOf("X-Certain" to "1") else emptyMap(), smaller = { name.smaller }) {
+            answer(it) { json -> when (json.getString("status")) { "yes" -> Call.PHONE; "mac" -> Call.MAC; else -> Call.NOBODY } }
         }
 
     suspend fun confirm(id: String, approve: Boolean, left: Long) =
@@ -172,14 +182,15 @@ class Mac(private val route: Route, private val token: String? = null) {
 
     private suspend fun <T> call(
         method: String, path: String, type: String? = null, body: ByteArray = ByteArray(0), left: Long = ANSWER_MS, request: Request? = null,
-        headers: Map<String, String> = emptyMap(), isKept: Boolean = false, read: (Reply) -> T,
+        headers: Map<String, String> = emptyMap(), isKept: Boolean = false, smaller: () -> Pair<String, ByteArray>? = { request?.smaller }, read: (Reply) -> T,
     ): T {
         val all = headers + listOfNotNull(
             token?.let { "Authorization" to "Bearer $it" }, type?.let { "Content-Type" to it },
             request?.let { "X-Request-ID" to it.id }, request?.let { "X-Language" to it.lang },
+            request?.byItself?.nameEnds?.let { "X-Name-Ends" to "$it" }, request?.byItself?.takeIf { it.isLocked }?.let { "X-Locked" to "1" },
             request?.let { "X-Parts" to "1" },   // this app plays a reply as it is made
             if (method == "POST") "X-Aurafall" to "1" else null)
-        return route.send(Outgoing(method, path, all, body, left, isKept) { request?.smaller }) { reply ->
+        return route.send(Outgoing(method, path, all, body, left, isKept, smaller)) { reply ->
             if (reply.status in 200..299) return@send read(reply)
             val why = sentence(reply) ?: throw NotReady(null)   // only the Mac gives a reason; without one this is Tailscale's answer
             throw if (reply.status >= 500 || reply.status == 408) NotReady(why) else Refused(reply.status, why)

@@ -355,9 +355,35 @@ final class Voice {
     /// Also while it can't be told, or a locked Mac might do what anyone asks.
     static var isScreenLocked = { UnlockHardware.isLocked() != false }   // tests also run while the Mac is locked
 
+    /// When it last heard its name, also while it was listening already.
+    private(set) var calledAt = Date.distantPast
+    /// Until then a phone answers to the name that was just said, so this Mac doesn't as well.
+    private var phoneAnswers = Date.distantPast
+    private static let sameCall: TimeInterval = 4, makingOut: TimeInterval = 1.3, justSaid: TimeInterval = 1.5
+
+    /// Whether the name that a phone has just heard was said to this Mac too. Then this one answers and the phone doesn't, or everything would be done twice.
+    func isCalledToo() async -> Bool {
+        let asked = Date()
+        while AppSettings.shared.wakeByName, !Self.isScreenLocked(), !Away.isUserGone(), !LiveGuide.shared.active {
+            if asked.timeIntervalSince(calledAt) < Self.sameCall { return true }
+            // Somebody is or was just talking here, and it may still be making out what.
+            guard follower != nil || tap.quietTime < Self.justSaid, Date().timeIntervalSince(asked) < Self.makingOut else { break }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        phoneAnswers = Date() + Self.justSaid
+        return false
+    }
+    func heardItsName(at time: Date = Date()) { calledAt = time }
+
     /// Shows the bar and listens. `rest` is what was already said after the name; the recording goes on, so nothing is lost.
     private func wake(saying rest: String) async {
         let session = Session.shared
+        guard Date() > phoneAnswers else {
+            follower = nil
+            _ = tap.takeSamples()
+            return
+        }
+        heardItsName()
         let isDone = rest.isEmpty && tap.quietTime >= Self.looks[1], nameEnded = tap.lastLoud
         tap.followOnlyNear(VoiceCheck.shared.isOn ? 0.1 : 0.2)   // where others are known by their voice, the owner may mumble the rest
         if isDone { _ = tap.takeSamples() }
@@ -382,7 +408,10 @@ final class Voice {
 
     /// Said again while it is already listening, its name isn't part of the request.
     private func withoutName(_ text: String) -> String {
-        if AppSettings.shared.wakeByName, let rest = Self.name.rest(of: text) ?? Self.name.rest(ofChinese: text) { return rest }
+        if AppSettings.shared.wakeByName, let rest = Self.name.rest(of: text) ?? Self.name.rest(ofChinese: text) {
+            heardItsName()
+            return rest
+        }
         return wasGreeted ? Self.withoutGreeting(text) : text
     }
     static func isGoodbye(_ text: String) -> Bool { name.isGoodbye(text) }
