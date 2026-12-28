@@ -275,12 +275,17 @@ final class PhoneLink: ObservableObject {
 
     // MARK: Requests
 
+    private var lastSaid = Date.distantPast
+    /// As long as a phone goes on listening after the last request.
+    var isTalkedTo: Bool { Date().timeIntervalSince(lastSaid) < 120 }
+
     /// The same request never runs twice: a second copy gets the answer to the first, even while that is still being worked out.
     private func say(_ r: HTTPRequest, by phone: UUID) async -> PhoneAnswer {
         guard let id = r.headers["x-request-id"].flatMap(UUID.init) else { return .error(400, "The request has no number.") }
         let key = "\(phone) \(id)"
         answers = answers.filter { Date().timeIntervalSince($0.value.at) < Self.answersKept }
         if let known = answers[key] { return await known.work.value }
+        lastSaid = Date()
         let work = Task { await run(r, by: phone) }
         answers[key] = (Date(), work)
         let answer = await work.value

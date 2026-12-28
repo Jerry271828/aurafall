@@ -338,6 +338,7 @@ enum Tools {
                 throw ToolError.failed("Not sent: \(problem). The user isn't asked again. If you can't put it right, reply that it wasn't done and why.")
             }
             let ok = await session.confirm(try string(a, "description"), seconds: AppSettings.shared.confirmSeconds)
+            if !ok, TaskScheduler.shared.isActing { return ToolResult(text: "not approved. The user never agreed to this step, so leave it out, do the rest, and say in your reply what you left out.") }
             return ToolResult(text: ok ? approved : "cancelled — the user stopped this action. Do not perform it; ask what they want instead.")
         default:
             return try await PowerTools.dispatch(name, a)
