@@ -46,6 +46,24 @@ public sealed class BarTests
         bar.Close();
     });
 
+    [Fact] public void WorksWithTheKeyboardAlone() => Desk.Run(async () =>
+    {
+        await Desk.CloseMenus();
+        var folder = Directory.CreateTempSubdirectory("jarvis-settings-").FullName;
+        var bar = new BarWindow(new Session());
+        SettingsWindow? settings = null;
+        bar.WantsSettings += () => { settings = new SettingsWindow(new SettingsStore(folder), _ => null, true); settings.Show(); settings.Activate(); };
+        bar.Toggle();
+        await Desk.Until(() => Native.ProcessOf(Native.GetForegroundWindow()) == Environment.ProcessId && bar.IsKeyboardFocusWithin, "the bar has the keyboard");
+        Desk.Tap(0x11, 0xBC);   // Ctrl and the comma key
+        await Desk.Until(() => settings is { IsVisible: true, IsActive: true }, "Ctrl+, opens the settings");
+        await Task.Delay(500);
+        Desk.Tap(0x1B);
+        await Desk.Until(() => settings is { IsVisible: false }, "Esc closes them");
+        bar.Close();
+        Directory.Delete(folder, true);
+    });
+
     [Fact] public void SaysWhatIsMissing() => Desk.Run(async () =>
     {
         using var jarvis = new RunningJarvis(claude: @"C:\nowhere\claude.exe");

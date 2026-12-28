@@ -46,7 +46,7 @@ internal sealed class BarWindow : Window
         no = Look.Button("No", () => session.Decide(shownQuestion, false));
 
         var row = new DockPanel { LastChildFill = true };
-        var logo = new Image { Source = Look.Logo, Width = 26, Height = 26, Margin = new(0, 0, 10, 0), ToolTip = "Settings", Cursor = Cursors.Hand };
+        var logo = new Image { Source = Look.Logo, Width = 26, Height = 26, Margin = new(0, 0, 10, 0), ToolTip = "Settings (Ctrl+,)", Cursor = Cursors.Hand };
         logo.MouseLeftButtonUp += (_, _) => WantsSettings?.Invoke();
         DockPanel.SetDock(logo, Dock.Left);
         DockPanel.SetDock(stop, Dock.Right);
@@ -80,7 +80,12 @@ internal sealed class BarWindow : Window
 
         input.PreviewKeyDown += OnKey;
         input.TextChanged += (_, _) => Refresh();
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Leave(); } };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; Leave(); }
+            // The settings without the mouse, as on the Mac.
+            else if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; WantsSettings?.Invoke(); }
+        };
         session.Changed += Refresh;
         SizeChanged += (_, _) => PutInPlace();
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(PutInPlace);
@@ -167,11 +172,11 @@ internal sealed class BarWindow : Window
         back.Start();
     }
 
-    /// On the screen with the mouse, at the top.
+    /// At the top of the screen Jarvis looks at: the one with the window the user was in, or else the one with the mouse.
     private void PutInPlace()
     {
         if (PresentationSource.FromVisual(this) is not HwndSource { Handle: var handle }) return;
-        var (_, work) = Native.ScreenAt(Native.Pointer);
+        var (_, work) = Native.ScreenAt(appBefore != 0 && Native.IsWindow(appBefore) && !Native.IsIconic(appBefore) && Native.FrameOf(appBefore) is { IsEmpty: false } before ? before.Center : Native.Pointer);
         double scale = Native.GetDpiForWindow(handle) / 96.0;
         int width = (int)(ActualWidth * scale), gap = (int)(12 * scale);
         int x = Place switch { BarPlace.Left => work.X + gap, BarPlace.Right => work.Right - width - gap, _ => work.X + (work.Width - width) / 2 };

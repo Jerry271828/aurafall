@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 
 // Stands in for Claude Code in tests: takes the same arguments, writes the same kind of lines and calls Jarvis's tools for real.
 // What the user "asks" is a script, one command per line:
-//   say <text> · call <tool> <json> · wait <ms> · crash <text> · signed-out · limit · offline · hang · recall (repeats all it was sent) · prompt (repeats its instructions)
+//   say <text> · call <tool> <json> · wait <ms> · crash <text> · die <ms> · signed-out · limit · offline · hang · recall (repeats all it was sent) · prompt (repeats its instructions)
 
 Console.OutputEncoding = new UTF8Encoding(false);
 Console.InputEncoding = new UTF8Encoding(false);
@@ -70,6 +70,9 @@ while (Console.In.ReadLine() is { } line)
                 if ((result?["content"] as JsonArray)?.Count > 1) last += " +picture";
                 break;
             case "crash": Console.Error.WriteLine(rest); return 3;
+            case "die":   // ends by itself after so many milliseconds, whatever it is doing then
+                _ = Task.Run(async () => { await Task.Delay(int.Parse(rest)); Console.Error.WriteLine("Segmentation fault"); Console.Error.Flush(); Environment.Exit(3); });
+                break;
             case "signed-out": Say("Not logged in · Please run /login"); Fail("Not logged in · Please run /login"); break;
             case "limit": Fail("You've hit your limit · resets 3am"); break;
             case "offline": Fail("API Error: Unable to connect to API", "connection_failed"); break;

@@ -217,7 +217,7 @@ public sealed class Agent : IDisposable
         bool wasBusy = isBusy;
         var why = errors.ToString();
         Quit();
-        if (wasBusy) Fail(ClaudeCode.Explain(why));
+        if (wasBusy) Fail(ClaudeCode.Ended(why));
     }
 
     private void Quit()

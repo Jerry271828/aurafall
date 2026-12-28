@@ -9,9 +9,14 @@ namespace Jarvis.App;
 /// Colours and small parts of Jarvis's own windows.
 internal static class Look
 {
-    public static readonly Brush Coral = Brush(0xFF, 0x8A, 0x5C), Peach = Brush(0xFF, 0xC2, 0xA1);
-    public static readonly Brush Panel = Brush(0x1C, 0x1B, 0x1F, 0xF5), Field = Brush(0xFF, 0xFF, 0xFF, 0x14), Edge = Brush(0xFF, 0xFF, 0xFF, 0x24), Over = Brush(0xFF, 0xFF, 0xFF, 0x2E);
-    public static readonly Brush Ink = Brush(0xF6, 0xF4, 0xF2), Quiet = Brush(0xB9, 0xB4, 0xB0), Dark = Brush(0x24, 0x12, 0x0A);
+    /// With a high-contrast theme the user's own colours count, not Jarvis's. Read at start: a change shows after Jarvis is started again.
+    /// Otherwise the bar is dark in light and dark mode alike, like the Mac's, and its colours are chosen for that.
+    public static readonly bool IsHighContrast = SystemParameters.HighContrast;
+    public static readonly Brush Coral = IsHighContrast ? SystemColors.HighlightBrush : Brush(0xFF, 0x8A, 0x5C), Peach = IsHighContrast ? SystemColors.HotTrackBrush : Brush(0xFF, 0xC2, 0xA1);
+    public static readonly Brush Panel = IsHighContrast ? SystemColors.WindowBrush : Brush(0x1C, 0x1B, 0x1F, 0xF5), Field = IsHighContrast ? SystemColors.WindowBrush : Brush(0xFF, 0xFF, 0xFF, 0x14),
+        Edge = IsHighContrast ? SystemColors.WindowTextBrush : Brush(0xFF, 0xFF, 0xFF, 0x24), Over = IsHighContrast ? SystemColors.HighlightBrush : Brush(0xFF, 0xFF, 0xFF, 0x2E);
+    public static readonly Brush Ink = IsHighContrast ? SystemColors.WindowTextBrush : Brush(0xF6, 0xF4, 0xF2), Quiet = IsHighContrast ? SystemColors.GrayTextBrush : Brush(0xB9, 0xB4, 0xB0),
+        Dark = IsHighContrast ? SystemColors.HighlightTextBrush : Brush(0x24, 0x12, 0x0A);
 
     public static Brush Brush(byte r, byte g, byte b, byte a = 255)
     {
@@ -34,7 +39,7 @@ internal static class Look
         box.SetValue(Border.CornerRadiusProperty, new CornerRadius(9));
         box.SetValue(Border.PaddingProperty, new Thickness(14, 6, 14, 7));
         box.SetValue(Border.BackgroundProperty, isMain ? Coral : Field);
-        box.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
+        box.SetValue(Border.BorderBrushProperty, IsHighContrast ? Edge : Brushes.Transparent);   // in high contrast a button needs its edge
         box.SetValue(Border.BorderThicknessProperty, new Thickness(1.5));
         box.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
         var template = new ControlTemplate(typeof(Button)) { VisualTree = box };

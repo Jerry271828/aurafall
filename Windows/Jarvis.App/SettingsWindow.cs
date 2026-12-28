@@ -24,6 +24,7 @@ internal sealed class SettingsWindow : Window
         (this.store, this.tryShortcut) = (store, tryShortcut);
         (Title, Width, Height, MinWidth, MinHeight) = ("Jarvis settings", 560, 720, 420, 360);
         (WindowStartupLocation, Icon, ThemeMode) = (WindowStartupLocation.CenterScreen, Look.Icon, ThemeMode.System);
+        KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };   // without the mouse too; the shortcut field lets Esc through
         var now = store.Now;
         var all = new StackPanel { Margin = new(28, 20, 28, 28) };
         void Add(params UIElement[] parts) { foreach (var part in parts) all.Children.Add(part); }

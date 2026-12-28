@@ -67,6 +67,16 @@ public static class ClaudeCode
         return FirstLine(problem) is { Length: > 0 } line ? line : "Claude stopped without saying why. Please ask again.";
     }
 
+    /// Claude Code ended in the middle of a request. Nothing it was doing goes on; the next request starts a new one.
+    public static string Ended(string problem)
+    {
+        var known = Explain(problem);
+        if (known is Offline or SignedOut || known.StartsWith("Your Claude usage", StringComparison.Ordinal)) return known;
+        return FirstLine(problem) is { Length: > 0 } line
+            ? $"Claude Code stopped unexpectedly ({line}), so I stopped too. You can ask again. If it keeps happening, open a terminal and type claude to see what is wrong."
+            : "Claude Code stopped unexpectedly, so I stopped too. You can ask again.";
+    }
+
     private static string FirstLine(string text)
     {
         var line = text.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";

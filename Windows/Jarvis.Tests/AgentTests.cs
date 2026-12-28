@@ -114,10 +114,34 @@ public sealed class AgentTests : IDisposable
         Assert.Equal(PhaseKind.Error, s.Session.Phase.Kind);
         Assert.Equal(ClaudeCode.Offline, await s.Ask("offline"));
         Assert.Contains("resets 3am", await s.Ask("limit"));
-        Assert.Equal("Something broke", await s.Ask("crash Something broke"));
+        Assert.Contains("(Something broke)", await s.Ask("crash Something broke"));
         Assert.Equal("fine again", await s.Ask("say fine again"));
         s.Settings.Change(x => x with { ClaudePath = Path.Combine(folder, "nowhere") });
         Assert.Equal(ClaudeCode.Missing, await s.Ask("say hi"));
+    });
+
+    [Fact] public void AClaudeThatDiesWhileAskingLeavesNothingWaiting() => Run(async s =>
+    {
+        var thread = SynchronizationContext.Current!;
+        s.Server.Call = (name, args, _) =>
+        {
+            var done = new TaskCompletionSource<ToolResult>();
+            thread.Post(async _ =>   // as the app does it: what goes wrong goes back with the call
+            {
+                try { done.SetResult(new(await s.Session.Confirm("Send it", s.Agent.Pass) ? "yes" : "no")); }
+                catch (Exception e) { done.SetException(e); }
+            }, null);
+            return done.Task;
+        };
+        var reply = await s.Ask("die 800\ncall touch {}\nsay never");   // the next Claude is told this and the pretend one runs it again, so it ends harmlessly
+        Assert.True(reply.Contains("stopped unexpectedly (Segmentation fault)"), reply);
+        Assert.Equal(PhaseKind.Error, s.Session.Phase.Kind);
+        Assert.Null(s.Session.Confirmation);
+        Assert.True(s.Agent.Pass.IsCancellationRequested);   // nothing more can be done for it
+        s.Server.Call = (_, _, _) => Task.FromResult(new ToolResult("touched"));
+        var again = await s.Ask("say fine again");
+        Assert.True(again == "fine again", again);
+        Assert.Equal(PhaseKind.Idle, s.Session.Phase.Kind);
     });
 
     [Fact] public void ThePictureGoesAlong() => Run(async s =>
