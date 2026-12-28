@@ -69,13 +69,12 @@ internal sealed partial class SettingsWindow : Window
 
         Add(Talking(hooks.Models));
 
-        Add(Head("Reading aloud"), Note("Jarvis reads the beginning of each answer with a voice of Windows. It stays on this PC. Press Esc, Stop, or start talking, and it is quiet at once."));
+        Add(Head("Reading aloud"), Note("Jarvis reads the beginning of each answer aloud. It stays on this PC. Press Esc, Stop, or start talking, and it is quiet at once."));
         var speaks = new CheckBox { Content = "Read answers aloud", IsChecked = now.SpeaksReplies, Margin = new(0, 4, 0, 0) };
         speaks.Click += (_, _) => Change(s => s with { SpeaksReplies = speaks.IsChecked == true });
         Add(speaks);
-        IReadOnlyList<string> voices;
-        try { voices = WindowsVoice.Names(); } catch (Exception e) when (e is InvalidOperationException or PlatformNotSupportedException) { voices = []; }
-        Add(Choice("Voice", [("Windows' default", ""), .. voices.Select(v => (v, v))], voices.Contains(now.Voice) ? now.Voice : "", v => Change(s => s with { Voice = v })));
+        Add(Voice(hooks.Models));
+        Add(Choice("Speed", new[] { 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2 }.Append(now.SpeechSpeed).Distinct().Order().Select(x => (SettingsFile.SpeedLabel(x), x)).ToArray(), now.SpeechSpeed, v => Change(s => s with { SpeechSpeed = v })));
 
         Add(Phones(hooks.NewPhoneCode));
 
@@ -181,6 +180,59 @@ internal sealed partial class SettingsWindow : Window
         Activated += (_, _) => Refresh();   // a phone may have paired meanwhile
         Refresh();
         foreach (var piece in new UIElement[] { on, show, code, Note("Type the code into the Jarvis app on your phone. It works once, for 5 minutes.", 6), list }) part.Children.Add(piece);
+        return part;
+    }
+
+    /// Windows' own voices, and natural ones that are fetched only after the user says yes to their size and source.
+    private StackPanel Voice(ModelStore models)
+    {
+        var (model, part) = (SpeechModel.Kokoro, new StackPanel());
+        var box = new ComboBox { MinWidth = 340, HorizontalAlignment = HorizontalAlignment.Left };
+        AutomationProperties.SetName(box, "Voice");
+        var status = Note("", 6);
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        var remove = new Button { Content = "Remove the natural voices", Margin = new(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+        IReadOnlyList<(string Id, string Name)> all = [];
+        bool isFilling = false;
+        void Fill()
+        {
+            isFilling = true;
+            bool has = models.Has(model);
+            all = [.. SettingsFile.Voices().Where(v => !Jarvis.Speech.NaturalVoice.Is(v.Id)), .. Jarvis.Speech.NaturalVoice.Voices.Select(v => (v.Id, has ? v.Name : $"{v.Name}, a download of {model.SizeText}"))];
+            box.Items.Clear();
+            foreach (var v in all) box.Items.Add(v.Name);
+            box.SelectedIndex = Math.Max(0, all.ToList().FindIndex(v => v.Id == store.Now.Voice));
+            remove.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+            isFilling = false;
+        }
+        box.SelectionChanged += async (_, _) =>
+        {
+            if (isFilling || box.SelectedIndex < 0) return;
+            var chosen = all[box.SelectedIndex].Id;
+            if (Jarvis.Speech.NaturalVoice.Is(chosen) && !models.Has(model))
+            {
+                if (MessageBox.Show(this, $"The natural voices are {model.Title} ({model.Licence}), {model.SizeText}, from Hugging Face. They run on this PC, and nothing they read leaves it.\n\nDownload them now?", "Jarvis", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) { Fill(); return; }
+                using var stop = new CancellationTokenSource();
+                void Stop(object? s, EventArgs e) => stop.Cancel();
+                Closed += Stop;
+                box.IsEnabled = false;
+                status.Text = "Downloading… 0 %";
+                try { await models.Fetch(model, new Progress<double>(p => status.Text = $"Downloading… {p:0 %}"), stop.Token); status.Text = "Ready."; }
+                catch (Exception e) when (e is ToolException or OperationCanceledException or IOException or UnauthorizedAccessException) { status.Text = e is OperationCanceledException ? "The download was stopped." : e.Message; Fill(); return; }
+                finally { Closed -= Stop; box.IsEnabled = true; }
+            }
+            Change(s => s with { Voice = chosen });
+            Fill();
+        };
+        remove.Click += (_, _) =>
+        {
+            if (Jarvis.Speech.NaturalVoice.Is(store.Now.Voice)) Change(s => s with { Voice = "" });
+            try { models.Remove(model); status.Text = "Removed."; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { status.Text = "They are still in use. Try again in a moment."; }
+            Fill();
+        };
+        Fill();
+        foreach (var piece in new UIElement[] { new TextBlock { Text = "Voice", FontSize = 13, Margin = new(0, 6, 0, 4) }, box, status, remove }) part.Children.Add(piece);
         return part;
     }
 

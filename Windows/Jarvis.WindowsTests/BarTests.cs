@@ -146,7 +146,8 @@ public sealed class BarTests
     {
         Assert.NotEmpty(WindowsVoice.Names());
         var speakers = new Speakers();
-        using var voice = new WindowsVoice("", () => speakers);
+        var said = new List<string>();
+        using var voice = new ReplyVoice((text, stop) => { lock (said) said.Add(text); return WindowsVoice.Say(text, "", 1, stop); }, () => speakers);
         voice.Speak(string.Concat(Enumerable.Repeat("This is a long answer that goes on for a while. ", 8)));
         await Desk.Until(() => Interlocked.Read(ref speakers.Played) > 0, "it speaks", seconds: 10);
         Assert.True(voice.IsSpeaking);
@@ -158,16 +159,35 @@ public sealed class BarTests
         await Task.Delay(500);
         Assert.Equal(after, Interlocked.Read(ref speakers.Played));
         Assert.True(Environment.TickCount64 - asked < 700);
+        Assert.All(said, s => Assert.Equal("This is a long answer that goes on for a while.", s));   // sentence by sentence
 
         // Stopped while the sound is still being made: nothing is played at all.
         var others = new Speakers();
-        using var second = new WindowsVoice("", () => others);
+        using var second = new ReplyVoice((text, stop) => { Thread.Sleep(300); return WindowsVoice.Say(text, "", 1, stop); }, () => others);
         second.Speak("Hello there.");
         second.Stop();
         await Task.Delay(1500);
         Assert.Equal(0, Interlocked.Read(ref others.Played));
         Assert.False(second.IsSpeaking);
+
+        // Left alone, it reads all of it and then says that it is done.
+        var last = new Speakers();
+        using var third = new ReplyVoice((_, _) => (new float[8000], 16000), () => last);
+        bool isDone = false;
+        third.Speaking += on => isDone = !on;
+        third.Speak("One sentence here. Another sentence there.");
+        await Desk.Until(() => isDone, "it is done");
+        Assert.Equal(2 * 16000, Interlocked.Read(ref last.Played));
     });
+
+    [Fact] public void WindowsVoiceKeepsTheSpeed()
+    {
+        const string text = "The quick brown fox jumps over the lazy dog and runs into the forest.";
+        double Length(double speed) { var (sound, rate) = WindowsVoice.Say(text, "", speed, default); return (double)sound.Length / rate; }
+        double normal = Length(1);
+        Assert.InRange(normal / Length(2), 1.6, 2.5);
+        Assert.InRange(normal / Length(0.5), 0.4, 0.65);
+    }
 
     [Fact] public void EscIsNoticedAnywhere() => Desk.Run(async () =>
     {

@@ -14,8 +14,56 @@ public sealed class SpeechFactAttribute : FactAttribute
     }
 }
 
-public sealed class SpeechTests
+public sealed class SpeechTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    /// What the natural voice says has to be understood by the recognizer, which has never heard of it. Names and words it has no entry for are the hard part.
+    [SpeechFact] public async Task TheNaturalVoiceIsUnderstood()
+    {
+        var store = new ModelStore(Models);
+        using var ears = Recognizer.Load(store, SpeechModel.English)!;
+        using var voice = NaturalVoice.Load(store) ?? throw new InvalidOperationException("The voice isn't in " + Models);
+        (string Text, string Heard)[] plain =
+        [
+            ("I opened your notes and added the shopping list.", "I opened your notes and added the shopping list."),
+            ("All of the tests passed, and one was skipped.", "All of the tests passed and one was skipped."),
+            ("The printer is offline. Shall I save it as a file instead?", "The printer is offline shall I save it as a file instead"),
+            ("I couldn't send it, because the internet went away.", "I couldn't send it because the internet went away"),
+            ("Your calendar is free for the rest of the day.", "Your calendar is free for the rest of the day"),
+            ("Notepad is on the left half and the browser is on the right.", "Notepad is on the left half and the browser is on the right"),
+        ];
+        int wrong = 0;
+        foreach (var (id, _, _) in NaturalVoice.Voices)
+            foreach (var speed in new[] { 1, 1.5 })
+                foreach (var (text, wanted) in plain)
+                {
+                    var sound = voice.Say(text, id, speed);
+                    var heard = await ears.Recognize(Wave.Resample(sound, voice.Rate), default);
+                    if (Plain(heard) != Plain(wanted)) { wrong++; output.WriteLine($"{id} {speed}: {text} → {heard}"); }
+                }
+        Assert.True(wrong <= 3, $"{wrong} of {NaturalVoice.Voices.Length * 2 * plain.Length} sentences weren't understood");
+    }
+
+    [SpeechFact] public async Task TheNaturalVoiceSaysNamesAndNumbers()
+    {
+        var store = new ModelStore(Models);
+        using var ears = Recognizer.Load(store, SpeechModel.English)!;
+        using var voice = NaturalVoice.Load(store)!;
+        (string Text, string Part)[] hard =
+        [
+            ("It costs $19.99 and arrives on the 3rd.", "third"), ("212 tests passed in 14 seconds.", "seconds"), ("The meeting is at 3:45 pm.", "meeting"), ("The download is at 72% now.", "percent"), ("I found it in auth.ts, on line 40.", "line"),
+            ("Jarvis saved it on GitHub.", "saved"), ("The API returned a PDF.", "returned"), ("I sent Jerry the screenshot.", "screenshot"), ("npm install has finished on localhost.", "finished"), ("Spotify is playing on your PC.", "playing"),
+        ];
+        var missing = new List<string>();
+        foreach (var (text, part) in hard)
+        {
+            var heard = await ears.Recognize(Wave.Resample(voice.Say(text, NaturalVoice.Voices[0].Id, 1), voice.Rate), default);
+            output.WriteLine($"{text} [{SpeakableText.Of(text, voice.Knows)}] → {heard}");
+            if (!heard.Contains(part, StringComparison.OrdinalIgnoreCase)) missing.Add(text);
+        }
+        Assert.True(missing.Count <= 1, string.Join("; ", missing));
+        Assert.Empty(voice.Say("🙂 …", NaturalVoice.Voices[0].Id, 1));
+    }
+
     private static string Models => Environment.GetEnvironmentVariable("JARVIS_SPEECH_MODELS")!;
 
     private static readonly string[] numbers = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];

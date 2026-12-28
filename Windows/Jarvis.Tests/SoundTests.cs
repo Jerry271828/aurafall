@@ -29,3 +29,37 @@ public sealed class SoundTests
         Assert.InRange(Wave.Peak(back), 0.2f, 1f);
     }
 }
+
+public sealed class SpeakableTests
+{
+    private static readonly HashSet<string> known = new(StringComparer.OrdinalIgnoreCase) { "the", "git", "hub", "notepad", "ok", "it's", "drive", "one" };
+    [Theory]
+    [InlineData("It costs $19.99.", "It costs nineteen dollars and ninety-nine.")] [InlineData("$1 or €2.5 million", "one dollar or two point five million euros")]
+    [InlineData("at 3:45 pm", "at three forty-five P M")] [InlineData("at 15:05", "at fifteen oh five")] [InlineData("at 9:00", "at nine o'clock")]
+    [InlineData("72% of 1,250 files", "seventy-two percent of one thousand two hundred and fifty files")] [InlineData("1 GB and 20 MB", "one gigabyte and twenty megabytes")]
+    [InlineData("since 1998, in 2026 and 2005", "since nineteen ninety-eight, in twenty twenty-six and two thousand and five")] [InlineData("the 3rd and 21st", "the third and twenty-first")] [InlineData("it is -5 °C", "it is minus five degrees Celsius")]
+    [InlineData("call 0171 234 5678", "call zero one seven one two three four five six seven eight")] [InlineData("version 2.0.4", "version two point zero point four")]
+    [InlineData("open auth.ts", "open auth dot ts")] [InlineData("on GitHub", "on Git Hub")] [InlineData("a PDF and two APIs", "a P D F and two A P I's")] [InlineData("OK, it’s “done”", "OK, it's \"done\"")] [InlineData("🙂", "")]
+    public void IsSaidTheWayPeopleSayIt(string text, string said) => Assert.Equal(said, SpeakableText.Of(text, known.Contains));
+
+    [Fact] public void SentencesAreReadOneByOne()
+    {
+        Assert.Equal(["I sent it to Dr. Lee at 3.5 percent.", "Shall I go on?", "Yes, do it!"], SpeakableText.Sentences("I sent it to Dr. Lee at 3.5 percent. Shall I go on? Yes, do it!"));
+        Assert.Equal(["Done. The page is open now."], SpeakableText.Sentences("Done. The page is open now."));
+        Assert.Equal(["第一句话在这里已经完整了。", "第二句。"], SpeakableText.Sentences("第一句话在这里已经完整了。第二句。"));
+        Assert.Empty(SpeakableText.Sentences("  "));
+    }
+
+    [Theory] [InlineData(0.5)] [InlineData(0.75)] [InlineData(1.5)] [InlineData(2)]
+    public void AnotherSpeedKeepsThePitch(double speed)
+    {
+        const int rate = 24000;
+        var tone = Enumerable.Range(0, rate * 2).Select(i => 0.5f * MathF.Sin(2 * MathF.PI * 200 * i / rate)).ToArray();
+        var changed = Tempo.Change(tone, speed, rate);
+        Assert.InRange(changed.Length, tone.Length / speed * 0.96, tone.Length / speed * 1.04);
+        int Crossings(float[] s) => s.Zip(s.Skip(1)).Count(p => p.First < 0 && p.Second >= 0);
+        Assert.InRange(Crossings(changed) / (changed.Length / (double)rate), 194, 206);   // still 200 Hz
+        Assert.InRange(changed.Max(), 0.4f, 0.56f);
+        Assert.Same(tone, Tempo.Change(tone, 1, rate));
+    }
+}

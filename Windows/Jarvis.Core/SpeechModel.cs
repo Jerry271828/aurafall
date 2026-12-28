@@ -23,6 +23,16 @@ public sealed record SpeechModel(string Folder, string Title, string Licence, st
             new("cached_decode.int8.onnx", 99983837, "2db74e51cedf64a8b1be3c8192e0bb5e4923af0e90bd9e87f8e8771873f8ea03"),
             new("tokens.txt", 436688, "1165c2aeb9f72f457a83be2d459a09054f27490acd9b41bd43794dfd25e296ea"),
         ]);
+
+    /// Kokoro 1.0 by hexgrad (Apache-2.0), in the form sherpa-onnx reads: the voice the Mac has too. Only the English parts are fetched.
+    public static readonly SpeechModel Kokoro = new("kokoro-en", "Kokoro", "Apache-2.0, hexgrad",
+        "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/d384ef19c482b7ada4a247f3441a652c9c3a7c87/",
+        [
+            new("tokens.txt", 687, "6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425"),
+            new("lexicon-us-en.txt", 5956885, "7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14"),
+            new("voices.bin", 28200960, "1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29"),
+            new("model.int8.onnx", 114260535, "6bd8278f9da7ef00b4efba1478b05a8d284187dc3de441685ffe23e96c13ec61"),
+        ]);
 }
 
 /// Where models are kept, and fetching them.

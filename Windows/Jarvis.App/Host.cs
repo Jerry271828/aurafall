@@ -26,7 +26,7 @@ internal sealed class Host : IDisposable
     private HoldToTalk? talk;
     private Recognizer? speech;
     private Task? loading;
-    private WindowsVoice? voice;
+    private ReplyVoice? voice;
     private SpokenReplies? replies;
     private PhoneServer? phone;
     private Routines? routines;
@@ -149,7 +149,9 @@ internal sealed class Host : IDisposable
             }
         });
         ApplyTalk(settings.Now);
-        replies = new(new Lazy(this), settings);
+        voice = new(Say);
+        voice.Speaking += _ => app.Dispatcher.BeginInvoke(() => session.IsSpeaking = voice.IsSpeaking);
+        replies = new(voice, settings);
         agent.Answered += reply => { if (phone?.IsPhonesTurn != true) replies.Answered(reply); };   // a phone's answer is for the phone
         session.Changed += () => phone?.Publish(session);
         ApplyPhone(settings.Now);
@@ -170,7 +172,7 @@ internal sealed class Host : IDisposable
             if (before.Shortcut != now.Shortcut && hotkey.Set(now.Shortcut) is { } taken) tray?.Tell("The shortcut doesn't work", taken);
             if (before.HoldToTalk != now.HoldToTalk || before.TalkKey != now.TalkKey) ApplyTalk(now);
             if (!now.SpeaksReplies) replies?.Stop();
-            if (before.Voice != now.Voice) voice?.Choose(now.Voice);
+            if (before.Voice != now.Voice && !Jarvis.Speech.NaturalVoice.Is(now.Voice) || before.SpeaksReplies && !now.SpeaksReplies) LetNaturalVoiceGo();
             if (before.PhoneLink != now.PhoneLink) ApplyPhone(now);
         };
         if (isQuiet) return;
@@ -325,23 +327,27 @@ internal sealed class Host : IDisposable
     /// A new code for pairing a phone, or null while phones may not connect.
     private string? NewPhoneCode() => phone?.NewCode();
 
-    /// The voice is made the first time something is said, so that it costs nothing while reading aloud is off.
-    private sealed class Lazy(Host host) : ISpeaker
+    // MARK: The voice
+
+    private Jarvis.Speech.NaturalVoice? natural;
+    private readonly Lock naturalGuard = new();
+
+    /// One sentence in the voice the user chose. The natural voice is loaded the first time it is needed; without its files Windows' own reads.
+    private (float[], int) Say(string sentence, CancellationToken stop)
     {
-        private WindowsVoice Voice
-        {
-            get
+        var now = settings.Now;
+        if (Jarvis.Speech.NaturalVoice.Is(now.Voice))
+            lock (naturalGuard)
             {
-                if (host.voice is { } made) return made;
-                made = host.voice = new(host.settings.Now.Voice);
-                made.Speaking += on => host.app.Dispatcher.BeginInvoke(() => host.session.IsSpeaking = on && made.IsSpeaking);
-                return made;
+                if (!isOver) natural ??= Jarvis.Speech.NaturalVoice.Load(models!);
+                stop.ThrowIfCancellationRequested();
+                if (natural is { } voice && !isOver) return (voice.Say(sentence, now.Voice, now.SpeechSpeed), voice.Rate);
             }
-        }
-        public bool IsSpeaking => host.voice?.IsSpeaking ?? false;
-        public void Speak(string text) => Voice.Speak(text);
-        public void Stop() { host.voice?.Stop(); host.session.IsSpeaking = false; }
+        return WindowsVoice.Say(sentence, Jarvis.Speech.NaturalVoice.Is(now.Voice) ? "" : now.Voice, now.SpeechSpeed, stop);
     }
+
+    /// Frees its memory, and its files, once nobody needs it.
+    private void LetNaturalVoiceGo() => Task.Run(() => { lock (naturalGuard) { natural?.Dispose(); natural = null; } });
 
     /// Listens for the key only while talking is on, and has the model ready by then. Off: the model leaves memory, and the key goes to apps again.
     private void ApplyTalk(Settings now)
@@ -373,10 +379,10 @@ internal sealed class Host : IDisposable
     private IReadOnlyList<(string, string)>? voices;
     private IReadOnlyList<(string Id, string Name)> Voices()
     {
-        if (voices is not null) return voices;
-        IReadOnlyList<string> own;
-        try { own = WindowsVoice.Names(); } catch (Exception e) when (e is InvalidOperationException or PlatformNotSupportedException) { own = []; }
-        return voices = [("", "Windows' default"), .. own.Select(v => (v, v))];
+        IReadOnlyList<string> own = [];
+        if (voices is null) try { own = WindowsVoice.Names(); } catch (Exception e) when (e is InvalidOperationException or PlatformNotSupportedException) { }
+        var all = voices ??= [("", "Windows' default"), .. own.Select(v => (v, v))];
+        return models!.Has(SpeechModel.Kokoro) ? [.. all, .. Jarvis.Speech.NaturalVoice.Voices.Select(v => (v.Id, v.Name))] : all;
     }
 
     public void OpenBar()
@@ -442,6 +448,7 @@ internal sealed class Host : IDisposable
         microphone?.Dispose();
         speech?.Dispose();
         voice?.Dispose();
+        lock (naturalGuard) natural?.Dispose();
         sounds.Dispose();
         phone?.Dispose();
         watch?.Dispose();

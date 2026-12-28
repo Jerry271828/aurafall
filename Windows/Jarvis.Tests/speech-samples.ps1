@@ -32,7 +32,7 @@ foreach ($voice in $voices) {
 }
 "$n samples"
 
-# The model, checked as the app checks it. Kept between runs by the cache.
+# The models, checked as the app checks them. Kept between runs by the cache.
 $folder = Join-Path $Models 'moonshine-base-en'
 New-Item -ItemType Directory -Force $folder | Out-Null
 $source = 'https://huggingface.co/csukuangfj/sherpa-onnx-moonshine-base-en-int8/resolve/052b0798ad1bf046a140fdd4efcd9426530fa3f5/'
@@ -43,9 +43,19 @@ $files = @{
   'cached_decode.int8.onnx' = '2db74e51cedf64a8b1be3c8192e0bb5e4923af0e90bd9e87f8e8771873f8ea03'
   'tokens.txt' = '1165c2aeb9f72f457a83be2d459a09054f27490acd9b41bd43794dfd25e296ea'
 }
-foreach ($name in $files.Keys) {
-  $path = Join-Path $folder $name
-  if (-not (Test-Path $path)) { curl.exe -sfL -o $path ($source + $name); if ($LASTEXITCODE) { throw "Download of $name failed." } }
-  if ((Get-FileHash -Algorithm SHA256 $path).Hash.ToLower() -ne $files[$name]) { Remove-Item $path; throw "$name isn't the right file." }
+function Fetch($folder, $source, $files) {
+  New-Item -ItemType Directory -Force $folder | Out-Null
+  foreach ($name in $files.Keys) {
+    $path = Join-Path $folder $name
+    if (-not (Test-Path $path)) { curl.exe -sfL -o $path ($source + $name); if ($LASTEXITCODE) { throw "Download of $name failed." } }
+    if ((Get-FileHash -Algorithm SHA256 $path).Hash.ToLower() -ne $files[$name]) { Remove-Item $path; throw "$name isn't the right file." }
+  }
 }
-'Model ready.'
+Fetch $folder $source $files
+Fetch (Join-Path $Models 'kokoro-en') 'https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/d384ef19c482b7ada4a247f3441a652c9c3a7c87/' @{
+  'lexicon-us-en.txt' = '7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14'
+  'model.int8.onnx' = '6bd8278f9da7ef00b4efba1478b05a8d284187dc3de441685ffe23e96c13ec61'
+  'tokens.txt' = '6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425'
+  'voices.bin' = '1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29'
+}
+'Models ready.'

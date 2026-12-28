@@ -60,7 +60,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: models
-          key: moonshine-base-en-052b0798
+          key: moonshine-base-en-052b0798-kokoro-d384ef19
       - name: Computer-made speech and the model
         shell: powershell
         run: ./Windows/Jarvis.Tests/speech-samples.ps1 -Samples "$env:JARVIS_SPEECH_SAMPLES" -Models "$env:JARVIS_SPEECH_MODELS"
