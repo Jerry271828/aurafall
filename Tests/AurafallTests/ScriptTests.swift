@@ -64,6 +64,19 @@ private func pieces(_ text: String) -> [String] {
     #expect(NaturalVoice.withoutLead(voice) == voice && NaturalVoice.withoutLead([]) == [] && NaturalVoice.withoutLead(quiet) == quiet)
 }
 
+@Test func itTalksFasterOrSlowerInTheSameVoice() throws {
+    let rate = 24_000, tone = (0..<2 * rate).map { Float(sin(2 * .pi * 220 * Double($0) / Double(rate))) * 0.5 }
+    for speed in [0.5, 0.8, 1, 1.5, 2] {
+        let out = try Tempo.change(tone, by: speed, rate: rate), middle = out[out.count / 4..<out.count * 3 / 4]
+        #expect(abs(Double(out.count) * speed / Double(tone.count) - 1) < 0.01, "\(speed)")
+        let ups = zip(middle, middle.dropFirst()).count { $0 < 0 && $1 >= 0 }
+        #expect(abs(Double(ups) / (Double(middle.count) / Double(rate)) - 220) < 5, "\(speed): \(ups)")   // as high as before
+    }
+    #expect(try Tempo.change([], by: 2, rate: rate) == [] && Tempo.change(tone, by: 1, rate: rate) == tone)
+    #expect(Tempo.rate(1) == 0.5 && Tempo.rate(1, for: "com.apple.eloquence.zh-CN.Eddy") == 0.5 && Tempo.rate(0.5) == 0 && Tempo.rate(9) == 0.7)
+    #expect(Tempo.rate(1.5) < Tempo.rate(2) && Tempo.rate(0.7) < Tempo.rate(0.9) && Tempo.label(1) == "1×" && Tempo.label(1.5) == "1.5×")
+}
+
 @MainActor @Test func aScriptGrowsAndEndsWithASentence() async {
     let script = Script()
     script.add("One.")

@@ -117,6 +117,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
                 let utterance = AVSpeechUtterance(string: text)
                 utterance.voice = voice
                 utterance.volume = Self.volume
+                utterance.rate = script.isBrief ? AVSpeechUtteranceDefaultSpeechRate : Tempo.rate(AppSettings.shared.speechSpeed, for: voice?.identifier ?? "")
                 left.append(utterance)
                 synthesizer.speak(utterance)   // right after the one before
                 count += 1

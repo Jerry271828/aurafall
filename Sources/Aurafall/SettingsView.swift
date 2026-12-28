@@ -179,6 +179,7 @@ struct SpeechSettings: View {
     @EnvironmentObject var settings: AppSettings
     @ObservedObject private var natural = NaturalVoice.shared
     @State private var voices = Speaker.voices()
+    @State private var mandarin = ChineseVoice.voices()
 
     var body: some View {
         Section("Spoken replies") {
@@ -189,8 +190,24 @@ struct SpeechSettings: View {
                 ForEach(voices, id: \.identifier) { Text(Speaker.label($0)).tag($0.identifier) }
             }
             .disabled(!settings.speakReplies)
-            Button("Play a sample") { Speaker.shared.say("I replied to Sam and moved the meeting to three thirty.", here: true) }
+            if !mandarin.isEmpty {
+                Picker("Mandarin voice", selection: $settings.mandarinVoiceID) {
+                    ForEach(mandarin, id: \.identifier) { Text(ChineseVoice.label($0)).tag($0.identifier == mandarin[0].identifier ? "" : $0.identifier) }
+                }
                 .disabled(!settings.speakReplies)
+            }
+            LabeledContent("Speed") {
+                HStack {
+                    Slider(value: $settings.speechSpeed, in: Tempo.range, step: 0.1) { Text("Speed") }.labelsHidden()
+                    Text(Tempo.label(settings.speechSpeed)).monospacedDigit().foregroundStyle(.secondary).frame(width: 36, alignment: .trailing)
+                }
+            }
+            .disabled(!settings.speakReplies)
+            HStack {
+                Button("Play a sample") { Speaker.shared.say("I replied to Sam and moved the meeting to three thirty.", here: true) }
+                if !mandarin.isEmpty { Button("In Mandarin") { Speaker.shared.say(ChineseVoice.sample, here: true) }.accessibilityLabel("Play a sample in Mandarin") }
+            }
+            .disabled(!settings.speakReplies)
             if natural.state == .loading {
                 Hint("Getting the natural voice (150 MB, once). Until then it's the Mac's voice.")
             } else if natural.state == .failed {
@@ -202,7 +219,7 @@ struct SpeechSettings: View {
         }
         .onChange(of: settings.speakReplies) { Speaker.shared.warmUp() }
         .onChange(of: settings.voiceID) { Speaker.shared.warmUp() }
-        .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)) { _ in voices = Speaker.voices() }
+        .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)) { _ in (voices, mandarin) = (Speaker.voices(), ChineseVoice.voices()) }
     }
 }
 

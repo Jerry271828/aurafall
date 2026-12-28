@@ -30,13 +30,16 @@ final class NaturalVoice: ObservableObject {
         }
     }
 
-    /// The sound of each sentence as soon as it is ready.
-    func synthesize(_ text: String, voice: String) -> AsyncThrowingStream<[Float], Error> {
-        let parts = model.synthesizeStreaming(text: text, voice: voice)
+    /// The sound of each sentence as soon as it is ready. Kokoro could talk faster itself, but from 1.5 on it swallows words.
+    func synthesize(_ text: String, voice: String, speed: Double? = nil) -> AsyncThrowingStream<[Float], Error> {
+        let parts = model.synthesizeStreaming(text: text, voice: voice), speed = speed ?? AppSettings.shared.speechSpeed
         return AsyncThrowingStream { sink in
             let work = Task {
                 do {
-                    for try await part in parts { sink.yield(Self.withoutLead(part.samples)) }
+                    for try await part in parts {
+                        let sound = Self.withoutLead(part.samples)
+                        sink.yield(try await Task.detached { try Tempo.change(sound, by: speed, rate: KokoroAneConstants.sampleRate) }.value)
+                    }
                     sink.finish()
                 } catch { sink.finish(throwing: error) }
             }
@@ -87,7 +90,7 @@ final class NaturalVoice: ObservableObject {
         while let text = await script.part(texts) {
             try Task.checkCancellation()
             texts += 1
-            for try await sound in synthesize(text, voice: voice) {
+            for try await sound in script.isBrief ? synthesize(text, voice: voice, speed: 1) : synthesize(text, voice: voice) {
                 let part = script.isBrief ? Array(Self.withoutLead(sound.reversed()).reversed()) : sound
                 guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(part.count)), !part.isEmpty else { continue }
                 parts += 1

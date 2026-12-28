@@ -52,7 +52,12 @@ final class PhoneLink: ObservableObject {
     var voice: () -> PhoneSpeech.Reader? = PhoneLink.kokoro
     var hearChinese: ([Float]) async throws -> String = { try await ChineseSpeech.transcribe($0) }
     var chineseProblem: () async -> String? = { await ChineseSpeech.shared.problem() }
-    var chineseVoice: () -> PhoneSpeech.Reader? = { ChineseVoice.phoneReader().map { read in { text, part in part(try await read(text)) } } }
+    var chineseVoice: () -> PhoneSpeech.Reader? = {
+        ChineseVoice.phoneReader().map { read in { text, part in
+            let sound = try await read(text), speed = AppSettings.shared.speechSpeed
+            part(try await Task.detached { try Tempo.change(sound, by: speed, rate: ChineseVoice.rate) }.value)
+        } }
+    }
     /// For phones that leave the language to the Mac.
     var recognize: ([Float]) async throws -> Heard = { try await ChineseSpeech.recognize($0) }
 
