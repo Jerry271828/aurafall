@@ -142,4 +142,32 @@
     <string name="practice_yes">Approved in practice. No message sent.</string>
     <string name="practice_no">Declined. No message sent.</string>
     <string name="practice_unknown">Unclear. Try a clear yes or no.</string>
+
+    <!-- “Hey Jarvis” -->
+    <string name="status_active">Listening. Say “Bye Jarvis” when you\'re done</string>
+    <string name="status_say_name">Say “Hey Jarvis”</string>
+    <string name="name_title">“Hey Jarvis”</string>
+    <string name="name_switch">Listen for “Hey Jarvis”</string>
+    <string name="name_off">Stop listening</string>
+    <string name="name_text">Say “Hey Jarvis”. It says hi, and then listens to everything you say and sends it at each pause, until you say “Bye Jarvis” or nobody has said anything for 2 minutes. You can also tap the button to begin and to end.\n\nIf your Mac hears “Hey Jarvis” too, the Mac answers and this phone stays quiet.\n\nThe microphone stays on, also while the phone is locked. What it hears stays on this phone until it notices the name. It uses more battery. While the phone is locked, a yes has to wait until you unlock it.</string>
+    <string name="name_impossible">This phone can\'t listen for “Hey Jarvis”.</string>
+    <string name="mac_too_old">Update %1$s on your Mac to use “Hey Jarvis”.</string>
+    <string name="mac_no_answer">Your Mac didn\'t answer.</string>
+    <string name="hint_name">Say “Hey Jarvis”, and “Bye Jarvis” when you\'re done</string>
+    <string name="begin_talk">Begin talking</string>
+    <string name="end_talk">End the conversation</string>
+    <string name="welcome_name">Say “Hey Jarvis”, or tap the button here. Say “Bye Jarvis” or tap again when you\'re done.</string>
+    <string name="bar_listening">Listening</string>
+    <string name="bar_title">Floating bar</string>
+    <string name="bar_on">It shows over other apps. Tap it to begin or end, and drag it where you like.</string>
+    <string name="bar_off">To see a small bar over other apps, allow this app to show over them. “Hey Jarvis” works without it too.</string>
+    <string name="bar_allow">Allow the floating bar</string>
+    <string name="name_background">Keep it running</string>
+    <string name="name_background_text">Phones close apps to save battery, and then “Hey Jarvis” stops. After a restart, open this app once.</string>
+    <string name="tally_title">How it has worked</string>
+    <string name="tally_text">Listened for %1$d h %2$d min. Heard its name %3$d times, mistook something else for it %4$d times, and got no answer from your Mac %5$d times.</string>
+    <string name="news">Results and alerts</string>
+    <string name="news_locked">There is news. Unlock your phone to read it.</string>
+    <string name="help_name_hold">You can also hold the button or the bar while you talk, and let go to send.</string>
+    <string name="help_name_credit">“Hey Jarvis” is noticed with openWakeWord by David Scripka. Its models are under the CC BY-NC-SA 4.0 license, for non-commercial use.</string>
 </resources>

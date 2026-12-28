@@ -99,10 +99,11 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun Aurafall(
-    ui: Ui, phone: Phone, link: String, onLink: (String) -> Unit, onPaired: () -> Unit, onStay: (Boolean) -> Unit, onTalk: () -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit,
+    ui: Ui, phone: Phone, link: String, returns: Int, onName: (Boolean) -> Unit, onLink: (String) -> Unit, onPaired: () -> Unit, onStay: (Boolean) -> Unit, onTalk: () -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit,
 ) {
     var showsHelp by rememberSaveable { mutableStateOf(false) }
     var isWatching by rememberSaveable { mutableStateOf(false) }
+    var showsName by rememberSaveable { mutableStateOf(false) }
     Vibration(ui)
     if (isWatching && ui.macName != null && link.isEmpty()) return Watching(ui, phone, onTalk) { isWatching = false }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -111,7 +112,8 @@ fun Aurafall(
                 when {
                     showsHelp -> Help { showsHelp = false }
                     ui.macName == null || link.isNotEmpty() -> Pair(ui, phone, link, onLink, onPaired) { showsHelp = true }
-                    else -> Talk(ui, phone, onTalk, onHelp = { showsHelp = true }, onStay, onHeadset, onTurnOff, onWatch = { isWatching = true })
+                    showsName -> NamePage(ui, phone, returns, onName) { showsName = false }
+                    else -> Talk(ui, phone, onTalk, onName = { showsName = true }, onHelp = { showsHelp = true }, onStay, onHeadset, onTurnOff, onWatch = { isWatching = true })
                 }
             }
         }
@@ -122,10 +124,10 @@ fun Aurafall(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) = BoxWithConstraints {
+private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onName: () -> Unit, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) = BoxWithConstraints {
     val isLow = maxHeight < 480.dp
     Column(Modifier.fillMaxSize()) {
-        Header(ui, phone, onHelp, onStay, onHeadset, onTurnOff, onWatch)
+        Header(ui, phone, onName, onHelp, onStay, onHeadset, onTurnOff, onWatch)
         Conversation(ui, phone, Modifier.weight(1f))
         Text(LocalResources.current.let { texts -> ui.status { texts.getString(it, BuildConfig.NAME) } }, Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { if (!ui.isListening) liveRegion = LiveRegionMode.Polite },   // or TalkBack talks into the recording
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 2)
@@ -198,11 +200,12 @@ private fun StopButton(ui: Ui, onStop: () -> Unit) = Box(Modifier.size(56.dp)) {
 }
 
 @Composable
-private fun Header(ui: Ui, phone: Phone, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) {
+private fun Header(ui: Ui, phone: Phone, onName: () -> Unit, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) {
     var showsMenu by remember { mutableStateOf(false) }
     var asksHeadset by remember { mutableStateOf(false) }
     var asksToRemove by remember { mutableStateOf(false) }
     var asksForLanguage by remember { mutableStateOf(false) }
+    val listens by phone.listensForName.collectAsState()
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(36.dp))
         Column(Modifier.weight(1f).padding(start = 12.dp).semantics(mergeDescendants = true) {}) {
@@ -213,12 +216,16 @@ private fun Header(ui: Ui, phone: Phone, onHelp: () -> Unit, onStay: (Boolean) -
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
         }
+        IconButton(onName, colors = if (listens) IconButtonDefaults.filledTonalIconButtonColors() else IconButtonDefaults.iconButtonColors()) {
+            Icon(painterResource(R.drawable.ic_name), stringResource(R.string.name_title))
+        }
         IconButton(onWatch) { Icon(painterResource(R.drawable.ic_screen), stringResource(R.string.see_screen)) }
         Box {
             IconButton({ showsMenu = true }) { Icon(painterResource(R.drawable.ic_more), stringResource(R.string.more)) }
             DropdownMenu(showsMenu, { showsMenu = false }) {
                 if (ui.state?.isClever == true) DropdownMenuItem({ Text(stringResource(R.string.language)) }, { showsMenu = false; asksForLanguage = true })
                 DropdownMenuItem({ Text(stringResource(R.string.help)) }, { showsMenu = false; onHelp() })
+                DropdownMenuItem({ Text(stringResource(R.string.name_title)) }, { showsMenu = false; onName() })
                 val stays = phone.staysConnected
                 DropdownMenuItem({ Text(stringResource(R.string.stay_connected)) }, { showsMenu = false; onStay(!stays) }, Modifier.semantics { toggleableState = ToggleableState(stays) },
                     trailingIcon = { Checkbox(stays, null) })
@@ -252,7 +259,8 @@ private fun Conversation(ui: Ui, phone: Phone, modifier: Modifier) = Column(
     ui.notice?.let { Notice(it, ui.unsent?.let { phone::sendAgain }) }
     if (state?.heard == null && reply == null && state?.confirm == null && ui.notice == null) {
         Text(stringResource(R.string.welcome), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-        Text(stringResource(R.string.welcome_text),
+        val listens by phone.listensForName.collectAsState()
+        Text(stringResource(if (listens) R.string.welcome_name else R.string.welcome_text),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
     }
     state?.heard?.let {
@@ -295,15 +303,16 @@ private fun Notice(text: String, onSendAgain: (() -> Unit)?) =
         }
     }
 
-/** Hold it, talk and let go; or tap it, talk, and it notices the end by itself. */
+/** Hold it, talk and let go; or tap it, talk, and it notices the end by itself. With "Hey Jarvis" on, a tap begins or ends the conversation instead. */
 @Composable
 fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit, face: Modifier? = null) {
     val loudness by animateFloatAsState(if (ui.isListening) 1.08f + (ui.level / 4_000).coerceIn(0.0, 1.0).toFloat() * 0.3f else 1f, label = "halo")
-    val label = stringResource(if (ui.isListening) R.string.finish_talking else R.string.talk)
-    val action = stringResource(if (ui.isListening) R.string.action_send else R.string.action_talk)
+    val listens by phone.listensForName.collectAsState()
+    val label = stringResource(if (listens) (if (ui.isActive) R.string.end_talk else R.string.begin_talk) else if (ui.isListening) R.string.finish_talking else R.string.talk)
+    val action = stringResource(if (ui.isListening && !listens) R.string.action_send else R.string.action_talk)
     val ask by rememberUpdatedState(onAsk)
     Box(Modifier.size((size * 1.5f).dp), Alignment.Center) {
-        if (face == null || ui.isListening) Box(Modifier.size((size + 8).dp).scale(loudness).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), CircleShape))
+        if (face == null || ui.isListening || ui.isActive) Box(Modifier.size((size + 8).dp).scale(loudness).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), CircleShape))
         Box(
             Modifier.size(size.dp).then(face ?: Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primary))
                 .pointerInput(Unit) {
@@ -312,6 +321,12 @@ fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit, face: Modifie
                         if (!phone.canRecord) {   // asks for the microphone, which takes the finger's attention
                             waitForUpOrCancellation()
                             return@awaitEachGesture ask()
+                        }
+                        if (phone.listensForName.value) {
+                            if (withTimeoutOrNull(HOLD_MS) { awaitRelease() } != null) return@awaitEachGesture phone.toggle()
+                            val hasStarted = phone.touch()
+                            awaitRelease()
+                            return@awaitEachGesture phone.letGo(hasStarted, wasHeld = true)
                         }
                         val hasStarted = phone.touch()
                         val isTap = withTimeoutOrNull(HOLD_MS) { awaitRelease() } != null
@@ -322,12 +337,12 @@ fun TalkButton(ui: Ui, phone: Phone, size: Int, onAsk: () -> Unit, face: Modifie
                 .semantics { contentDescription = label; role = Role.Button; onClick(action) { ask(); true } },   // TalkBack and keyboards only click
             Alignment.Center,
         ) {
-            Icon(painterResource(if (ui.isListening) R.drawable.ic_send else R.drawable.ic_mic), null,
+            Icon(painterResource(if (listens) (if (ui.isActive) R.drawable.ic_off else R.drawable.ic_mic) else if (ui.isListening) R.drawable.ic_send else R.drawable.ic_mic), null,
                 Modifier.size((size * 0.4f).dp), tint = if (face != null) Color.White else MaterialTheme.colorScheme.onPrimary)
         }
     }
 }
-private const val HOLD_MS = 350L
+const val HOLD_MS = 350L
 
 /** Until the finger is up, also if it slides off the button. */
 private suspend fun AwaitPointerEventScope.awaitRelease() { do { val event = awaitPointerEvent(); event.changes.forEach { it.consume() } } while (event.changes.any { it.pressed }) }
@@ -336,7 +351,7 @@ private suspend fun AwaitPointerEventScope.awaitRelease() { do { val event = awa
 @Composable
 private fun Vibration(ui: Ui) {
     val view = LocalView.current
-    val hears = ui.isListening && ui.level > 0
+    val hears = ui.isListening && ui.level > 0 && !ui.isActive
     LaunchedEffect(hears) { if (hears) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
 }
 
