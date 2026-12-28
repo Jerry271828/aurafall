@@ -13,6 +13,8 @@ public sealed class PretendMachine : IMachine
     public string Text = "";
     public string? Under, Blocked;
     public byte Shade;
+    /// A real picture, for the real Claude.
+    public byte[]? Jpeg;
     /// What the text box makes of what is typed.
     public Func<string, string> Taking = t => t;
     public Func<Task>? BeforeAct;
@@ -26,7 +28,7 @@ public sealed class PretendMachine : IMachine
         Shade++;
     }
 
-    public Task<Picture> Capture(CancellationToken pass) { Gate.Check(pass); return Task.FromResult(new Picture([Shade], ScreenMapping.For(Screen), Open.Any(w => PasswordApps.Has(w.App)))); }
+    public Task<Picture> Capture(CancellationToken pass) { Gate.Check(pass); return Task.FromResult(new Picture(Jpeg is null ? [Shade] : [.. Jpeg, Shade], ScreenMapping.For(Screen), Open.Any(w => PasswordApps.Has(w.App)))); }
     public IReadOnlyList<AppWindow> Windows() => Open;
     public AppWindow? Front() => Open.FirstOrDefault(w => !w.IsMinimized);
     public Task<ElementList?> Read(AppWindow window, int most, TimeSpan limit, CancellationToken pass)

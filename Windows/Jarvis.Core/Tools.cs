@@ -18,6 +18,8 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
     private byte[]? lastPicture;
     private (string Text, string App)? lastTyped;
     private bool isBusy;
+    /// The app that was just opened or brought to the front. Until something else is clicked or pressed, what is typed is meant for it.
+    private string? meantFor;
 
     /// Whether the watch for the user's mouse and keyboard really works. Without it nothing is done with them.
     public Func<CancellationToken, Task<bool>> CanNoticeUser { get; set; } = _ => Task.FromResult(true);
@@ -139,6 +141,14 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
         takeover.Arm();
     }
 
+    /// Another app can push itself to the front at any moment, and the text would go there.
+    private void StillThere()
+    {
+        if (meantFor is not { } app || machine.Front()?.App is not { } front || front.Equals(app, StringComparison.OrdinalIgnoreCase)) return;
+        meantFor = null;
+        throw new ToolException($"Not done: {front} is in front now instead of {app}. Look at the screenshot, then bring the right window to the front.");
+    }
+
     private void Reach(ScreenPoint? at)
     {
         if (machine.Obstacle(at) is { } why) throw new ToolException(why);
@@ -155,6 +165,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
     private async Task<ToolResult> Step(string name, JsonObject a, CancellationToken pass, bool isApproved)
     {
         if (acts.Contains(name)) await Ready(pass);
+        if (name is "type_text" or "press_keys") StillThere(); else if (acts.Contains(name)) meantFor = null;
         if (name is not ("set_status" or "show_text" or "remember")) session.Phase = Phase.Acting(Label(name));
         if (acts.Contains(name) && name is not ("type_text" or "press_keys")) lastTyped = null;
         switch (name)
@@ -199,7 +210,10 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 if (keys is { Name: "delete" or "del" } && keys.Modifiers == (Modifiers.Ctrl | Modifiers.Alt)) throw new ToolException("Only the user can press Ctrl+Alt+Delete.");
                 Reach(null);
                 if (!isApproved && Risk.OfKeys(keys, machine.Front()) is { } why) throw new ToolException(Risk.Refusal(why));
+                // With Tab one gets to a button too, and Return or Space presses it.
+                if (!isApproved && (keys.Name is "enter" or "return" or "space") && await machine.Focused(pass) is { Button: { } button } && Risk.IsRisky(button)) throw new ToolException(Risk.Refusal($"“{ElementInfo.Tidy(button)}” has the keyboard"));
                 await machine.Press(keys, pass);
+                meantFor = null;   // it may have opened something
                 return new("Done.");
             }
             case "open_app":
@@ -207,7 +221,9 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 var app = a.NeededText("name");
                 if (PasswordApps.Has(app)) throw new ToolException(PasswordApps.Refusal);
                 if (!isApproved && Risk.IsProgramFile(app)) throw new ToolException(Risk.Refusal("opening this file runs a program"));
-                return new(await machine.Open(app, pass));
+                var opened = await machine.Open(app, pass);
+                meantFor = machine.Front()?.App;
+                return new(opened);
             }
             case "open_url":
                 await machine.OpenPage(Page(a.NeededText("url")), pass);
@@ -226,6 +242,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 }
                 else if (action is "minimize" or "maximize" or "restore" or "tile_left" or "tile_right") await machine.Arrange(window, action, null, pass);
                 else throw new ToolException($"Unknown window action '{action}'.");
+                if (action is "focus" or "maximize" or "restore" or "tile_left" or "tile_right" or "move_resize") meantFor = window.App;
                 return new($"Done with {window.App} — \"{ElementInfo.Tidy(window.Title)}\".");
             }
             case "quit_app":
@@ -387,7 +404,9 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
     {
         // "localhost:3000" has a port after its colon; "ms-settings:" and "javascript:…" are something else.
         bool hasScheme = text.Contains("://"), isOther = !hasScheme && System.Text.RegularExpressions.Regex.IsMatch(text, @"^[A-Za-z][A-Za-z0-9+.-]*:(?!\d)");
-        if (!isOther && Uri.TryCreate(hasScheme ? text : "https://" + text, UriKind.Absolute, out var page) && page.Scheme is "http" or "https" && page.UserInfo.Length == 0) return page;
+        // What runs on this PC, such as a site under development, has no certificate.
+        bool isOwn = System.Text.RegularExpressions.Regex.IsMatch(text, @"^(?:localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!isOther && Uri.TryCreate(hasScheme ? text : (isOwn ? "http://" : "https://") + text, UriKind.Absolute, out var page) && page.Scheme is "http" or "https" && page.UserInfo.Length == 0) return page;
         throw new ToolException("Only http and https addresses can be opened.");
     }
 

@@ -128,10 +128,15 @@ internal sealed class BarWindow : Window
         if (!wasVisible) Show();
         if (!wasVisible || toType) PutInPlace();
         if (!toType) return;
+        _ = TakeKeyboard();
+    }
+
+    private async Task TakeKeyboard()
+    {
+        void Focus() { input.Focus(); Keyboard.Focus(input); }
         Activate();
-        Native.SetForegroundWindow(new WindowInteropHelper(this).Handle);
-        input.Focus();
-        Keyboard.Focus(input);
+        Focus();
+        try { if (await Jarvis.App.Foreground.Take(new WindowInteropHelper(this).Handle, default)) Focus(); } catch (ToolException) { }   // then the user has to click into it
     }
 
     /// What follows must reach the user's app, so the bar lets go of the keyboard first.

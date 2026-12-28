@@ -15,7 +15,6 @@ public sealed class WholeTests
         await window.Ready();
         using var jarvis = new RunningJarvis();
         var bar = await jarvis.Bar();
-        Desk.Tap(0x11, 0x12, 0x4A);
         await test(jarvis, bar, window);
     });
 
@@ -23,17 +22,17 @@ public sealed class WholeTests
     {
         await jarvis.Ask(Steps(Focus, """{"press_keys": "ctrl+k"}"""));
         await window.Has("keys K, Control");
-        await Desk.Until(() => jarvis.Reply(bar).Contains("2. press_keys: Done."), "the result is shown. " + jarvis.Reply(bar));
+        await Desk.Until(() => jarvis.Reply(bar).Contains("2. press_keys: Done."), () => "the result is shown. " + jarvis.Reply(bar));
     });
 
     [Fact] public void MovingTheMouseStopsIt() => Run(async (jarvis, bar, window) =>
     {
-        await jarvis.Ask(Steps(Focus, """{"press_keys": "ctrl+k"}""", """{"wait": {"seconds": 8}}""", """{"press_keys": "ctrl+l"}"""));
+        await jarvis.Ask(Steps(Focus, """{"press_keys": "ctrl+k"}""", """{"wait": {"seconds": 4}}""", """{"press_keys": "ctrl+l"}"""));
         await window.Has("keys K, Control");
         MoveLikeAUser(500, 600);
         MoveLikeAUser(560, 640);
         await Desk.Until(() => jarvis.Reply(bar) == "You took over, so I stopped.", "it says that it stopped");
-        await Task.Delay(9000);
+        await Task.Delay(4500);
         Assert.DoesNotContain("keys L, Control", window.Notes);
     });
 

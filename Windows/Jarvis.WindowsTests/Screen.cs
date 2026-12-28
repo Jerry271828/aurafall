@@ -45,13 +45,16 @@ internal static class Desk
         if (problem is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(problem);
     }
 
-    public static async Task<T> Until<T>(Func<T?> get, string what, int seconds = 15) where T : class
+    public static Task Until(Func<bool> isTrue, Func<string> what, int seconds = 15) => Until(() => isTrue() ? "" : null, what, seconds);
+    public static Task<T> Until<T>(Func<T?> get, string what, int seconds = 15) where T : class => Until(get, () => what, seconds);
+    /// `what`: asked for only when time is up, so it can say how things are then.
+    public static async Task<T> Until<T>(Func<T?> get, Func<string> what, int seconds = 15) where T : class
     {
         var end = Environment.TickCount64 + seconds * 1000;
         while (true)
         {
             try { if (get() is { } found) return found; } catch (ElementNotAvailableException) { }
-            if (Environment.TickCount64 > end) { Shoot("missing"); throw new TimeoutException("This never happened: " + what); }
+            if (Environment.TickCount64 > end) { Shoot("missing"); throw new TimeoutException("This never happened: " + what()); }
             await Task.Delay(50);
         }
     }
@@ -95,6 +98,11 @@ internal static class Desk
     {
         foreach (var (code, down) in keys) { keybd_event(code, 0, down ? 0u : 2u, 0); Thread.Sleep(15); }
     }
+    /// Leaves an open Start menu, which some of these machines begin with.
+    public static async Task CloseMenus()
+    {
+        for (int i = 0; i < 5 && Jarvis.App.OpenWindows.Front()?.App is "SearchHost" or "StartMenuExperienceHost"; i++) { Tap(0x1B); await Task.Delay(500); }
+    }
     public static void Tap(params byte[] together) => Keys([.. together.Select(k => (k, true)), .. together.Reverse().Select(k => (k, false))]);
     [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, nint extra);
 }
@@ -117,11 +125,18 @@ internal sealed class RunningJarvis : IDisposable
     public async Task<AutomationElement> Part(string name) { var bar = await Bar(); return await Desk.Until(() => bar.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name)), name + " is there"); }
     public string Reply(AutomationElement bar) => bar.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, "Jarvis's answer")) is { } box ? ((ValuePattern)box.GetCurrentPattern(ValuePattern.Pattern)).Current.Value : "";
 
-    /// Puts the words into the bar's field and presses Return on the keyboard.
+    /// Puts the words into the bar's field and presses Return on the keyboard. Opens the bar with the shortcut if it doesn't have the keyboard, as a user would.
     public async Task Ask(string text)
     {
         var field = await Part("Ask Jarvis");
-        await Desk.Until(() => field.Current.HasKeyboardFocus, "the bar has the keyboard");
+        bool HasKeyboard() { try { return field.Current.HasKeyboardFocus; } catch (ElementNotAvailableException) { return false; } }
+        for (int i = 0; i < 3 && !HasKeyboard(); i++)
+        {
+            Desk.Tap(0x11, 0x12, 0x4A);
+            for (int wait = 0; wait < 30 && !HasKeyboard(); wait++) await Task.Delay(100);
+            field = await Part("Ask Jarvis");
+        }
+        Assert.True(HasKeyboard(), "The bar has the keyboard");
         ((ValuePattern)field.GetCurrentPattern(ValuePattern.Pattern)).SetValue(text);
         Desk.Tap(0x0D);
     }

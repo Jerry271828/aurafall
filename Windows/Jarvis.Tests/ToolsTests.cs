@@ -165,6 +165,15 @@ public sealed class RiskTests : WithTools
         Assert.Equal(["press Ctrl+L", "type https://example.com/", "press Delete", "press Enter"], pc.Done);
     }
 
+    [Fact] public async Task AButtonReachedWithTabNeedsAYesToo()
+    {
+        pc.Box = new(FocusedBox.Kinds.Page, null, "msedge") { Button = "Place your order" };
+        foreach (var key in new[] { "enter", "space" }) Assert.True((await Do($$"""{"press_keys": "{{key}}"}""")).IsError);
+        Assert.Empty(pc.Done);
+        pc.Box = pc.Box with { Button = "Next page" };
+        Assert.False((await Do("""{"press_keys": "enter"}""")).IsError);
+    }
+
     [Fact] public async Task EndingAnAppWithoutSavingNeedsAYes()
     {
         Assert.True((await Do("""{"quit_app": {"app": "notepad", "force": true}}""")).IsError);
@@ -270,6 +279,18 @@ public sealed class ToolsTests : WithTools
 
     // MARK: The rest
 
+    [Fact] public async Task NothingIsTypedIntoAnAppThatPushedItselfForward()
+    {
+        Assert.False((await Do("""{"window_action": {"action": "focus", "app": "notepad"}}""")).IsError);
+        pc.Open.Insert(0, new(9, 9, "SearchHost", "Search", new(0, 0, 500, 500)));
+        var result = await Do("""{"type_text": "Shopping list"}""");
+        Assert.True(result.IsError);
+        Assert.Contains("SearchHost is in front now instead of notepad", result.Text);
+        Assert.Equal(["bring notepad"], pc.Done);
+        // Claude has been told, and may now mean the window that is there.
+        Assert.False((await Do("""{"type_text": "Shopping list"}""")).IsError);
+    }
+
     [Fact] public async Task ElementsMustBeWhatTheyWere()
     {
         pc.Elements = [new("button", "Next", "", new(100, 100, 80, 30))];
@@ -324,7 +345,8 @@ public sealed class ToolsTests : WithTools
         foreach (var url in new[] { "file:///C:/Windows", "javascript:alert(1)", "ms-settings:", "https://user:pass@example.com" })
             Assert.True((await Do($$"""{"open_url": "{{url}}"}""")).IsError, url);
         Assert.False((await Do("""{"open_url": "example.com"}""")).IsError);
-        Assert.Equal(["page https://example.com/"], pc.Done);
+        foreach (var own in new[] { "localhost:3000", "127.0.0.1/a", "localhost.example.com" }) Assert.False((await Do($$"""{"open_url": "{{own}}"}""")).IsError);
+        Assert.Equal(["page https://example.com/", "page http://localhost:3000/", "page http://127.0.0.1/a", "page https://localhost.example.com/"], pc.Done);
     }
 
     [Fact] public async Task TheSamePictureIsntSentTwice()

@@ -10,5 +10,6 @@
     <ProjectReference Include="../Jarvis.Core/Jarvis.Core.csproj" />
     <ProjectReference Include="../FakeClaude/FakeClaude.csproj" />
     <Using Include="Xunit" />
+    <None Update="screen.jpg" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

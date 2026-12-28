@@ -6,7 +6,7 @@ internal static class Program
     [STAThread] private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        void Note(string what) { lock (args) File.AppendAllText(args[0], what + "\n"); }
+        void Note(string what) { lock (args) File.AppendAllText(args[0], what + "\n", new System.Text.UTF8Encoding(false)); }
         var form = new Form { Text = args.Length > 1 ? args[1] : "Test window", StartPosition = FormStartPosition.Manual, Location = new(60, 160), ClientSize = new(640, 420), BackColor = Color.WhiteSmoke };
         T Add<T>(T control, int x, int y, int width, int height, string name) where T : Control
         {

@@ -134,7 +134,7 @@ internal static class WindowReader
             var words = e.TryGetCurrentPattern(TextPattern.Pattern, out var t) ? (TextPattern)t : null;
             bool isBox = now.ControlType == ControlType.Edit || now.ControlType == ControlType.ComboBox || now.ControlType == ControlType.Document && !isBrowser || value is { Current.IsReadOnly: false };
             if (isBox && value is { Current.IsReadOnly: true }) isBox = false;
-            if (!isBox) return new(isBrowser ? FocusedBox.Kinds.Page : FocusedBox.Kinds.Other, null, app);
+            if (!isBox) return new(isBrowser ? FocusedBox.Kinds.Page : FocusedBox.Kinds.Other, null, app) { Button = roles.TryGetValue(now.ControlType, out var role) && role is "button" or "link" or "menuitem" or "splitbutton" or "listitem" ? now.Name : null };
             // The text itself is surer than the value, which some boxes leave empty. A long document would take too long to read again and again.
             var text = value?.Current.Value is { Length: > 0 } written ? written : words?.DocumentRange.GetText(20_001) ?? value?.Current.Value;
             return text is null || text.Length > 20_000 ? new(FocusedBox.Kinds.Silent, null, app) : new(FocusedBox.Kinds.Text, text, app);

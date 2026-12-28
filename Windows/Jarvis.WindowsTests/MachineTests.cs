@@ -13,7 +13,7 @@ internal sealed class TestWindow : IDisposable
     public TestWindow(string program = "TestApp", string title = "Test window") =>
         Process = Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, program + ".exe")) { ArgumentList = { file, title }, UseShellExecute = false })!;
     public string[] Notes { get { try { return File.ReadAllLines(file); } catch (IOException) { return []; } } }
-    public Task Has(string note) => Desk.Until(() => Notes.Contains(note), $"“{note}” is noted. There is: {string.Join(" | ", Notes)}");
+    public Task Has(string note) => Desk.Until(() => Notes.Contains(note), () => $"“{note}” is noted. Last came: {string.Join(" | ", Notes.TakeLast(6))}");
     public async Task Ready() { await Has("shown"); await Task.Delay(200); }
     public void Dispose() { try { Process.Kill(); Process.WaitForExit(5000); } catch (InvalidOperationException) { } File.Delete(file); }
 }
@@ -62,6 +62,7 @@ public sealed class MachineTests
 
     private static void Run(Func<Setup, TestWindow, Task> test) => Desk.Run(async () =>
     {
+        await Desk.CloseMenus();
         using var s = new Setup();
         using var window = new TestWindow();
         await window.Ready();
@@ -113,7 +114,7 @@ public sealed class MachineTests
         await s.Well($$$"""{"drag": { {{{At(a, "from_x", "from_y")}}}, {{{At(b, "to_x", "to_y")}}} }}""");
         await Desk.Until(() => w.Notes.Any(n => n.StartsWith("down Left")) && w.Notes.Any(n => n.StartsWith("up ")), "the drag is noted");
         await s.Well($$$"""{"click": { {{{At(a, "x", "y")}}}, "clicks": 2}}, {"click": { {{{At(b, "x", "y")}}}, "button": "right"}}""");
-        await Desk.Until(() => w.Notes.Any(n => n.StartsWith("down Left") && n.EndsWith("x2")) && w.Notes.Any(n => n.StartsWith("down Right")), "the double-click and the right click are noted. " + string.Join(" | ", w.Notes));
+        await Desk.Until(() => w.Notes.Any(n => n.StartsWith("down Left") && n.EndsWith("x2")) && w.Notes.Any(n => n.StartsWith("down Right")), () => "the double-click and the right click are noted. " + string.Join(" | ", w.Notes.TakeLast(12)));
     });
 
     [Fact] public void SendingNeedsAYesHere() => Run(async (s, w) =>
@@ -178,6 +179,7 @@ public sealed class MachineTests
         // The same program under the name of a password app.
         var copy = Path.Combine(AppContext.BaseDirectory, "Bitwarden.exe");
         File.Copy(Path.Combine(AppContext.BaseDirectory, "TestApp.exe"), copy, true);
+        await Desk.CloseMenus();
         using var s = new Setup();
         using var secret = new TestWindow("Bitwarden", "My passwords");
         await secret.Ready();
@@ -196,6 +198,10 @@ public sealed class MachineTests
     [Fact] public void UsesNotepad() => Desk.Run(async () =>
     {
         using var s = new Setup();
+        // An open Start menu keeps the keyboard, and what is typed must not land in it.
+        await Desk.CloseMenus();
+        Desk.Tap(0x5B);
+        await Task.Delay(2000);
         Assert.Contains("Opened", await s.Well("""{"open_app": "Notepad"}"""));
         try
         {

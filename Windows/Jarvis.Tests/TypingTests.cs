@@ -3,13 +3,16 @@ using static Jarvis.Core.TypedText.States;
 
 namespace Jarvis.Tests;
 
-public sealed class TypingTests
+public abstract class WithTypist
 {
-    private readonly PretendMachine pc = new();
-    private readonly Typist typist;
-    public TypingTests() => typist = new(pc);
-    private Task<Typist.Outcome> Type(string text) => typist.Type(text, false, default);
+    protected readonly PretendMachine pc = new();
+    protected readonly Typist typist;
+    protected WithTypist() => typist = new(pc);
+    protected Task<Typist.Outcome> Type(string text) => typist.Type(text, false, default);
+}
 
+public sealed class TypingTests : WithTypist
+{
     [Fact] public async Task WhatArrivedIsntTypedAgain()
     {
         Assert.Equal(Typist.Outcome.Arrived, await Type("Hello, Sam!"));
@@ -36,7 +39,10 @@ public sealed class TypingTests
         Assert.Equal(Typist.Outcome.Unchecked, await Type("Hello Sam"));
         Assert.Equal("Dear all, Hlo Sam", pc.Box.Value);
     }
+}
 
+public sealed class TypingIntoNothingTests : WithTypist
+{
     [Fact] public async Task NothingIsEverTypedTwiceBlindly()
     {
         pc.Taking = _ => "";

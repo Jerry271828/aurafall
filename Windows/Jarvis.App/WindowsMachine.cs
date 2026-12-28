@@ -111,11 +111,12 @@ internal sealed class WindowsMachine : IMachine
             fresh = Windows().FirstOrDefault(w => !before.Contains(w.Handle) && !w.IsMinimized);
             return fresh is not null || Native.GetForegroundWindow() != front && Front() is { } now && now.Title.Contains(shown, StringComparison.CurrentCultureIgnoreCase);
         }
-        if (!await Until(Came, 12, pass)) return $"Started {shown}, but no window of it has shown up yet. Look at the screenshot.";
+        if (!await Until(Came, 12, pass)) throw new ToolException($"Started {shown}, but no window of it has shown up yet. Look at the screenshot.");
         if (fresh is not null)
         {
             await Task.Delay(300, pass);   // some show a first window and replace it
-            if (Native.GetForegroundWindow() != fresh.Handle && Native.IsWindow(fresh.Handle)) try { await Bring(fresh, pass); } catch (ToolException) { return $"Opened {shown}, but Windows didn't bring it to the front. Click on it."; }
+            // What is typed next has to land there, so this fails rather than going on with something else in front.
+            if (Native.IsWindow(fresh.Handle)) await Bring(fresh, pass);
         }
         return $"Opened {shown}.";
     }
@@ -132,21 +133,7 @@ internal sealed class WindowsMachine : IMachine
     {
         Gate.Check(pass);
         if (Native.IsIconic(window.Handle)) Native.ShowWindow(window.Handle, 9);
-        bool IsThere() => Native.GetForegroundWindow() is var front && (front == window.Handle || Native.GetAncestor(front, 3) == window.Handle);
-        for (int attempt = 0; attempt < 3; attempt++)
-        {
-            // Windows only lets the program that got the last key or click change what is in front.
-            if (attempt > 0) Hands.Knock();
-            if (attempt == 2)
-            {
-                uint other = Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out _), own = Native.GetCurrentThreadId();
-                Native.AttachThreadInput(own, other, true);
-                Native.SetForegroundWindow(window.Handle);
-                Native.AttachThreadInput(own, other, false);
-            }
-            else Native.SetForegroundWindow(window.Handle);
-            if (await Until(IsThere, 0.4, pass)) return;
-        }
+        if (await Foreground.Take(window.Handle, pass)) return;
         throw new ToolException($"Windows didn't bring {window.App} to the front. Click on its window or in the taskbar.");
     }
 

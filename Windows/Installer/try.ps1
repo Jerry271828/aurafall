@@ -20,6 +20,7 @@ Start-Sleep 5
 Check (!$p.HasExited) 'the new one runs'
 New-Item "$env:APPDATA\Jarvis" -ItemType Directory -Force | Out-Null
 Set-Content "$env:APPDATA\Jarvis\settings.json" '{}'
+if (!(Test-Path $run)) { New-Item $run -Force | Out-Null }
 New-ItemProperty $run -Name Jarvis -Value "`"$app`" --quiet" -Force | Out-Null
 $u = Start-Process (Get-ChildItem (Split-Path $app) -Filter unins*.exe).FullName '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru -Wait
 Start-Sleep 3

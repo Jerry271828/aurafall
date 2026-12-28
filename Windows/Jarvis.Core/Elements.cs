@@ -99,6 +99,8 @@ public sealed record FocusedBox(FocusedBox.Kinds Kind, string? Value = null, str
         /// Something else, such as Calculator, or an app that doesn't tell.
         Other,
     }
+    /// The name of the button or link that has the keyboard, if it is one.
+    public string? Button { get; init; }
     /// Browsers always tell what is in their boxes. Others may show nothing although the text is there.
     public bool IsWeb => KnownApps.IsBrowser(App);
 }
