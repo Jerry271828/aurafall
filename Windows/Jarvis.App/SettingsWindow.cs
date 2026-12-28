@@ -19,7 +19,7 @@ internal sealed class SettingsWindow : Window
     private readonly Button install = new() { Content = "How to install it", Margin = new(0, 8, 8, 0) }, again = new() { Content = "Check again", Margin = new(0, 8, 8, 0) };
 
     /// `tryShortcut` returns why a shortcut can't be used, or null. `restore`: the shortcut works again once the keys have been chosen.
-    public SettingsWindow(SettingsStore store, ModelStore models, Func<string, string?> tryShortcut, bool mayStartWithWindows)
+    public SettingsWindow(SettingsStore store, ModelStore models, Func<string, string?> tryShortcut, Func<string?> newPhoneCode, bool mayStartWithWindows)
     {
         (this.store, this.tryShortcut) = (store, tryShortcut);
         (Title, Width, Height, MinWidth, MinHeight) = ("Jarvis settings", 560, 720, 420, 360);
@@ -56,6 +56,8 @@ internal sealed class SettingsWindow : Window
         try { voices = WindowsVoice.Names(); } catch (Exception e) when (e is InvalidOperationException or PlatformNotSupportedException) { voices = []; }
         Add(Choice("Voice", [("Windows' default", ""), .. voices.Select(v => (v, v))], voices.Contains(now.Voice) ? now.Voice : "", v => Change(s => s with { Voice = v })));
 
+        Add(Phones(newPhoneCode));
+
         Add(Head("What it should know"), Note("Your wishes, in your own words. Jarvis follows them with every request."), Words("Your wishes", now.Instructions, Settings.InstructionsLimit, v => Change(s => s with { Instructions = v })));
         Add(Note("What it has remembered. Change or delete anything here.", 14), Words("What it has remembered", now.Memory, Settings.MemoryLimit, v => Change(s => s with { Memory = v })));
 
@@ -69,6 +71,51 @@ internal sealed class SettingsWindow : Window
         SourceInitialized += (_, _) => Look.HideFromCapture(this);
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
         Loaded += (_, _) => _ = Check();
+    }
+
+    /// Off at first. A paired phone can do everything Jarvis can, so the words say so.
+    private StackPanel Phones(Func<string?> newCode)
+    {
+        var part = new StackPanel();
+        part.Children.Add(Head("Phone"));
+        part.Children.Add(Note($"Lets the Jarvis app on your phone send typed requests, see what Jarvis is doing, answer its questions and stop it. Only on this PC's own address (127.0.0.1, port {PhoneServer.Port}): a phone reaches it only through a connection you set up yourself, such as Tailscale Serve. A paired phone can do everything Jarvis can, so only pair your own."));
+        var on = new CheckBox { Content = "Let my phones connect", IsChecked = store.Now.PhoneLink, Margin = new(0, 4, 0, 0) };
+        var show = new Button { Content = "Show a code", Margin = new(0, 8, 8, 0), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = store.Now.PhoneLink };
+        var code = new TextBox { IsReadOnly = true, FontSize = 20, FontFamily = new FontFamily("Consolas"), Visibility = Visibility.Collapsed, Margin = new(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 200 };
+        AutomationProperties.SetName(code, "Pairing code");
+        var list = new StackPanel { Margin = new(0, 8, 0, 0) };
+        void Refresh()
+        {
+            list.Children.Clear();
+            foreach (var phone in store.Now.Phones.All)
+            {
+                var row = new DockPanel { Margin = new(0, 2, 0, 2) };
+                var remove = new Button { Content = "Remove", Margin = new(8, 0, 0, 0) };
+                AutomationProperties.SetName(remove, "Remove " + phone.Name);
+                DockPanel.SetDock(remove, Dock.Right);
+                remove.Click += (_, _) => { Change(s => s with { Phones = new([.. s.Phones.All.Where(p => p.TokenHash != phone.TokenHash)]) }); Refresh(); };
+                row.Children.Add(remove);
+                row.Children.Add(new TextBlock { Text = $"{phone.Name} ({phone.Platform}), paired {phone.Paired.LocalDateTime:d}", VerticalAlignment = VerticalAlignment.Center });
+                list.Children.Add(row);
+            }
+        }
+        on.Click += (_, _) =>
+        {
+            Change(s => s with { PhoneLink = on.IsChecked == true });
+            show.IsEnabled = on.IsChecked == true;
+            code.Visibility = Visibility.Collapsed;
+        };
+        show.Click += (_, _) =>
+        {
+            if (newCode() is not { } shown) { code.Text = "Phones can't connect right now."; code.Visibility = Visibility.Visible; return; }
+            code.Text = shown;
+            code.Visibility = Visibility.Visible;
+            code.ToolTip = "Type it into the Jarvis app on your phone. It works once, for 5 minutes.";
+        };
+        Activated += (_, _) => Refresh();   // a phone may have paired meanwhile
+        Refresh();
+        foreach (var piece in new UIElement[] { on, show, code, Note("Type the code into the Jarvis app on your phone. It works once, for 5 minutes.", 6), list }) part.Children.Add(piece);
+        return part;
     }
 
     private CancellationTokenSource? downloading;

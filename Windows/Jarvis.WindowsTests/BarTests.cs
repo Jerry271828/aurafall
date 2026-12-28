@@ -52,7 +52,7 @@ public sealed class BarTests
         var folder = Directory.CreateTempSubdirectory("jarvis-settings-").FullName;
         var bar = new BarWindow(new Session());
         SettingsWindow? settings = null;
-        bar.WantsSettings += () => { settings = new SettingsWindow(new SettingsStore(folder), new ModelStore(folder), _ => null, true); settings.Show(); settings.Activate(); };
+        bar.WantsSettings += () => { settings = new SettingsWindow(new SettingsStore(folder), new ModelStore(folder), _ => null, () => null, true); settings.Show(); settings.Activate(); };
         bar.Toggle();
         await Desk.Until(() => Native.ProcessOf(Native.GetForegroundWindow()) == Environment.ProcessId && bar.IsKeyboardFocusWithin, "the bar has the keyboard");
         Desk.Tap(0x11, 0xBC);   // Ctrl and the comma key
@@ -172,7 +172,7 @@ public sealed class BarTests
         var folder = Directory.CreateTempSubdirectory("jarvis-settings-").FullName;
         var store = new SettingsStore(folder);
         store.Change(s => s with { ClaudePath = Desk.Fake, Instructions = "Call me Sam.", Memory = "- Uses Edge" });
-        var window = new SettingsWindow(store, new ModelStore(folder), _ => null, true);
+        var window = new SettingsWindow(store, new ModelStore(folder), _ => null, () => null, true);
         window.Show();
         await Task.Delay(2500);
         Desk.Draw(window, "settings");

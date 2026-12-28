@@ -91,6 +91,9 @@ public sealed class PhoneServer : IDisposable
 
     // MARK: State
 
+    /// The request under way is a phone's, so its answer is for the phone, not to be read aloud at the PC. On the thread of the bar.
+    public bool IsPhonesTurn => askedBy is not null;
+
     /// The user at the PC asked something: what comes of it isn't shown to phones. On the thread of the bar.
     public void AskedAtPc() => (askedBy, phoneSaid) = (null, null);
 

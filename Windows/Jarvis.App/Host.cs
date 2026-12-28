@@ -28,6 +28,7 @@ internal sealed class Host : IDisposable
     private Task? loading;
     private WindowsVoice? voice;
     private SpokenReplies? replies;
+    private PhoneServer? phone;
     private bool isOver;
 
     public Host(Application app, string? data)
@@ -72,7 +73,7 @@ internal sealed class Host : IDisposable
         });
         microphone = new();
         talk = new(session, microphone, () => speech);
-        talk.Heard += Ask;
+        talk.Heard += text => { phone?.AskedAtPc(); Ask(text); };
         watch.Talk += happened => app.Dispatcher.BeginInvoke(() =>
         {
             switch (happened)
@@ -84,10 +85,12 @@ internal sealed class Host : IDisposable
         });
         ApplyTalk(settings.Now);
         replies = new(new Lazy(this), settings);
-        agent.Answered += reply => replies.Answered(reply);
+        agent.Answered += reply => { if (phone?.IsPhonesTurn != true) replies.Answered(reply); };   // a phone's answer is for the phone
+        session.Changed += () => phone?.Publish(session);
+        ApplyPhone(settings.Now);
         // Esc anywhere silences a voice at once; a second one stops the rest as before.
         watch.Escaped += () => app.Dispatcher.BeginInvoke(() => replies.Stop());
-        bar.Asked += text => { session.Heard = ""; Ask(text); };
+        bar.Asked += text => { session.Heard = ""; phone?.AskedAtPc(); Ask(text); };
         bar.Stopped += Stop;
         bar.WantsSettings += OpenSettings;
         tray = new(OpenBar, OpenSettings, Stop, app.Shutdown);
@@ -101,6 +104,7 @@ internal sealed class Host : IDisposable
             if (before.HoldToTalk != now.HoldToTalk || before.TalkKey != now.TalkKey) ApplyTalk(now);
             if (!now.SpeaksReplies) replies?.Stop();
             if (before.Voice != now.Voice) voice?.Choose(now.Voice);
+            if (before.PhoneLink != now.PhoneLink) ApplyPhone(now);
         };
         if (isQuiet) return;
         OpenBar();
@@ -129,6 +133,41 @@ internal sealed class Host : IDisposable
         replies?.Stop();
         agent?.Stop();
     }
+
+    /// Phones may connect only while the user has switched it on, and only on 127.0.0.1.
+    private void ApplyPhone(Settings now)
+    {
+        phone?.Dispose();
+        phone = null;
+        if (!now.PhoneLink) return;
+        var made = new PhoneServer(settings, SynchronizationContext.Current!)
+        {
+            Say = FromPhone,
+            Stop = Stop,
+            Decide = (id, yes) =>
+            {
+                if (session.Confirmation?.Id != id) return false;
+                session.Decide(id, yes);
+                return true;
+            },
+        };
+        try { made.Start(); }
+        catch (ToolException e) { made.Dispose(); tray?.Tell("Phones can't connect", e.Message); return; }
+        phone = made;
+        phone.Publish(session);
+    }
+
+    /// What a phone typed. Its status for the phone: stopped, nothing or accepted.
+    private string FromPhone(string text)
+    {
+        if (text.Length == 0) return "nothing";
+        if (Words.IsStop(text)) { Stop(); return "stopped"; }
+        Ask(text);
+        return "accepted";
+    }
+
+    /// A new code for pairing a phone, or null while phones may not connect.
+    private string? NewPhoneCode() => phone?.NewCode();
 
     /// The voice is made the first time something is said, so that it costs nothing while reading aloud is off.
     private sealed class Lazy(Host host) : ISpeaker
@@ -184,7 +223,7 @@ internal sealed class Host : IDisposable
     {
         if (window is null)
         {
-            window = new(settings, models!, TryShortcut, mayStartWithWindows: data is null);
+            window = new(settings, models!, TryShortcut, NewPhoneCode, mayStartWithWindows: data is null);
             window.Closed += (_, _) => window = null;
             window.Show();
         }
@@ -219,6 +258,7 @@ internal sealed class Host : IDisposable
         microphone?.Dispose();
         speech?.Dispose();
         voice?.Dispose();
+        phone?.Dispose();
         watch?.Dispose();
         server.Dispose();
         hotkey?.Dispose();
