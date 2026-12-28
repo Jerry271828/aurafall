@@ -174,6 +174,18 @@ public sealed class MachineTests
         await w.Has("closing");
     });
 
+    [Fact] public void AdministratorWindowsAreNotTouched() => Run((s, w) =>
+    {
+        int own = Native.TrustOf((uint)Environment.ProcessId)!.Value, window = Native.TrustOf((uint)w.Process.Id)!.Value;
+        Assert.Equal(own, window);
+        Assert.InRange(own, 0x2000, 0x4000);
+        Assert.Null(s.Machine.Obstacle(null));
+        // These test machines run everything as administrator, so a Jarvis that isn't has to be pretended.
+        Assert.Equal(WindowsMachine.Administrator, new WindowsMachine { Trust = own - 1 }.Obstacle(null));
+        Assert.Equal(WindowsMachine.Administrator, new WindowsMachine { Trust = own - 1 }.Obstacle(s.Machine.Front()!.Frame.Center));
+        return Task.CompletedTask;
+    });
+
     [Fact] public void PasswordAppsAreBlack() => Desk.Run(async () =>
     {
         // The same program under the name of a password app.

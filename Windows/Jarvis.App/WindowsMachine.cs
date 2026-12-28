@@ -9,7 +9,8 @@ internal sealed class WindowsMachine : IMachine
     /// Jarvis's own windows get out of the way of a click, and let go of the keyboard.
     public Action StepAside { get; init; } = () => { };
     public Action ReleaseKeyboard { get; init; } = () => { };
-    private readonly int trust = Native.TrustOf((uint)Environment.ProcessId) ?? 0x2000;
+    /// Windows lets input through only to programs it trusts no more than this one. Tests set it.
+    public int Trust { get; init; } = Native.TrustOf((uint)Environment.ProcessId) ?? 0x2000;
 
     // MARK: Looking
 
@@ -51,7 +52,7 @@ internal sealed class WindowsMachine : IMachine
         var window = OpenWindows.Describe(target);
         if (PasswordApps.Has(window.App)) return PasswordApps.Refusal;
         // The window belongs to its frame, but what counts is who gets the input.
-        return (Native.TrustOf(Native.ProcessOf(target)) ?? int.MaxValue) > trust ? Administrator : null;
+        return (Native.TrustOf(Native.ProcessOf(target)) ?? int.MaxValue) > Trust ? Administrator : null;
     }
 
     // MARK: Acting
@@ -141,7 +142,7 @@ internal sealed class WindowsMachine : IMachine
     {
         Gate.Check(pass);
         nint w = window.Handle;
-        if ((Native.TrustOf(Native.ProcessOf(w)) ?? int.MaxValue) > trust) throw new ToolException(Administrator);
+        if ((Native.TrustOf(Native.ProcessOf(w)) ?? int.MaxValue) > Trust) throw new ToolException(Administrator);
         if (action is "minimize") { Native.ShowWindow(w, 6); return; }
         if (action is "maximize") { Native.ShowWindow(w, 3); await Bring(window, pass); return; }
         if (Native.IsIconic(w) || Native.IsZoomed(w)) { Native.ShowWindow(w, 9); await Task.Delay(250, pass); }

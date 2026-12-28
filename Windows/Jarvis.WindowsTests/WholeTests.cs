@@ -66,6 +66,15 @@ public sealed class WholeTests
         }
     });
 
+    [Fact] public void TypingStopWhileItAsksStopsEverything() => Run(async (jarvis, bar, window) =>
+    {
+        await jarvis.Ask("""call confirm_action {"description": "Press Ctrl+L", "steps": [{"press_keys": "ctrl+l"}]}""" + "\nwait 1500\n" + Steps(Focus, """{"press_keys": "ctrl+k"}"""));
+        await jarvis.Part("Yes, do it");
+        await jarvis.Ask("stop");
+        await Task.Delay(3500);
+        Assert.DoesNotContain(window.Notes, n => n.StartsWith("keys L") || n.StartsWith("keys K"));
+    });
+
     [Fact] public void ItsOwnBarIsntInThePictures() => Run(async (jarvis, bar, window) =>
     {
         await jarvis.Ask("wait 2500\nsay done");

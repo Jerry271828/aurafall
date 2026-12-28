@@ -117,8 +117,8 @@ internal sealed class Host : IDisposable
 
     private void Ask(string text)
     {
+        if (Words.IsStop(text)) { agent!.Stop(); return; }   // also when something waits for an answer
         if (session.TakeAnswer(text)) return;
-        if (Words.IsStop(text)) { agent!.Stop(); return; }
         takeover.Forget();
         if (agent!.IsBusy) agent.Stop();
         takeover.IsWorking = true;

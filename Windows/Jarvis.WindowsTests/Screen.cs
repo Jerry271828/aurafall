@@ -123,18 +123,20 @@ internal sealed class RunningJarvis : IDisposable
     public Task<AutomationElement> Bar() => Desk.Until(() => AutomationElement.RootElement.FindFirst(TreeScope.Children, new AndCondition(
         new PropertyCondition(AutomationElement.ProcessIdProperty, Process.Id), new PropertyCondition(AutomationElement.NameProperty, "Jarvis"))), "Jarvis's bar is there");
     public async Task<AutomationElement> Part(string name) { var bar = await Bar(); return await Desk.Until(() => bar.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name)), name + " is there"); }
+    private async Task<AutomationElement> Field() { var bar = await Bar(); return await Desk.Until(() => bar.FindFirst(TreeScope.Descendants, new AndCondition(
+        new PropertyCondition(AutomationElement.NameProperty, "Ask Jarvis"), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit))), "the field is there"); }   // its hint has the same words
     public string Reply(AutomationElement bar) => bar.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, "Jarvis's answer")) is { } box ? ((ValuePattern)box.GetCurrentPattern(ValuePattern.Pattern)).Current.Value : "";
 
     /// Puts the words into the bar's field and presses Return on the keyboard. Opens the bar with the shortcut if it doesn't have the keyboard, as a user would.
     public async Task Ask(string text)
     {
-        var field = await Part("Ask Jarvis");
+        var field = await Field();
         bool HasKeyboard() { try { return field.Current.HasKeyboardFocus; } catch (ElementNotAvailableException) { return false; } }
         for (int i = 0; i < 3 && !HasKeyboard(); i++)
         {
             Desk.Tap(0x11, 0x12, 0x4A);
             for (int wait = 0; wait < 30 && !HasKeyboard(); wait++) await Task.Delay(100);
-            field = await Part("Ask Jarvis");
+            field = await Field();
         }
         Assert.True(HasKeyboard(), "The bar has the keyboard");
         ((ValuePattern)field.GetCurrentPattern(ValuePattern.Pattern)).SetValue(text);
