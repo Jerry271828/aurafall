@@ -88,21 +88,58 @@ public sealed class BarTests
         Assert.Equal([Watch.TalkKeyEvent.Down, Watch.TalkKeyEvent.Other, Watch.TalkKeyEvent.Up], seen);
     });
 
-    /// Into a file instead of the speakers, which these machines may not have; Stop has to silence it at once all the same.
+    /// Plays as speakers do, in real time, and counts what it played. These machines may have no speakers.
+    private sealed class Speakers : NAudio.Wave.IWavePlayer
+    {
+        private NAudio.Wave.IWaveProvider? source;
+        private volatile bool isOn;
+        public long Played;
+        public float Volume { get; set; } = 1;
+        public NAudio.Wave.PlaybackState PlaybackState => isOn ? NAudio.Wave.PlaybackState.Playing : NAudio.Wave.PlaybackState.Stopped;
+        public NAudio.Wave.WaveFormat OutputWaveFormat => source!.WaveFormat;
+        public event EventHandler<NAudio.Wave.StoppedEventArgs>? PlaybackStopped;
+        public void Init(NAudio.Wave.IWaveProvider waveProvider) => source = waveProvider;
+        public void Play()
+        {
+            isOn = true;
+            new Thread(() =>
+            {
+                var buffer = new byte[source!.WaveFormat.AverageBytesPerSecond / 20];
+                while (isOn && source.Read(buffer, 0, buffer.Length) is > 0 and var n) { Interlocked.Add(ref Played, n); Thread.Sleep(50); }
+                isOn = false;
+                PlaybackStopped?.Invoke(this, new(null));
+            }) { IsBackground = true }.Start();
+        }
+        public void Stop() => isOn = false;
+        public void Pause() => isOn = false;
+        public void Dispose() => isOn = false;
+    }
+
     [Fact] public void AVoiceIsQuietAtOnce() => Desk.Run(async () =>
     {
         Assert.NotEmpty(WindowsVoice.Names());
-        using var sound = new MemoryStream();
-        using var voice = new WindowsVoice("", sound);
-        voice.Speak(string.Concat(Enumerable.Repeat("This is a long answer that goes on and on for a while. ", 400)));
-        await Desk.Until(() => voice.IsSpeaking && sound.Length > 0, "it speaks");
+        var speakers = new Speakers();
+        using var voice = new WindowsVoice("", () => speakers);
+        voice.Speak(string.Concat(Enumerable.Repeat("This is a long answer that goes on for a while. ", 8)));
+        await Desk.Until(() => Interlocked.Read(ref speakers.Played) > 0, "it speaks", seconds: 10);
+        Assert.True(voice.IsSpeaking);
         var asked = Environment.TickCount64;
         voice.Stop();
-        await Desk.Until(() => !voice.IsSpeaking, "it stops", seconds: 2);
-        Assert.True(Environment.TickCount64 - asked < 500, $"It took {Environment.TickCount64 - asked} ms to be quiet.");
-        long after = sound.Length;
+        Assert.False(voice.IsSpeaking);
+        await Task.Delay(100);   // one piece may be on its way
+        long after = Interlocked.Read(ref speakers.Played);
         await Task.Delay(500);
-        Assert.Equal(after, sound.Length);
+        Assert.Equal(after, Interlocked.Read(ref speakers.Played));
+        Assert.True(Environment.TickCount64 - asked < 700);
+
+        // Stopped while the sound is still being made: nothing is played at all.
+        var others = new Speakers();
+        using var second = new WindowsVoice("", () => others);
+        second.Speak("Hello there.");
+        second.Stop();
+        await Task.Delay(1500);
+        Assert.Equal(0, Interlocked.Read(ref others.Played));
+        Assert.False(second.IsSpeaking);
     });
 
     [Fact] public void EscIsNoticedAnywhere() => Desk.Run(async () =>
