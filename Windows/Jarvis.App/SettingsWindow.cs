@@ -1,0 +1,160 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using Jarvis.Core;
+using Microsoft.Win32;
+using TextBox = System.Windows.Controls.TextBox;
+
+namespace Jarvis.App;
+
+/// Every change counts at once.
+internal sealed class SettingsWindow : Window
+{
+    private readonly SettingsStore store;
+    private readonly Func<string, string?> tryShortcut;
+    private readonly TextBlock claude = Note(""), problem = Note("");
+    private readonly Button install = new() { Content = "How to install it", Margin = new(0, 8, 8, 0) }, again = new() { Content = "Check again", Margin = new(0, 8, 8, 0) };
+
+    /// `tryShortcut` returns why a shortcut can't be used, or null. `restore`: the shortcut works again once the keys have been chosen.
+    public SettingsWindow(SettingsStore store, Func<string, string?> tryShortcut, bool mayStartWithWindows)
+    {
+        (this.store, this.tryShortcut) = (store, tryShortcut);
+        (Title, Width, Height, MinWidth, MinHeight) = ("Jarvis settings", 560, 720, 420, 360);
+        (WindowStartupLocation, Icon, ThemeMode) = (WindowStartupLocation.CenterScreen, Look.Icon, ThemeMode.System);
+        var now = store.Now;
+        var all = new StackPanel { Margin = new(28, 20, 28, 28) };
+        void Add(params UIElement[] parts) { foreach (var part in parts) all.Children.Add(part); }
+
+        Add(Head("Claude Code"), claude);
+        var buttons = new WrapPanel();
+        var choose = new Button { Content = "Choose the program…", Margin = new(0, 8, 8, 0) };
+        foreach (var b in new[] { again, install, choose }) buttons.Children.Add(b);
+        Add(buttons);
+        again.Click += (_, _) => _ = Check();
+        install.Click += (_, _) => { using var _ = Process.Start(new ProcessStartInfo(ClaudeCode.InstallPage) { UseShellExecute = true }); };
+        choose.Click += (_, _) => Choose();
+
+        Add(Head("Shortcut"), Note("Opens the bar from any app. Click into the field and press the keys you want."), Shortcut(now.Shortcut), problem);
+
+        Add(Head("How it works"));
+        Add(Choice("Thinking", [("Quick: best for most things", Thinking.Quick), ("Smartest: slower and uses more of your Claude plan", Thinking.Smartest)], now.Thinking, v => Change(s => s with { Thinking = v })));
+        Add(Choice("Place of the bar", [("Left", BarPlace.Left), ("Middle", BarPlace.Center), ("Right", BarPlace.Right)], now.BarPlace, v => Change(s => s with { BarPlace = v })));
+        var start = new CheckBox { Content = "Start Jarvis with Windows", IsChecked = now.StartsWithWindows, Margin = new(0, 14, 0, 0), IsEnabled = mayStartWithWindows };
+        start.Click += (_, _) => Change(s => s with { StartsWithWindows = start.IsChecked == true });
+        Add(start);
+
+        Add(Head("What it should know"), Note("Your wishes, in your own words. Jarvis follows them with every request."), Words("Your wishes", now.Instructions, Settings.InstructionsLimit, v => Change(s => s with { Instructions = v })));
+        Add(Note("What it has remembered. Change or delete anything here.", 14), Words("What it has remembered", now.Memory, Settings.MemoryLimit, v => Change(s => s with { Memory = v })));
+
+        Add(Head("Good to know"), Note(
+            "• Press Esc twice, move the mouse or type, and Jarvis stops at once.\n" +
+            "• Before it sends, buys or deletes something it asks you. No answer means no.\n" +
+            "• When you ask something, a picture of your screen goes to Claude. Password apps are blacked out; close anything else that is private first.\n" +
+            "• Your settings stay on this PC, in " + store.Folder + "."));
+
+        Content = new ScrollViewer { Content = all, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        SourceInitialized += (_, _) => Look.HideFromCapture(this);
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
+        Loaded += (_, _) => _ = Check();
+    }
+
+    private void Change(Func<Settings, Settings> how)
+    {
+        if (store.Change(how) is { } why) MessageBox.Show(this, why, "Jarvis", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    private async Task Check()
+    {
+        claude.Text = "Looking for it…";
+        var path = ClaudeCode.Find(store.Now.ClaudePath);
+        var state = await Task.Run(() => ClaudeCode.Check(path));
+        claude.Text = state switch
+        {
+            ClaudeCode.State.Ready => "Ready: installed and signed in.",
+            ClaudeCode.State.Missing => store.Now.ClaudePath.Length > 0 ? "The program you chose isn't there any more." : "Not found. Jarvis needs it to think.",
+            ClaudeCode.State.SignedOut => "Installed, but not signed in. Open a terminal, type claude, and sign in there.",
+            _ => "Installed, but it didn't answer. Open a terminal, type claude, and see what it says.",
+        };
+        install.Visibility = state == ClaudeCode.State.Missing ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void Choose()
+    {
+        var dialog = new OpenFileDialog { Title = "Where is Claude Code?", Filter = "Claude Code|claude.exe" };
+        if (dialog.ShowDialog(this) != true) return;
+        Change(s => s with { ClaudePath = dialog.FileName });
+        _ = Check();
+    }
+
+    // MARK: Parts
+
+    private static TextBlock Head(string text)
+    {
+        var head = new TextBlock { Text = text, FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new(0, 22, 0, 6) };
+        AutomationProperties.SetHeadingLevel(head, AutomationHeadingLevel.Level2);
+        return head;
+    }
+    private static TextBlock Note(string text, double above = 0) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Opacity = 0.8, FontSize = 13, LineHeight = 19, Margin = new(0, above, 0, 6) };
+
+    private TextBox Shortcut(string now)
+    {
+        var field = new TextBox { Text = KeyCombo.ProblemAsShortcut(now) is null ? KeyCombo.Parse(now).ToString() : now, IsReadOnly = true, Width = 200, HorizontalAlignment = HorizontalAlignment.Left };
+        AutomationProperties.SetName(field, "Shortcut");
+        field.PreviewKeyDown += (_, e) =>
+        {
+            var key = e.Key == Key.System ? e.SystemKey : e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+            if (key is Key.Tab or Key.Escape && Keyboard.Modifiers == ModifierKeys.None) return;
+            e.Handled = true;
+            if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin) return;
+            var name = KeyName(key);
+            if (name is null) { problem.Text = "Use a letter, a number, Space or a function key."; return; }
+            var held = Keyboard.Modifiers;
+            var combo = string.Join('+', new[] { (ModifierKeys.Windows, "win"), (ModifierKeys.Control, "ctrl"), (ModifierKeys.Alt, "alt"), (ModifierKeys.Shift, "shift") }.Where(m => held.HasFlag(m.Item1)).Select(m => m.Item2).Append(name));
+            if ((KeyCombo.ProblemAsShortcut(combo) ?? tryShortcut(combo)) is { } why) { problem.Text = why; return; }
+            problem.Text = "";
+            Change(s => s with { Shortcut = combo });
+            field.Text = KeyCombo.Parse(combo).ToString();
+        };
+        return field;
+    }
+    private static string? KeyName(Key key) => key switch
+    {
+        >= Key.A and <= Key.Z => key.ToString().ToLowerInvariant(),
+        >= Key.D0 and <= Key.D9 => ((int)key - (int)Key.D0).ToString(),
+        >= Key.F1 and <= Key.F24 => key.ToString().ToLowerInvariant(),
+        Key.Space => "space",
+        _ => null,
+    };
+
+    private static StackPanel Choice<T>(string name, (string Text, T Value)[] options, T now, Action<T> onChange) where T : notnull
+    {
+        var box = new ComboBox { MinWidth = 340, HorizontalAlignment = HorizontalAlignment.Left };
+        AutomationProperties.SetName(box, name);
+        foreach (var (text, _) in options) box.Items.Add(text);
+        box.SelectedIndex = Array.FindIndex(options, o => o.Value.Equals(now));
+        box.SelectionChanged += (_, _) => { if (box.SelectedIndex >= 0) onChange(options[box.SelectedIndex].Value); };
+        var row = new StackPanel { Margin = new(0, 6, 0, 0) };
+        row.Children.Add(new TextBlock { Text = name, FontSize = 13, Margin = new(0, 0, 0, 4) });
+        row.Children.Add(box);
+        return row;
+    }
+
+    private static TextBox Words(string name, string now, int most, Action<string> onChange)
+    {
+        var field = new TextBox { Text = now, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 76, MaxHeight = 180, MaxLength = most, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        AutomationProperties.SetName(field, name);
+        // Not with every letter: each change would start a new Claude.
+        field.LostKeyboardFocus += (_, _) => onChange(field.Text.Replace("\r\n", "\n").Trim());
+        return field;
+    }
+
+    /// A field that still has the keyboard hasn't been saved yet.
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        Keyboard.ClearFocus();
+        base.OnClosing(e);
+    }
+}

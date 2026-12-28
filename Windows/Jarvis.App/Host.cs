@@ -19,6 +19,7 @@ internal sealed class Host : IDisposable
     private Tray? tray;
     private Hotkey? hotkey;
     private Watch? watch;
+    private SettingsWindow? window;
     private bool isOver;
 
     public Host(Application app, string? data)
@@ -28,9 +29,17 @@ internal sealed class Host : IDisposable
         takeover = new(gate);
     }
 
-    public void Start()
+    /// `isQuiet`: started by Windows, so nobody has asked for the bar yet.
+    public void Start(bool isQuiet)
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
+        // A mistake in Jarvis must never leave it acting unwatched, nor take it away without a word.
+        app.DispatcherUnhandledException += (_, e) =>
+        {
+            e.Handled = true;
+            agent?.Stop();
+            session.Reply = $"Something went wrong inside Jarvis ({e.Exception.GetType().Name}), so I stopped. You can ask again.";
+        };
         var work = Path.Combine(data ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jarvis"), "work");
         bar = new(session) { Place = settings.Now.BarPlace };
         watch = new(takeover);
@@ -51,15 +60,17 @@ internal sealed class Host : IDisposable
         });
         bar.Asked += Ask;
         bar.Stopped += agent.Stop;
-        tray = new(OpenBar, () => { }, agent.Stop, app.Shutdown);
+        bar.WantsSettings += OpenSettings;
+        tray = new(OpenBar, OpenSettings, agent.Stop, app.Shutdown);
         hotkey = new();
         hotkey.Pressed += () => { bar.Toggle(); agent.WarmUp(); };
         if (hotkey.Set(settings.Now.Shortcut) is { } problem) tray.Tell("The shortcut doesn't work", problem);
         settings.Changed += (before, now) =>
         {
             bar.Place = now.BarPlace;
-            if (before.Shortcut != now.Shortcut && hotkey.Set(now.Shortcut) is { } p) tray.Tell("The shortcut doesn't work", p);
+            if (before.StartsWithWindows != now.StartsWithWindows && data is null) Startup.Set(now.StartsWithWindows);
         };
+        if (isQuiet) return;
         OpenBar();
         _ = Greet();
     }
@@ -83,6 +94,25 @@ internal sealed class Host : IDisposable
     {
         bar?.Open(toType: true);
         agent?.WarmUp();
+    }
+
+    private void OpenSettings()
+    {
+        if (window is null)
+        {
+            window = new(settings, TryShortcut, mayStartWithWindows: data is null);
+            window.Closed += (_, _) => window = null;
+            window.Show();
+        }
+        window.Activate();
+    }
+
+    /// Takes a new shortcut, or keeps the old one and says why.
+    private string? TryShortcut(string text)
+    {
+        if (hotkey!.Set(text) is not { } problem) return null;
+        hotkey.Set(settings.Now.Shortcut);
+        return problem;
     }
 
     private void Ask(string text)

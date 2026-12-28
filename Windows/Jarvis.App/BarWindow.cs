@@ -84,7 +84,7 @@ internal sealed class BarWindow : Window
         session.Changed += Refresh;
         SizeChanged += (_, _) => PutInPlace();
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(PutInPlace);
-        reading.Tick += (_, _) => { reading.Stop(); if (!session.IsWorking && !IsActive && !IsMouseOver) Hide(); else if (!session.IsWorking) reading.Start(); };
+        reading.Tick += (_, _) => { reading.Stop(); if (!session.IsWorking && !HasKeyboard && !IsMouseOver) Hide(); else if (!session.IsWorking) reading.Start(); };
         SourceInitialized += (_, _) => Look.HideFromCapture(this);
         Refresh();
     }
@@ -109,10 +109,13 @@ internal sealed class BarWindow : Window
         Hide();
     }
 
+    /// Windows can leave the keyboard with another app although this window counts as active.
+    private bool HasKeyboard => new WindowInteropHelper(this).Handle is var own && own != 0 && Native.GetForegroundWindow() == own;
+
     /// The shortcut: opens the bar to type in, and closes it again.
     public void Toggle()
     {
-        if (IsVisible && IsActive) { GiveBackKeyboard(); Hide(); return; }
+        if (IsVisible && HasKeyboard) { GiveBackKeyboard(); Hide(); return; }
         Open(toType: true);
     }
 
@@ -134,7 +137,7 @@ internal sealed class BarWindow : Window
     /// What follows must reach the user's app, so the bar lets go of the keyboard first.
     public void GiveBackKeyboard()
     {
-        if (!IsActive) return;
+        if (!HasKeyboard) return;
         if (appBefore != 0 && Native.IsWindow(appBefore)) Native.SetForegroundWindow(appBefore);
         Keyboard.ClearFocus();
     }

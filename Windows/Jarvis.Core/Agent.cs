@@ -77,7 +77,7 @@ public sealed class Agent : IDisposable
             hasForgotten = false;
             await Write(past + text, screen);
         }
-        catch (Exception e) when (e is ToolException or IOException or System.ComponentModel.Win32Exception or InvalidOperationException or UnauthorizedAccessException)
+        catch (Exception e)   // whatever it is, the user mustn't be left with "Thinking"
         {
             if (pass != Pass || pass.IsCancellationRequested) return;
             Fail(e is ToolException ? e.Message : "Claude Code couldn't be started: " + e.Message);

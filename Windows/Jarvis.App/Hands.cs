@@ -22,8 +22,12 @@ internal static class Hands
     private static Native.Input Mouse(uint flags, int x = 0, int y = 0, uint data = 0) => new() { Data = new() { Mouse = new() { X = x, Y = y, Flags = flags, Data = data, Extra = Mark } } };
     private static Native.Input Key(ushort code, ushort scan, uint flags) => new() { Type = 1, Data = new() { Key = new() { Code = code, Scan = scan, Flags = flags, Extra = Mark } } };
 
-    /// Doesn't move or press anything: only the watch notices it. The key is one no keyboard has.
-    public static void Knock() => SendAlways(Mouse(Native.MouseMove), Key(0xE8, 0, Native.KeyUp));
+    /// One pixel aside and back, and a key that no keyboard has: only the watch notices it. Windows doesn't report a move that goes nowhere.
+    public static void Knock()
+    {
+        var at = Native.Pointer;
+        SendAlways(MoveTo(new(at.X > Native.GetSystemMetrics(76) ? at.X - 1 : at.X + 1, at.Y)), MoveTo(at), Key(0xE8, 0, 0), Key(0xE8, 0, Native.KeyUp));
+    }
 
     // MARK: Mouse
 

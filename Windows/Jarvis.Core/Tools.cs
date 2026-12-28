@@ -68,7 +68,9 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
         if (!await session.Confirm(lines.Count > 0 ? $"{what}\n\nJarvis will {string.Join(", then ", lines)}." : what, pass))
         {
             Gate.Check(pass);
-            return ToolResult.Error("The user didn't say yes, so nothing was done. Don't do it, and don't ask for the same thing again. Tell them in one sentence that you left it.");
+            return ToolResult.Error(session.Objection is { } words
+                ? $"The user didn't say yes, so nothing was done. They said: \"{words}\". If that asks for a change, make it and call confirm_action again; otherwise leave it."
+                : "The user didn't say yes, so nothing was done. Don't do it, and don't ask for the same thing again. Tell them in one sentence that you left it.");
         }
         Gate.Check(pass);
         session.Phase = Phase.Acting("Continuing");
@@ -188,7 +190,9 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 await machine.Scroll(at, Math.Clamp(a.Whole("dx") ?? 0, -100, 100), Math.Clamp(a.Whole("dy") ?? 0, -100, 100), pass);
                 return new("Done.");
             }
-            case "type_text": return await Type(a.NeededText("text"), pass);
+            case "type_text":
+                if (!isApproved && Risk.OfCommand(a.NeededText("text"), machine.Front()) is { } danger) throw new ToolException(Risk.Refusal(danger));
+                return await Type(a.NeededText("text"), pass);
             case "press_keys":
             {
                 var keys = KeyCombo.Parse(a.NeededText("keys"));
@@ -285,6 +289,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 await machine.Press(KeyCombo.Parse(a.Flag("new_tab") ? "ctrl+t" : "ctrl+l"), pass);
                 await Task.Delay(betweenSteps, clock, pass);
                 await typist.Type(page.AbsoluteUri, false, pass);
+                await machine.Press(KeyCombo.Parse("delete"), pass);   // what the browser has added from its history, or it would go there
                 await machine.Press(KeyCombo.Parse("enter"), pass);
                 return new("Opening it. Wait until text you expect shows up.");
             }
@@ -427,7 +432,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
     public async Task<ToolResult?> Look(CancellationToken pass)
     {
         try { return await Picture("The user's screen as they asked.", pass); }
-        catch (Exception e) when (e is ToolException or OperationCanceledException) { return null; }
+        catch (Exception) { return null; }   // then Claude has to look for itself, and hears why that doesn't work
     }
 
     private async Task<ToolResult> Picture(string before, CancellationToken pass, bool mayBeSame = false)

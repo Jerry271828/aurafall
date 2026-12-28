@@ -26,6 +26,8 @@ public sealed class Session(TimeProvider? clock = null)
     public Phase Phase { get => phase; set { if (phase != value) { phase = value; Changed?.Invoke(); } } }
     public string Reply { get => reply; set { if (reply != value) { reply = value; Changed?.Invoke(); } } }
     public Confirmation? Confirmation => confirming?.Question;
+    /// What the user typed instead of a yes to the last question, if it was more than a no.
+    public string? Objection { get; private set; }
     public bool IsWorking => phase.Kind is PhaseKind.Thinking or PhaseKind.Acting or PhaseKind.Asking or PhaseKind.Confirming;
     /// The user has a question to read or answer, so what they do with the mouse is not taking over.
     public bool IsUsersTurn => phase.Kind is PhaseKind.Asking or PhaseKind.Confirming;
@@ -69,6 +71,7 @@ public sealed class Session(TimeProvider? clock = null)
         var question = new Confirmation(Guid.NewGuid(), what, now, now + ConfirmPatience);
         var waiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         confirming = (question, waiting);
+        Objection = null;
         Phase = new(PhaseKind.Confirming, what);
         try { return await waiting.Task.WaitAsync(ConfirmPatience, clock, pass) && !pass.IsCancellationRequested; }
         catch (TimeoutException) { return false; }
@@ -92,7 +95,9 @@ public sealed class Session(TimeProvider? clock = null)
     {
         if (confirming is { } now)
         {
-            now.Reply.TrySetResult(Words.IsYes(text));
+            bool isYes = Words.IsYes(text);
+            if (!isYes && !Words.IsNo(text)) Objection = text;
+            now.Reply.TrySetResult(isYes);
             return true;
         }
         return answer?.TrySetResult(text) ?? false;
@@ -112,6 +117,7 @@ public static class Words
 {
     private static readonly HashSet<string> yes = ["yes", "y", "yeah", "yep", "sure", "ok", "okay", "go ahead", "do it", "yes please", "yes go ahead", "yes do it", "confirm", "approve",
         "是", "是的", "好", "好的", "可以", "确认", "同意", "继续"];
+    private static readonly HashSet<string> no = ["", "no", "n", "nope", "nah", "no thanks", "don t", "do not", "never mind", "不", "不是", "不要", "不行", "不可以", "算了"];
     private static readonly HashSet<string> stop = ["stop", "stop it", "cancel", "stop now", "please stop", "停", "停下", "停止", "停一下", "取消"];
 
     private static string Plain(string text) =>
@@ -119,5 +125,6 @@ public static class Words
 
     /// Only as the whole text: "yes, but to Sam" is a change, not a yes.
     public static bool IsYes(string text) => yes.Contains(Plain(text));
+    public static bool IsNo(string text) => no.Contains(Plain(text)) || IsStop(text);
     public static bool IsStop(string text) => stop.Contains(Plain(text));
 }

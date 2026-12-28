@@ -30,6 +30,15 @@ public static partial class Risk
         return null;
     }
 
+    /// Commands that delete or overwrite, or run something straight from the internet.
+    [GeneratedRegex(@"(?:^|[\s;&|(""'])(?:rm|rmdir|rd|del|erase|ri|remove-item|unlink|shred|format(?=\s+[a-z]:)|diskpart|clear-disk|format-volume|clear-recyclebin|clear-content|cipher\s+/w|reg\s+delete|remove-itemproperty|vssadmin|bcdedit|shutdown|restart-computer|stop-computer|git\s+(?:reset\s+--hard|clean\b|checkout\s+--|push\s.*(?:--force|-f\b|--delete))|drop\s+(?:table|database)|iex|invoke-expression|mkfs\S*|dd(?=\s+if=))(?=$|[\s;&|)""'(])|\|\s*(?:sh|bash|cmd|powershell|pwsh)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex Commands();
+
+    /// Why this can't be typed without a yes, or null. Only where text is run as a command: a terminal, or Windows' own Run and search boxes.
+    public static string? OfCommand(string text, AppWindow? front) =>
+        front is not null && (KnownApps.IsTerminal(front.App) || front.App is "SearchHost" or "StartMenuExperienceHost" || front is { App: "explorer", Kind: "#32770" }) && Commands().IsMatch(text)
+            ? "this command deletes something, restarts the PC or runs something from the internet" : null;
+
     private static readonly HashSet<string> programs = new(StringComparer.OrdinalIgnoreCase) { ".exe", ".msi", ".msix", ".appx", ".appinstaller", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".scr", ".pif", ".reg", ".lnk", ".url", ".cpl", ".msc", ".jar", ".py", ".pyw" };
     /// Opening one of these files runs it.
     public static bool IsProgramFile(string path) => (path.Contains('\\') || path.Contains('/') || path.Contains(':')) && programs.Contains(Path.GetExtension(path.Trim().Trim('"')));

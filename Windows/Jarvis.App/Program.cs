@@ -17,7 +17,7 @@ internal static class Program
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         using var host = new Host(app, data);
         var waiting = ThreadPool.RegisterWaitForSingleObject(call, (_, _) => app.Dispatcher.BeginInvoke(host.OpenBar), null, Timeout.Infinite, false);
-        app.Startup += (_, _) => host.Start();
+        app.Startup += (_, _) => host.Start(isQuiet: args.Contains(Startup.Quietly));
         app.SessionEnding += (_, _) => host.Dispose();
         int result = app.Run();
         waiting.Unregister(null);

@@ -36,6 +36,23 @@ public sealed class BarTests
         Assert.False(jarvis.Process.HasExited);
     });
 
+    [Fact] public void SettingsLookAndWork() => Desk.Run(async () =>
+    {
+        var folder = Directory.CreateTempSubdirectory("jarvis-settings-").FullName;
+        var store = new SettingsStore(folder);
+        store.Change(s => s with { ClaudePath = Desk.Fake, Instructions = "Call me Sam.", Memory = "- Uses Edge" });
+        var window = new SettingsWindow(store, _ => null, true);
+        window.Show();
+        await Task.Delay(2500);
+        Desk.Draw(window, "settings");
+        ((System.Windows.Controls.ScrollViewer)window.Content).ScrollToEnd();
+        await Task.Delay(300);
+        Desk.Draw(window, "settings-end");
+        window.Close();
+        Assert.Equal("Call me Sam.", store.Now.Instructions);
+        Directory.Delete(folder, true);
+    });
+
     [Fact] public void Looks() => Desk.Run(async () =>
     {
         var session = new Session();
