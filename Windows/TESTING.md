@@ -74,6 +74,16 @@ Skip what your PC doesn't have.
 | 26 | Turn on **Start Jarvis with Windows** and restart the PC. | Jarvis is running after the restart (icon near the clock), but the bar stays closed until you call it. |
 | 27 | Write *Always answer in one sentence* under **Your wishes**, then ask a question. | The answer is one sentence. |
 
+### Talking and reading aloud
+
+| # | Do this | What should happen |
+|---|---|---|
+| 32 | In the settings, tick **Hold a key to talk (English)**. | It asks whether to download the speech model (about 290 MB) first. Click **Yes**: a percentage counts up, then it says Ready. |
+| 33 | Hold the right Ctrl key, say *What time is it?*, and let go. | While you hold it, the bar says *Listening*. After you let go, it shows what it understood and answers. |
+| 34 | Tap the right Ctrl key briefly, or press Ctrl+C with the right Ctrl. | Nothing happens: a tap or a shortcut isn't talking. |
+| 35 | Tick **Read answers aloud** and ask something. While it reads, press Esc. | It reads the answer with a Windows voice, and is quiet at once when you press Esc. |
+| 36 | If your PC has no microphone, or Windows doesn't let apps use it (Settings → Privacy & security → Microphone), hold the key and talk. | A clear message about the microphone, not a hang. |
+
 ### When things go wrong
 
 | # | Do this | What should happen |

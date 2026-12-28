@@ -19,6 +19,9 @@ If <kbd>Ctrl</kbd> <kbd>Space</kbd> switches your input method, choose another s
 - Answers questions about what is on your screen.
 - Clicks, types, scrolls, opens and arranges apps, uses the terminal and the browser.
 - Reads the text it typed back, and puts it right if something is missing. If typing doesn't work, it pastes the text once and gives you your clipboard back.
+- **Hold a key to talk** (English), if you switch it on in the settings: hold the right Ctrl key, talk, let go. Your voice is understood on the PC by [Moonshine Base](https://huggingface.co/UsefulSensors/moonshine) (MIT) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0); the model, about 290 MB, is downloaded only after you say yes.
+- **Reads answers aloud** with a voice of Windows, if you switch it on. Esc, Stop or talking makes it quiet at once.
+- **Phones** (basic): pairing with a code, typed requests, state, yes and no, and stop, as in [the phone protocol](../docs/ecosystem.md). Off at first, and only on 127.0.0.1: a phone reaches it only through a connection you set up yourself.
 
 ## You stay in control
 
@@ -32,13 +35,14 @@ It can still make mistakes. The buttons it needs a yes for are known by their na
 
 ## Not there yet
 
-Voice, the phone apps, scheduled tasks and chat alerts.
+"Hey Jarvis", Mandarin, voice unlock, recordings and the screen from a phone, scheduled tasks, chat alerts and live view. See [FEATURES.md](FEATURES.md) for everything, and [TESTING.md](TESTING.md) for trying it on a PC.
 
 ## Development
 
 | Folder | |
 |---|---|
-| `Jarvis.Core` | Everything that needs no Windows: Claude Code, tools, safety rules. Its tests also run on a Mac |
+| `Jarvis.Core` | Everything that needs no Windows: Claude Code, tools, safety rules, the phone protocol. Its tests also run on a Mac |
+| `Jarvis.Speech` | Speech recognition with sherpa-onnx; its tests run where `JARVIS_SPEECH_MODELS` points to the model |
 | `Jarvis.App` | The bar, the settings, and the real screen, mouse, keyboard and windows |
 | `Jarvis.Tests`, `Jarvis.WindowsTests` | Tests; the second kind moves the mouse and needs a Windows desktop nobody is using |
 | `FakeClaude`, `TestApp` | A pretend Claude Code and a test window |

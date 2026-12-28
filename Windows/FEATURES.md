@@ -56,8 +56,8 @@ The whole repository is only a few days old: its history starts on 24 December 2
 
 | Feature | Mac | Android | Windows | Copy to Windows? |
 |---|---|---|---|---|
-| Hold to talk, speech recognised on the computer | Yes (Apple's speech, then Cohere Transcribe) | Records, the Mac recognises | Not built | Yes, job E: settled enough in its basic form |
-| Spoken replies with a voice on the computer | Yes (Kokoro) | Plays the Mac's audio | Not built | Yes, job F: basic form |
+| Hold to talk, speech recognised on the computer | Yes (Apple's speech, then Cohere Transcribe) | Records, the Mac recognises | Built: hold right Ctrl (or F8/F9/F10/Pause), English, Moonshine Base via sherpa-onnx, off by default, 290 MB after a yes | Done (English only) |
+| Spoken replies with a voice on the computer | Yes (Kokoro) | Plays the Mac's audio | **Different:** Windows' own voices, no download; off by default | Kokoro later, if wanted |
 | Talking over a reply stops it | Yes, new (27 Dec) | — | Not built | Later |
 | Speech speed 0.5× to 2× | Yes, new (27 Dec) | Yes | Not built | Later |
 | "Hi Jarvis" / "Bye Jarvis" by name | Yes, off by default | Yes, Android 2.3 | Not built | No: still changing, and the handoff says not now |
@@ -69,8 +69,8 @@ The whole repository is only a few days old: its history starts on 24 December 2
 
 | Feature | Mac | Android | Windows | Copy to Windows? |
 |---|---|---|---|---|
-| Pairing with a one-time code | Yes | Yes | Not built | Yes, job G, local only (127.0.0.1) |
-| Text requests, state, events, confirm, stop (docs/ecosystem.md) | Yes | Yes | Not built | Yes, job G |
+| Pairing with a one-time code | Yes | Yes | Built, 127.0.0.1 only, off by default | Done |
+| Text requests, state, events, confirm, stop (docs/ecosystem.md) | Yes | Yes | Built; recordings get 415, no spoken replies to phones, no screen | Done (basic part) |
 | Through Tailscale | Yes | Yes | Not built | No: the handoff says don't set up Tailscale |
 | Without Tailscale (iroh) | Yes, new (27 Dec) | Yes, 2.2 | Not built | No: new, and needs a native library |
 | Live view of the screen on the phone | Yes, new | Yes | Not built | No: the handoff says not now |
