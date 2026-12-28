@@ -15,8 +15,8 @@ public sealed class SchedulerHands
     public Func<bool> IsFree { get; init; } = () => true;
     /// The user has the mouse or keyboard in their hands.
     public Func<bool> IsUserBusy { get; init; } = () => false;
-    /// Tells the user something, as soon as nothing else is going on.
-    public Action<string> Announce { get; init; } = _ => { };
+    /// Tells the user something, as soon as nothing else is going on: on the phone it came from, or here.
+    public Action<string, string?> Announce { get; init; } = (_, _) => { };
     public Action<bool> HoldAwake { get; init; } = _ => { };
     /// Percent of the battery, and whether it is charging. Null: there is none.
     public Func<(int? Percent, bool IsPluggedIn)> Power { get; init; } = () => (null, true);
@@ -129,10 +129,10 @@ public sealed class Scheduler
 
     private void Finish(int id, ScheduledTask.States state, string? result, bool tell)
     {
-        if (Find(id) is not { IsOver: false }) return;
+        if (Find(id) is not { IsOver: false } task) return;
         met.Remove(id);
         Change(id, t => t with { State = state, Result = result ?? t.Result, Ended = Now, NextLook = null, Before = null });   // what a window showed isn't kept longer than needed
-        if (tell && result is not null) hands.Announce(result);
+        if (tell && result is not null) hands.Announce(result, task.Phone);
         KeepAwake();
     }
 
@@ -232,8 +232,8 @@ public sealed class Scheduler
         try { outcome = await hands.Perform(task, Note(task)); }
         catch (Exception e) { outcome = (ScheduledTask.States.Failed, $"Something went wrong ({e.GetType().Name})."); }
         acting = null;
-        // The reply is in the bar already, so it isn't announced once more.
-        Finish(task.Id, outcome is { State: ScheduledTask.States.Done, Reply: { } r } && r.StartsWith(NotDone, StringComparison.OrdinalIgnoreCase) ? ScheduledTask.States.Failed : outcome.State, outcome.Reply, tell: false);
+        // The reply is in the bar already, so it is only announced to a phone.
+        Finish(task.Id, outcome is { State: ScheduledTask.States.Done, Reply: { } r } && r.StartsWith(NotDone, StringComparison.OrdinalIgnoreCase) ? ScheduledTask.States.Failed : outcome.State, outcome.Reply, tell: task.Phone is not null && outcome.State != ScheduledTask.States.Stopped);
     }
 
     // MARK: What was agreed to beforehand

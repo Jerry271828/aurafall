@@ -180,6 +180,24 @@ public sealed class BarTests
         Assert.Equal(2 * 16000, Interlocked.Read(ref last.Played));
     });
 
+    /// What the Android app records, made here by Windows itself.
+    [Fact] public void UnpacksWhatAPhoneRecorded()
+    {
+        var tone = Enumerable.Range(0, 2 * 48000).Select(i => 0.5f * MathF.Sin(2 * MathF.PI * 440 * i / 48000)).ToArray();
+        var file = Path.Combine(Path.GetTempPath(), $"jarvis-test-{Guid.NewGuid():N}.aac");
+        NAudio.MediaFoundation.MediaFoundationApi.Startup();
+        NAudio.Wave.MediaFoundationEncoder.EncodeToAac(new NAudio.Wave.RawSourceWaveStream(new MemoryStream(Wave.ToPcm16(tone)), new NAudio.Wave.WaveFormat(48000, 16, 1)), file, 96000);
+        var bytes = File.ReadAllBytes(file);
+        File.Delete(file);
+        Assert.Equal(0xFF, bytes[0]);   // ADTS, as the protocol says
+        var sound = Sounds.Unpack(bytes);
+        Assert.NotNull(sound);
+        Assert.InRange(sound.Length, 1.8 * Wave.Rate, 2.3 * Wave.Rate);
+        Assert.InRange(Wave.Peak(sound), 0.3f, 0.7f);
+        Assert.Null(Sounds.Unpack([1, 2, 3, 4]));
+        Assert.Empty(Directory.GetFiles(Path.GetTempPath(), "jarvis-*.aac"));   // nothing of it stays
+    }
+
     [Fact] public void WindowsVoiceKeepsTheSpeed()
     {
         const string text = "The quick brown fox jumps over the lazy dog and runs into the forest.";

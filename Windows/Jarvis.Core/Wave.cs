@@ -29,9 +29,10 @@ public static class Wave
     }
 
     /// A WAV file with 16-bit samples, mono.
-    public static byte[] Write(ReadOnlySpan<float> samples, int rate)
+    public static byte[] Write(ReadOnlySpan<float> samples, int rate) => Write(ToPcm16(samples), rate);
+    public static byte[] Write(byte[] pcm, int rate)
     {
-        var file = new byte[44 + samples.Length * 2];
+        var file = new byte[44 + pcm.Length];
         var span = file.AsSpan();
         void Text(int at, string word) => System.Text.Encoding.ASCII.GetBytes(word).CopyTo(file, at);
         Text(0, "RIFF"); Text(8, "WAVE"); Text(12, "fmt "); Text(36, "data");
@@ -43,8 +44,8 @@ public static class Wave
         BinaryPrimitives.WriteInt32LittleEndian(span[28..], rate * 2);
         BinaryPrimitives.WriteInt16LittleEndian(span[32..], 2);
         BinaryPrimitives.WriteInt16LittleEndian(span[34..], 16);
-        BinaryPrimitives.WriteInt32LittleEndian(span[40..], samples.Length * 2);
-        ToPcm16(samples).CopyTo(file, 44);
+        BinaryPrimitives.WriteInt32LittleEndian(span[40..], pcm.Length);
+        pcm.CopyTo(file, 44);
         return file;
     }
 
@@ -80,13 +81,14 @@ public static class Wave
     }
 
     /// Straight lines between the samples: plenty for speech.
-    public static float[] Resample(float[] samples, int rate)
+    public static float[] Resample(float[] samples, int rate) => Resample(samples, rate, Rate);
+    public static float[] Resample(float[] samples, int rate, int wanted)
     {
-        if (rate == Rate || samples.Length == 0) return samples;
-        var result = new float[(int)((long)samples.Length * Rate / rate)];
+        if (rate == wanted || samples.Length == 0) return samples;
+        var result = new float[(int)((long)samples.Length * wanted / rate)];
         for (int i = 0; i < result.Length; i++)
         {
-            double at = (double)i * rate / Rate;
+            double at = (double)i * rate / wanted;
             int left = (int)at;
             float right = left + 1 < samples.Length ? samples[left + 1] : samples[left];
             result[i] = (float)(samples[left] + (right - samples[left]) * (at - left));

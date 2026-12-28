@@ -16,6 +16,7 @@ internal sealed class Host : IDisposable
     private readonly Takeover takeover;
     private readonly string? data;
     private Agent? agent;
+    private string? lastAnswer;
     private BarWindow? bar;
     private Tray? tray;
     private Hotkey? hotkey;
@@ -31,6 +32,7 @@ internal sealed class Host : IDisposable
     private PhoneServer? phone;
     private Routines? routines;
     private AgentJobs? jobs;
+    private LiveGuide? live;
     private ReactionLog? reactions;
     private Scheduler? tasks;
     private ShortcutBook? shortcuts;
@@ -73,8 +75,9 @@ internal sealed class Host : IDisposable
         agent.Told += takeover.Disarm;
         jobs = new(settings, keys, Path.Combine(local, "jobs"));
         jobs.Changed += () => bar.Show(jobs);
-        jobs.Ended += job => Announce(job.Ending);
+        jobs.Ended += job => Announce(job.Ending, job.Phone);
         tools.Jobs = jobs;
+        tools.Phone = () => phone?.AskingPhone;
         agent.News = jobs.News;
         pointer = new() { IsBusy = () => session.IsWorking || session.IsSpeaking, Now = async e => await machine.Now(e, CancellationToken.None) };
         tools.Point = pointer.Show;
@@ -96,7 +99,7 @@ internal sealed class Host : IDisposable
         agent.Finished += () => reactions.Finished(session.Phase.Kind != PhaseKind.Error);
         awake = new(settings, on => Power.Hold("mode", on), Power.Now);
         awake.Changed += bar.ShowAside;
-        awake.Ended += Announce;
+        awake.Ended += why => Announce(why);
         bar.Aside = () => awake.Label;
         tasks = new(settings, new()
         {
@@ -113,7 +116,7 @@ internal sealed class Host : IDisposable
         }, settings.Folder)
         {
             Confirm = async (question, pass) => { takeover.Disarm(); bar.Open(toType: false); return await session.Confirm(question, pass); },
-            Phone = () => phone?.IsPhonesTurn == true ? "phone" : null,
+            Phone = () => phone?.AskingPhone,
         };
         shortcuts = new(settings, tasks);
         (tools.Tasks, tools.Shortcuts, tools.Awake) = (tasks, shortcuts, awake);
@@ -128,7 +131,7 @@ internal sealed class Host : IDisposable
         {
             talk?.Cancel();
             replies?.Stop();
-            if (!agent.IsBusy) return;
+            if (!agent.IsBusy && !session.IsWorking) return;
             agent.Stop();
             session.Reply = isStop ? "Stopped." : "You took over, so I stopped.";
             bar.Open(toType: false);
@@ -152,12 +155,14 @@ internal sealed class Host : IDisposable
         voice = new(Say);
         voice.Speaking += _ => app.Dispatcher.BeginInvoke(() => session.IsSpeaking = voice.IsSpeaking);
         replies = new(voice, settings);
+        agent.Answered += reply => { if (reply.Length > 0 && session.Phase.Kind != PhaseKind.Error) lastAnswer = reply; };
         agent.Answered += reply => { if (phone?.IsPhonesTurn != true) replies.Answered(reply); };   // a phone's answer is for the phone
         session.Changed += () => phone?.Publish(session);
         ApplyPhone(settings.Now);
         // Esc anywhere silences a voice at once; a second one stops the rest as before.
         watch.Escaped += () => app.Dispatcher.BeginInvoke(() => replies.Stop());
-        bar.Asked += text => { session.Heard = ""; phone?.AskedAtPc(); Ask(text); };
+        live = new(session, machine.Capture) { IsLocked = () => Power.IsLocked };
+        bar.Asked += text => { session.Heard = ""; phone?.AskedAtPc(); if (LiveGuide.Question(text) is { } question) _ = WatchLive(question); else Ask(text); };
         bar.Stopped += Stop;
         bar.WantsSettings += OpenSettings;
         tray = new(OpenBar, OpenSettings, Stop, app.Shutdown);
@@ -173,7 +178,7 @@ internal sealed class Host : IDisposable
             if (before.HoldToTalk != now.HoldToTalk || before.TalkKey != now.TalkKey) ApplyTalk(now);
             if (!now.SpeaksReplies) replies?.Stop();
             if (before.Voice != now.Voice && !Jarvis.Speech.NaturalVoice.Is(now.Voice) || before.SpeaksReplies && !now.SpeaksReplies) LetNaturalVoiceGo();
-            if (before.PhoneLink != now.PhoneLink) ApplyPhone(now);
+            if (before.PhoneLink != now.PhoneLink) { ApplyPhone(now); ApplyTalk(now); }
         };
         if (isQuiet) return;
         OpenBar();
@@ -204,6 +209,19 @@ internal sealed class Host : IDisposable
         talk?.Cancel();
         replies?.Stop();
         agent?.Stop();
+    }
+
+    /// "/live Where is the export button?", typed at the PC and nowhere else.
+    private async Task WatchLive(string question)
+    {
+        if (session.IsWorking || agent!.IsBusy) { session.Reply = "Let Jarvis finish first, or press Esc twice, then ask again."; return; }
+        replies?.Stop();
+        pointer?.Clear();
+        takeover.Forget();
+        takeover.IsWorking = true;   // so Esc Esc ends it
+        var pass = gate.Pass;
+        try { await live!.Run(question, pass); }
+        finally { if (!agent.IsBusy) takeover.IsWorking = false; }
     }
 
     // MARK: What the user scheduled
@@ -276,8 +294,9 @@ internal sealed class Host : IDisposable
     private readonly DispatcherTimer announcing = new() { Interval = TimeSpan.FromSeconds(1) };
 
     /// Told as soon as nothing else is going on: never into a request, a question or an answer.
-    private void Announce(string words)
+    private void Announce(string words, string? to = null)
     {
+        if (to is not null && phone?.Alert(words, to) == true) return;   // whoever started it hears it, where they are
         announcements.Enqueue(words);
         announcing.Start();
     }
@@ -309,6 +328,9 @@ internal sealed class Host : IDisposable
                 return true;
             },
         };
+        made.Voice = Say;
+        made.Unpack = Sounds.Unpack;
+        made.Hear = speech is { } ears ? ears.Recognize : null;
         try { made.Start(); }
         catch (ToolException e) { made.Dispose(); tray?.Tell("Phones can't connect", e.Message); return; }
         phone = made;
@@ -352,16 +374,19 @@ internal sealed class Host : IDisposable
     /// Listens for the key only while talking is on, and has the model ready by then. Off: the model leaves memory, and the key goes to apps again.
     private void ApplyTalk(Settings now)
     {
-        bool isOn = now.HoldToTalk && models!.Has(SpeechModel.English);
-        watch!.TalkKey = isOn ? TalkKeys.Code(now.TalkKey) ?? 0 : 0;
+        // Also for what phones record.
+        bool isOn = (now.HoldToTalk || now.PhoneLink) && models!.Has(SpeechModel.English);
+        watch!.TalkKey = isOn && now.HoldToTalk ? TalkKeys.Code(now.TalkKey) ?? 0 : 0;
         watch.KeepsTalkKey = TalkKeys.IsKeptFromApps(now.TalkKey);
         if (!isOn)
         {
             talk?.Cancel();
+            if (phone is not null) phone.Hear = null;
             speech?.Dispose();
             speech = null;
             return;
         }
+        if (!now.HoldToTalk) talk?.Cancel();
         if (speech is not null || loading is not null) return;
         loading = Load();
         async Task Load()
@@ -370,8 +395,9 @@ internal sealed class Host : IDisposable
             try { loaded = await Task.Run(() => Recognizer.Load(models!, SpeechModel.English)); }
             catch (Exception e) when (e is not OutOfMemoryException) { tray?.Tell("Talking doesn't work", $"The speech model couldn't be loaded ({e.GetType().Name}). Remove it in the settings and download it again."); }
             loading = null;
-            if (isOver || !settings.Now.HoldToTalk) { loaded?.Dispose(); return; }
+            if (isOver || !settings.Now.HoldToTalk && !settings.Now.PhoneLink) { loaded?.Dispose(); return; }
             speech = loaded;
+            if (phone is not null) phone.Hear = loaded is null ? null : loaded.Recognize;
         }
     }
 
@@ -395,7 +421,7 @@ internal sealed class Host : IDisposable
     {
         if (window is null)
         {
-            window = new(settings, new() { Models = models!, TryShortcut = TryShortcut, NewPhoneCode = NewPhoneCode, MayStartWithWindows = data is null, Routines = routines, Keys = keys, KeyChanged = () => agent?.StartAfresh(), Reactions = reactions, Tasks = tasks, Shortcuts = shortcuts, Awake = awake, AskClaude = question => ClaudeRun.Ask(question, isSmall: false, Path.Combine(data ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jarvis"), "ask"), settings.Now, keys, CancellationToken.None) });
+            window = new(settings, new() { Models = models!, TryShortcut = TryShortcut, NewPhoneCode = NewPhoneCode, GiveLastAnswer = to => { if (lastAnswer is not { } last || phone is null) return false; phone.Give(last, to); return true; }, MayStartWithWindows = data is null, Routines = routines, Keys = keys, KeyChanged = () => agent?.StartAfresh(), Reactions = reactions, Tasks = tasks, Shortcuts = shortcuts, Awake = awake, Live = live, AskClaude = question => ClaudeRun.Ask(question, isSmall: false, Path.Combine(data ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jarvis"), "ask"), settings.Now, keys, CancellationToken.None) });
             window.Closed += (_, _) => window = null;
             window.Show();
         }
@@ -422,7 +448,7 @@ internal sealed class Host : IDisposable
         if (!session.IsWorking && agent?.IsBusy != true)
         {
             // A number can also answer what Claude just asked.
-            if (TaskShortcut.NumberIn(text) is { } number && (shortcuts!.With(number) is not null || !session.Reply.TrimEnd().EndsWith('?'))) { _ = StartShortcut(number, phone?.IsPhonesTurn == true ? "phone" : null); return; }
+            if (TaskShortcut.NumberIn(text) is { } number && (shortcuts!.With(number) is not null || !session.Reply.TrimEnd().EndsWith('?'))) { _ = StartShortcut(number, phone?.AskingPhone); return; }
             if (StayAwakeRequest.Parse(text) is { } wish) { session.Reply = KeepAwake(wish); replies?.Answered(session.Reply); return; }
         }
         reactions!.Asked(text);

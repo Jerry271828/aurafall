@@ -17,6 +17,8 @@ internal sealed class SettingsHooks
     /// Returns why a shortcut can't be used, or null.
     public Func<string, string?> TryShortcut { get; init; } = _ => null;
     public Func<string?> NewPhoneCode { get; init; } = () => null;
+    /// Shows the last answer on this phone. False: there is none, or phones can't connect.
+    public Func<string, bool> GiveLastAnswer { get; init; } = _ => false;
     public bool MayStartWithWindows { get; init; } = true;
     public Routines? Routines { get; init; }
     public IKeyStore Keys { get; init; } = new KeysInMemory();
@@ -24,6 +26,7 @@ internal sealed class SettingsHooks
     public Scheduler? Tasks { get; init; }
     public ShortcutBook? Shortcuts { get; init; }
     public StayAwake? Awake { get; init; }
+    public LiveGuide? Live { get; init; }
     /// One question to a fresh Claude without tools.
     public Func<string, Task<string>> AskClaude { get; init; } = _ => throw new ToolException("Not here.");
     /// A key was saved or removed, so a Claude that is running has the wrong one.
@@ -76,7 +79,7 @@ internal sealed partial class SettingsWindow : Window
         Add(Voice(hooks.Models));
         Add(Choice("Speed", new[] { 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2 }.Append(now.SpeechSpeed).Distinct().Order().Select(x => (SettingsFile.SpeedLabel(x), x)).ToArray(), now.SpeechSpeed, v => Change(s => s with { SpeechSpeed = v })));
 
-        Add(Phones(hooks.NewPhoneCode));
+        Add(Phones(hooks.NewPhoneCode, hooks.GiveLastAnswer));
 
         if (hooks is { Tasks: { } tasks, Shortcuts: { } book })
         {
@@ -103,6 +106,15 @@ internal sealed partial class SettingsWindow : Window
             Activated += (_, _) => Count();
             Count();
             Add(count, forget);
+        }
+
+        if (hooks.Live is { } live)
+        {
+            Add(Head("Live view"), Note("Type /live and a question, such as /live Where is the export button? For 15 seconds up to four pictures of your screen and your question go to OpenAI, which bills your key; it only gives advice and can't do anything. Close what is private first. Press Esc twice to end it. The key is kept only until Jarvis is closed; without it this is off."));
+            var openAi = new PasswordBox { Width = 340, HorizontalAlignment = HorizontalAlignment.Left, Password = live.Key, MaxLength = 500 };
+            AutomationProperties.SetName(openAi, "OpenAI key");
+            openAi.PasswordChanged += (_, _) => live.Key = openAi.Password;
+            Add(openAi);
         }
 
         Add(Backup());
@@ -139,11 +151,11 @@ internal sealed partial class SettingsWindow : Window
     }
 
     /// Off at first. A paired phone can do everything Jarvis can, so the words say so.
-    private StackPanel Phones(Func<string?> newCode)
+    private StackPanel Phones(Func<string?> newCode, Func<string, bool> give)
     {
         var part = new StackPanel();
         part.Children.Add(Head("Phone"));
-        part.Children.Add(Note($"Lets the Jarvis app on your phone send typed requests, see what Jarvis is doing, answer its questions and stop it. Only on this PC's own address (127.0.0.1, port {PhoneServer.Port}): a phone reaches it only through a connection you set up yourself that keeps that address, such as adb reverse over USB. Tailscale isn't supported yet. A paired phone can do everything Jarvis can, so only pair your own."));
+        part.Children.Add(Note($"Lets the Jarvis app on your phone send requests, spoken or typed, hear the answers, see what Jarvis is doing, answer its questions and stop it. Speech is understood on this PC, in English, once you have switched on “Hold a key to talk” above. Only on this PC's own address (127.0.0.1, port {PhoneServer.Port}): a phone reaches it only through a connection you set up yourself that keeps that address, such as adb reverse over USB. Tailscale isn't supported yet. A paired phone can do everything Jarvis can, so only pair your own."));
         var on = new CheckBox { Content = "Let my phones connect", IsChecked = store.Now.PhoneLink, Margin = new(0, 4, 0, 0) };
         var show = new Button { Content = "Show a code", Margin = new(0, 8, 8, 0), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = store.Now.PhoneLink };
         var code = new TextBox { IsReadOnly = true, FontSize = 20, FontFamily = new FontFamily("Consolas"), Visibility = Visibility.Collapsed, Margin = new(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 200 };
@@ -159,7 +171,12 @@ internal sealed partial class SettingsWindow : Window
                 AutomationProperties.SetName(remove, "Remove " + phone.Name);
                 DockPanel.SetDock(remove, Dock.Right);
                 remove.Click += (_, _) => { Change(s => s with { Phones = new([.. s.Phones.All.Where(p => p.TokenHash != phone.TokenHash)]) }); Refresh(); };
+                var send = new Button { Content = "Send last answer", Margin = new(8, 0, 0, 0), ToolTip = "Shows the last answer on this phone and reads it there" };
+                AutomationProperties.SetName(send, "Send the last answer to " + phone.Name);
+                DockPanel.SetDock(send, Dock.Right);
+                send.Click += (_, _) => send.Content = give(phone.TokenHash) ? "Sent" : "There is none yet";
                 row.Children.Add(remove);
+                row.Children.Add(send);
                 row.Children.Add(new TextBlock { Text = $"{phone.Name} ({phone.Platform}), paired {phone.Paired.LocalDateTime:d}", VerticalAlignment = VerticalAlignment.Center });
                 list.Children.Add(row);
             }

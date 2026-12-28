@@ -63,6 +63,28 @@ public sealed class PhoneServerTests : IDisposable
             return Raw($"{method} {path} HTTP/1.1\r\n{string.Concat(all.Select(h => $"{h.Key}: {h.Value}\r\n"))}\r\n{body}");
         }
 
+        /// With a body and an answer that needn't be text.
+        public async Task<(int Code, byte[] Body)> Bytes(string method, string path, string token, byte[]? body = null, params (string Name, string Value)[] headers)
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync("127.0.0.1", Server.ListeningPort);
+            var stream = client.GetStream();
+            var head = $"{method} {path} HTTP/1.1\r\nHost: {PhoneServer.Host}\r\nX-Aurafall: 1\r\nAuthorization: Bearer {token}\r\nContent-Length: {body?.Length ?? 0}\r\n{string.Concat(headers.Select(h => $"{h.Name}: {h.Value}\r\n"))}\r\n";
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(head));
+            if (body is not null) await stream.WriteAsync(body);
+            var all = new MemoryStream();
+            await stream.CopyToAsync(all);
+            var bytes = all.ToArray();
+            int end = bytes.AsSpan().IndexOf("\r\n\r\n"u8);
+            return (int.Parse(Encoding.ASCII.GetString(bytes, 9, 3)), bytes[(end + 4)..]);
+        }
+        public async Task<(int Code, string Body)> Say(string token, byte[] recording, string id, string type = "audio/wav", params (string, string)[] more)
+        {
+            var (code, body) = await Bytes("POST", "/v1/say", token, recording, [("Content-Type", type), ("X-Request-ID", id), .. more]);
+            return (code, Encoding.UTF8.GetString(body));
+        }
+        public async Task<JsonObject> State(string token) => (JsonObject)JsonNode.Parse((await Ask("GET", "/v1/state", token: token)).Body)!;
+
         public async Task<string> Pair(string name = "Pixel")
         {
             var code = Server.NewCode();
@@ -219,5 +241,144 @@ public sealed class PhoneServerTests : IDisposable
     {
         Assert.Equal(401, (await s.Ask("GET", "/v1/events")).Code);
         Assert.Equal(403, (await s.Ask("GET", "/v1/events", headers: new() { ["Origin"] = "https://evil.example" })).Code);
+    });
+
+    // MARK: Speech
+
+    private static byte[] Recording(double seconds, float loud = 0.3f) => Wave.Write([.. Enumerable.Repeat(loud, (int)(seconds * Wave.Rate))], Wave.Rate);
+
+    [Fact] public void ARecordingIsUnderstoodAndDoneOnce() => Run(async s =>
+    {
+        var token = await s.Pair();
+        Assert.Equal(503, (await s.Say(token, Recording(1), "0")).Code);   // nothing here to understand it with
+        int heard = 0;
+        s.Server.Hear = (sound, _) => { heard++; Assert.Equal(2 * Wave.Rate, sound.Length); return Task.FromResult(" open note pad "); };
+        var (code, body) = await s.Say(token, Recording(2), "1");
+        Assert.Equal((200, """{"status":"accepted","heard":"open Notepad"}"""), (code, body));
+        Assert.Equal(body, (await s.Say(token, Recording(2), "1")).Body);   // the phone didn't get the answer and asks again
+        Assert.Equal((1, "open Notepad"), (heard, s.Said.Single()));
+        Assert.Equal("open Notepad", (string?)(await s.State(token))["heard"]);
+    });
+
+    [Fact] public void WhatCantBeUsedIsRefused() => Run(async s =>
+    {
+        var token = await s.Pair();
+        s.Server.Hear = (_, _) => Task.FromResult("open it");
+        Assert.Equal(415, (await s.Say(token, [1, 2, 3], "1")).Code);
+        Assert.Equal(415, (await s.Say(token, Recording(1), "2", "audio/mp3")).Code);
+        Assert.Equal(415, (await s.Say(token, [1, 2, 3], "3", "audio/aac")).Code);
+        Assert.Equal(503, (await s.Say(token, Recording(1), "4", "audio/wav", ("X-Language", "zh"))).Code);
+        Assert.Contains("nothing", (await s.Say(token, Recording(1, 0), "5")).Body);   // silence
+        s.Server.Hear = (_, _) => Task.FromResult(" . ");
+        Assert.Contains("nothing", (await s.Say(token, Recording(1), "6")).Body);
+        s.Server.Hear = (_, _) => throw new InvalidOperationException("private words");
+        var broken = await s.Say(token, Recording(1), "7");
+        Assert.Equal(503, broken.Code);
+        Assert.DoesNotContain("private words", broken.Body);
+        Assert.Equal(413, (await s.Say(token, Recording(70), "8")).Code);
+        Assert.Empty(s.Said);
+        // Without a pairing nobody may send that much.
+        Assert.Equal(413, (await s.Say("wrong", Recording(30), "9")).Code);
+        Assert.Equal(401, (await s.Say("wrong", Recording(1), "10")).Code);
+    });
+
+    [Fact] public void ALockedPhoneGivesNoSpokenYes() => Run(async s =>
+    {
+        var token = await s.Pair();
+        var asked = s.Session.Confirm("Send it", default);
+        s.Server.Publish(s.Session);
+        s.Server.Hear = (_, _) => Task.FromResult("Yes.");
+        Assert.Contains("locked", (await s.Say(token, Recording(1), "1", "audio/wav", ("X-Locked", "1"))).Body);
+        Assert.Empty(s.Said);
+        Assert.False(asked.IsCompleted);
+        s.Server.Hear = (_, _) => Task.FromResult("No.");
+        Assert.Contains("accepted", (await s.Say(token, Recording(1), "2", "audio/wav", ("X-Locked", "1"))).Body);
+        Assert.Equal("yes", (await s.Ask("POST", "/v1/say", """{"text": "yes"}""", token, new() { ["X-Request-ID"] = "3" })) is { Code: 200 } ? s.Said[^1] : "");
+        s.Session.Settle();
+    });
+
+    [Fact] public void RepliesAreSpokenToThePhoneThatAsked() => Run(async s =>
+    {
+        var spoken = new List<string>();
+        var second = new ManualResetEventSlim();
+        s.Server.Voice = (text, _) => { lock (spoken) spoken.Add(text); if (spoken.Count > 1) second.Wait(5000); return (new float[2400], 24000); };
+        string token = await s.Pair(), other = await s.Pair("Tablet");
+        s.Session.Phase = Phase.Thinking;
+        s.Server.Say = _ => { s.Session.Reply = "The first sentence is here. "; return "accepted"; };
+        await s.Ask("POST", "/v1/say", """{"text": "tell me"}""", token, new() { ["X-Request-ID"] = "1" });
+        Assert.Null((await s.State(token))["reply"]);   // still being written
+        s.Session.Reply = "The first sentence is here. The second one takes longer.";
+        s.Session.Phase = Phase.Idle;
+        var state = await s.State(token);
+        var id = (string)state["speech"]!;   // both at once
+        Assert.Equal("The first sentence is here. The second one takes longer.", (string?)state["reply"]);
+        Assert.Null((await s.State(other))["speech"]);
+        Assert.Equal(404, (await s.Bytes("GET", "/v1/speech/" + id, other)).Code);   // nor by guessing
+        Assert.Equal(401, (await s.Bytes("GET", "/v1/speech/" + id, "wrong")).Code);
+        // The parts begin before the rest is made.
+        var parts = s.Bytes("GET", $"/v1/speech/{id}/parts", token);
+        await Task.Delay(200);
+        Assert.False(parts.IsCompleted);
+        second.Set();
+        var (code, bytes) = await parts;
+        Assert.Equal(200, code);
+        var pieces = new List<(byte Kind, int Length)>();
+        for (int at = 0; at < bytes.Length;) { int n = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(at + 1)); pieces.Add((bytes[at], n)); at += 5 + n; }
+        Assert.Equal(2 * 4800, pieces.Where(p => p.Kind == 1).Sum(p => p.Length));
+        Assert.Equal((0, 0), pieces[^1]);
+        Assert.All(pieces, p => Assert.True(p.Length <= 12000));
+        // After a break only what is missing.
+        var rest = (await s.Bytes("GET", $"/v1/speech/{id}/parts", token, null, ("X-From", "4800"))).Body;
+        Assert.Equal(4800 + 5 + 5, rest.Length);
+        var (whole, file) = await s.Bytes("GET", "/v1/speech/" + id, token);
+        Assert.Equal((200, 44 + 9600), (whole, file.Length));
+        Assert.Equal(["The first sentence is here.", "The second one takes longer."], spoken);   // made once
+    });
+
+    [Fact] public void AVoiceThatFailsLeavesItToThePhone() => Run(async s =>
+    {
+        int n = 0;
+        s.Server.Voice = (_, _) => ++n == 1 ? (new float[2400], 24000) : throw new InvalidOperationException();
+        var token = await s.Pair();
+        s.Server.Say = _ => { s.Session.Reply = "The first sentence is here. The second one can't be made."; return "accepted"; };
+        await s.Ask("POST", "/v1/say", """{"text": "tell me"}""", token, new() { ["X-Request-ID"] = "1" });
+        var id = (string)(await s.State(token))["speech"]!;
+        var parts = (await s.Bytes("GET", $"/v1/speech/{id}/parts", token)).Body;
+        Assert.EndsWith("The second one can't be made.", Encoding.UTF8.GetString(parts));
+        Assert.Equal(503, (await s.Bytes("GET", "/v1/speech/" + id, token)).Code);
+    });
+
+    [Fact] public void AlertsStayUntilThePhoneToldThem() => Run(async s =>
+    {
+        s.Server.Voice = (_, _) => (new float[2400], 24000);
+        string token = await s.Pair(), other = await s.Pair("Tablet");
+        var phone = s.Settings.Now.Phones.All[0].TokenHash;
+        Assert.True(s.Server.Alert("Claude has finished “Fix it”.", phone));
+        Assert.False(s.Server.Alert("x", "unknown"));
+        var alert = (JsonObject)(await s.State(token))["agentAlerts"]![0]!;
+        Assert.Equal("Claude has finished “Fix it”.", (string?)alert["text"]);
+        Assert.True((bool)(await s.State(token))["agentAlertsReady"]!);
+        s.Session.Phase = Phase.Thinking;
+        Assert.False((bool)(await s.State(token))["agentAlertsReady"]!);
+        Assert.Null((await s.State(other))["agentAlerts"]);
+        Assert.Equal(200, (await s.Bytes("GET", "/v1/speech/" + alert["id"], token)).Code);
+        var ack = $$"""{"id": "{{alert["id"]}}"}""";
+        await s.Ask("POST", "/v1/agent-alert/ack", ack, other);
+        Assert.NotNull((await s.State(token))["agentAlerts"]);   // not another phone's to take away
+        for (int i = 0; i < 2; i++) Assert.Equal(204, (await s.Ask("POST", "/v1/agent-alert/ack", ack, token)).Code);
+        Assert.Null((await s.State(token))["agentAlerts"]);
+        Assert.Equal(400, (await s.Ask("POST", "/v1/agent-alert/ack", "{}", token)).Code);
+    });
+
+    [Fact] public void TheLastAnswerGoesOnlyToThePhoneThatWasChosen() => Run(async s =>
+    {
+        string token = await s.Pair(), other = await s.Pair("Tablet");
+        s.Session.Reply = "Something for the PC.";
+        Assert.Null((await s.State(token))["reply"]);
+        s.Server.Give("Something for the PC.", s.Settings.Now.Phones.All[0].TokenHash);
+        Assert.Equal("Something for the PC.", (string?)(await s.State(token))["reply"]);
+        Assert.Null((await s.State(other))["reply"]);
+        await s.Ask("POST", "/v1/say", """{"text": "hello"}""", token, new() { ["X-Request-ID"] = "1" });
+        Assert.Equal("Done: hello", (string?)(await s.State(token))["reply"]);
     });
 }

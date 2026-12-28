@@ -11,15 +11,25 @@ namespace Jarvis.Core;
 public sealed record PairedPhone(string Name, string Platform, string TokenHash, DateTimeOffset Paired);
 
 /// What phones are shown. Made on the thread of the bar whenever something changes; read from any thread.
-public sealed record PhoneState(long Seq, string Phase, string Label, string? Heard, string? Reply, string? Question, Confirmation? Confirm, string? AskedBy);
+public sealed record PhoneState(long Seq, string Phase, string Label, string? Heard, string? Reply, string? Question, Confirmation? Confirm, string? AskedBy, string? Speech = null)
+{
+    /// An answer the user at the PC handed to one phone.
+    public (string Phone, string Text, string? Speech)? Given { get; init; }
+    public Items<PhoneAlert> Alerts { get; init; } = Items<PhoneAlert>.None;
+    /// Nothing is going on, so a phone may read out what has ended.
+    public bool IsFree { get; init; }
+}
 
-/// The basic part of the phone protocol of docs/ecosystem.md, version 1: pair, say with text, state, events, confirm, stop, unpair.
-/// Only on 127.0.0.1, and only while the user has switched it on. No recordings, no screen, no wake word.
+/// Something a phone started has ended. Kept until the phone says that it has told its user.
+public sealed record PhoneAlert(Guid Id, string Phone, string Text);
+
+/// The phone protocol of docs/ecosystem.md, version 1: pair, say with text or a recording, state, events, spoken replies, confirm, stop, alerts, unpair.
+/// Only on 127.0.0.1, and only while the user has switched it on. No screen, no wake word.
 public sealed class PhoneServer : IDisposable
 {
     public const int Port = 47615;
     public const string Host = "127.0.0.1:47615";
-    private const int MaxHead = 16 * 1024, MaxBody = 64 * 1024, MostWrongCodes = 5, KeptAnswers = 200;
+    private const int MaxHead = 16 * 1024, MaxBody = 64 * 1024, MaxRecording = 60 * Wave.Rate * 2 + 4096, MostAlerts = 24, KeptSpeeches = 4, MostWrongCodes = 5, KeptAnswers = 200;
     public static readonly TimeSpan CodeLasts = TimeSpan.FromMinutes(5), AnswersLast = TimeSpan.FromMinutes(10), Heartbeat = TimeSpan.FromSeconds(15);
     private const string CodeLetters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
 
@@ -32,7 +42,7 @@ public sealed class PhoneServer : IDisposable
     private TcpListener? listener;
     private (string Code, DateTimeOffset Ends, int Wrong)? pairing;
     private bool isCodeBurnt;
-    private volatile PhoneState state = new(0, "idle", "Ready", null, null, null, null, null);
+    private volatile PhoneState state = new(0, "idle", "Ready", null, null, null, null, null) { IsFree = true };
     /// Whose request is under way: a phone's token hash, or null for the PC's own user. And what that phone said. Only on the thread of the bar.
     private string? askedBy, phoneSaid;
     private TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -40,6 +50,15 @@ public sealed class PhoneServer : IDisposable
     /// What a phone says, on the thread of the bar. Returns the status: accepted, stopped or nothing.
     public Func<string, string> Say { get; set; } = _ => "nothing";
     public Action Stop { get; set; } = () => { };
+    /// Turns a recording into words on this PC. Null while there is nothing to do that with.
+    public Func<float[], CancellationToken, Task<string>>? Hear { get; set; }
+    /// Unpacks AAC, or null if this PC can't.
+    public Func<byte[], float[]?> Unpack { get; set; } = _ => null;
+    /// Makes sound of a sentence, for phones. Null: phones read replies with their own voice.
+    public Func<string, CancellationToken, (float[] Sound, int Rate)>? Voice { get; set; }
+    private readonly List<PhoneSpeech> speeches = [];   // under `guard`
+    private (string Phone, string Text, string? Speech)? given;
+
     /// The yes or no of a phone, on the thread of the bar. False: that question isn't waiting any more.
     public Func<Guid, bool, bool> Decide { get; set; } = (_, _) => false;
     /// The name the phone is told for this PC.
@@ -67,6 +86,7 @@ public sealed class PhoneServer : IDisposable
         closing.Cancel();
         listener?.Stop();
         listener = null;
+        lock (guard) foreach (var speech in speeches) speech.Cancel();
         changed.TrySetResult();
     }
 
@@ -93,6 +113,8 @@ public sealed class PhoneServer : IDisposable
 
     /// The request under way is a phone's, so its answer is for the phone, not to be read aloud at the PC. On the thread of the bar.
     public bool IsPhonesTurn => askedBy is not null;
+    /// That phone.
+    public string? AskingPhone => askedBy;
 
     /// The user at the PC asked something: what comes of it isn't shown to phones. On the thread of the bar.
     public void AskedAtPc() => (askedBy, phoneSaid) = (null, null);
@@ -105,26 +127,72 @@ public sealed class PhoneServer : IDisposable
             PhaseKind.Idle => "idle", PhaseKind.Thinking => "thinking", PhaseKind.Acting => "acting",
             PhaseKind.Asking => "asking", PhaseKind.Confirming => "confirming", _ => "error",
         };
+        // What is still being written isn't a reply yet, and a reply comes together with its sound.
+        var reply = session.IsWorking || session.Reply.Length == 0 ? null : session.Reply;
+        Show(state with
+        {
+            Phase = phase, Label = session.Label, Heard = phoneSaid, Reply = reply, Question = session.Phase.Kind == PhaseKind.Asking ? session.Phase.Text : null, Confirm = session.Confirmation, AskedBy = askedBy,
+            Speech = askedBy is { } asker && reply is not null ? SpeechFor(reply, asker) : null, Given = given, IsFree = !session.IsWorking && !session.IsListening,
+        });
+    }
+
+    private void Show(PhoneState next)
+    {
         var now = state;
-        var next = new PhoneState(now.Seq + 1, phase, session.Label, phoneSaid, session.Reply.Length > 0 ? session.Reply : null,
-            session.Phase.Kind == PhaseKind.Asking ? session.Phase.Text : null, session.Confirmation, askedBy);
         if (next with { Seq = now.Seq } == now) return;
-        state = next;
+        state = next with { Seq = now.Seq + 1 };
         var was = Interlocked.Exchange(ref changed, new(TaskCreationOptions.RunContinuationsAsynchronously));
         was.TrySetResult();
+    }
+
+    private string? SpeechFor(string text, string phone, string? id = null)
+    {
+        if (Voice is not { } voice) return null;
+        lock (guard)
+        {
+            if (speeches.LastOrDefault(s => s.Text == text && s.Phone == phone && (id is null || s.Id == id)) is { } known) return known.Id;
+            var made = new PhoneSpeech(text, phone, voice, id);
+            speeches.Add(made);
+            while (speeches.Count > KeptSpeeches) { speeches[0].Cancel(); speeches.RemoveAt(0); }
+            return made.Id;
+        }
+    }
+
+    /// Hands an answer of the PC to one phone, because the user chose to. Until that phone asks for something itself.
+    public void Give(string text, string phone)
+    {
+        given = (phone, text, SpeechFor(text, phone));
+        Show(state with { Given = given });
+    }
+
+    /// Tells a phone that something it started has ended. False: it isn't paired any more.
+    public bool Alert(string text, string phone)
+    {
+        if (settings.Now.Phones.All.All(p => p.TokenHash != phone)) return false;
+        var alerts = state.Alerts.All.Append(new(Guid.NewGuid(), phone, text)).ToList();
+        while (alerts.Count(a => a.Phone == phone) > MostAlerts) alerts.Remove(alerts.First(a => a.Phone == phone));
+        Show(state with { Alerts = new(alerts) });
+        return true;
     }
 
     /// As one phone sees it: what belongs to a request is only shown to the phone that asked.
     internal static JsonObject View(PhoneState s, PairedPhone phone)
     {
         bool isOwn = s.AskedBy == phone.TokenHash;
-        return new()
+        var gift = !isOwn && s.Given is { } g && g.Phone == phone.TokenHash ? s.Given : null;
+        var view = new JsonObject
         {
             ["seq"] = s.Seq, ["phase"] = s.Phase, ["label"] = s.Label, ["lang"] = "en",
-            ["heard"] = isOwn ? s.Heard : null, ["reply"] = isOwn ? s.Reply : null, ["question"] = isOwn ? s.Question : null,
+            ["heard"] = isOwn ? s.Heard : null, ["reply"] = isOwn ? s.Reply : gift?.Text, ["question"] = isOwn ? s.Question : null,
             ["confirm"] = isOwn && s.Confirm is { } c ? new JsonObject { ["id"] = c.Id.ToString(), ["what"] = c.What } : null,
-            ["speech"] = null, ["away"] = false,
+            ["speech"] = isOwn ? s.Speech : gift?.Speech, ["away"] = false,
         };
+        if (s.Alerts.All.Where(a => a.Phone == phone.TokenHash).ToList() is { Count: > 0 } alerts)
+        {
+            view["agentAlerts"] = new JsonArray([.. alerts.Select(a => (JsonNode)new JsonObject { ["id"] = a.Id.ToString(), ["text"] = a.Text, ["lang"] = "en" })]);
+            view["agentAlertsReady"] = s.IsFree;
+        }
+        return view;
     }
 
     // MARK: Serving
@@ -154,7 +222,8 @@ public sealed class PhoneServer : IDisposable
         using (var patience = CancellationTokenSource.CreateLinkedTokenSource(closing.Token))
         {
             patience.CancelAfter(TimeSpan.FromSeconds(30));
-            try { request = await HttpRequest.Read(stream, MaxHead, MaxBody, patience.Token); }
+            // Only a paired phone may send something as long as a recording.
+            try { request = await HttpRequest.Read(stream, MaxHead, r => r.Path == "/v1/say" && r.Headers.GetValueOrDefault("content-type", "").StartsWith("audio/", StringComparison.OrdinalIgnoreCase) && PhoneOf(r) is not null ? MaxRecording : MaxBody, patience.Token); }
             catch (TooLongException)
             {
                 await Send(stream, "413 Payload Too Large", Error("That is too long."));
@@ -168,8 +237,33 @@ public sealed class PhoneServer : IDisposable
             await Events(stream, phone);
             return;
         }
+        if (request.Method == "GET" && request.Path.StartsWith("/v1/speech/", StringComparison.Ordinal) && Refusal(request) is null && PhoneOf(request) is { } listener && Speech(request.Path, listener) is { } speech)
+        {
+            if (request.Path.EndsWith("/parts", StringComparison.Ordinal))
+            {
+                await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"u8.ToArray(), closing.Token);
+                long from = request.Headers.TryGetValue("x-from", out var has) && long.TryParse(has, out long n) ? n : 0;
+                await foreach (var piece in speech.Pieces(from, closing.Token)) { await stream.WriteAsync(piece, closing.Token); await stream.FlushAsync(closing.Token); }
+            }
+            else if (await speech.Whole(closing.Token) is { } file)
+            {
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: {file.Length}\r\n\r\n"), closing.Token);
+                await stream.WriteAsync(file, closing.Token);
+            }
+            else await Send(stream, "503 Service Unavailable", Error("That can't be read aloud here."));
+            return;
+        }
         var (status, body) = await Answer(request);
         await Send(stream, status, body);
+    }
+
+    private PhoneSpeech? Speech(string path, PairedPhone phone)
+    {
+        var id = path["/v1/speech/".Length..];
+        if (id.EndsWith("/parts", StringComparison.Ordinal)) id = id[..^"/parts".Length];
+        lock (guard) if (speeches.FirstOrDefault(s => s.Id == id && s.Phone == phone.TokenHash) is { } known) return known;
+        // An alert is only turned into sound once the phone wants it.
+        return Voice is { } voice && state.Alerts.All.FirstOrDefault(a => a.Id.ToString() == id && a.Phone == phone.TokenHash) is { } alert ? new(alert.Text, phone.TokenHash, voice, id) : null;
     }
 
     private async Task Send(Stream stream, string status, JsonObject? body)
@@ -188,7 +282,7 @@ public sealed class PhoneServer : IDisposable
         using var patience = CancellationTokenSource.CreateLinkedTokenSource(closing.Token);
         patience.CancelAfter(TimeSpan.FromSeconds(2));
         var buffer = new byte[16 * 1024];
-        for (long left = 2 * 1024 * 1024; left > 0;)
+        for (long left = 8 * 1024 * 1024; left > 0;)
         {
             int read = await stream.ReadAsync(buffer, patience.Token);
             if (read == 0) return;
@@ -223,8 +317,9 @@ public sealed class PhoneServer : IDisposable
             ("POST", "/v1/confirm") => await Confirmed(request),
             ("POST", "/v1/stop") => await OnBar(() => { Stop(); return ("204 No Content", (JsonObject?)null); }),
             ("POST", "/v1/unpair") => Unpair(phone),
-            ("GET" or "POST", "/v1/wake" or "/v1/screen" or "/v1/screen/video" or "/v1/agent-alert/ack") => ("404 Not Found", Error("This PC can't do that yet.")),
-            _ when request.Path.StartsWith("/v1/speech/", StringComparison.Ordinal) => ("404 Not Found", Error("This PC doesn't speak to phones yet; read the reply instead.")),
+            ("POST", "/v1/agent-alert/ack") => await Told(request, phone),
+            ("GET" or "POST", "/v1/wake" or "/v1/screen" or "/v1/screen/video") => ("404 Not Found", Error("This PC can't do that yet.")),
+            _ when request.Path.StartsWith("/v1/speech/", StringComparison.Ordinal) => ("404 Not Found", Error("That reply is gone.")),
             ("GET" or "POST", _) => ("404 Not Found", Error("Unknown.")),
             _ => ("405 Method Not Allowed", Error("Not allowed.")),
         };
@@ -268,8 +363,19 @@ public sealed class PhoneServer : IDisposable
     {
         if (!request.Headers.TryGetValue("x-request-id", out var id) || id.Length is 0 or > 100) return ("400 Bad Request", Error("X-Request-ID is missing."));
         var type = request.Headers.GetValueOrDefault("content-type", "").Split(';')[0].Trim().ToLowerInvariant();
-        if (type.StartsWith("audio/", StringComparison.Ordinal)) return ("415 Unsupported Media Type", Error("This PC doesn't take recordings from phones yet. Type instead."));
-        if (Json(request)?.Text("text") is not { } text) return ("400 Bad Request", Error("The text is missing."));
+        float[]? recording = null;
+        string? text = null;
+        if (type.StartsWith("audio/", StringComparison.Ordinal))
+        {
+            if (request.Headers.GetValueOrDefault("x-language", "en") is "zh" or "yue") return ("503 Service Unavailable", Error("Your PC understands only English speech so far. Type instead."));
+            try { recording = type switch { "audio/wav" or "audio/x-wav" or "audio/wave" => Wave.Read(request.Body), "audio/aac" => Unpack(request.Body), _ => null }; }
+            catch (InvalidDataException) { }
+            if (recording is null) return ("415 Unsupported Media Type", Error("That recording can't be used."));
+            if (Hear is null) return ("503 Service Unavailable", Error("Your PC can't understand speech yet. In Jarvis's settings there, switch on “Hold a key to talk” once, which fetches what it needs. Or type instead."));
+            if (recording.Length > 61 * Wave.Rate) return ("413 Payload Too Large", Error("That is too long. Say it in less than a minute."));
+        }
+        else if (Json(request)?.Text("text") is { } typed) text = typed;
+        else return ("400 Bad Request", Error("The text is missing."));
         var key = phone.TokenHash + " " + id;
         // The same request never runs twice: a phone that didn't get the answer asks again with the same ID.
         lock (guard)
@@ -277,17 +383,44 @@ public sealed class PhoneServer : IDisposable
             var now = clock.GetUtcNow();
             foreach (var old in answers.Where(a => now - a.Value.At > AnswersLast).Select(a => a.Key).ToList()) answers.Remove(old);
             if (answers.TryGetValue(key, out var before)) return (before.Status, (JsonObject)before.Body.DeepClone());
-            answers[key] = (now, "202 Accepted", new JsonObject { ["status"] = "accepted", ["heard"] = text });   // while it runs, a repeat is told so and doesn't run it again
+            answers[key] = (now, "202 Accepted", new JsonObject { ["status"] = "accepted", ["heard"] = text ?? "" });   // while it runs, a repeat is told so and doesn't run it again
             while (answers.Count > KeptAnswers) answers.Remove(answers.MinBy(a => a.Value.At).Key);
+        }
+        if (recording is not null)
+        {
+            (string, JsonObject?) Settled(string status, string heard)
+            {
+                var body = new JsonObject { ["status"] = status, ["heard"] = heard };
+                lock (guard) answers[key] = (clock.GetUtcNow(), "200 OK", (JsonObject)body.DeepClone());
+                return ("200 OK", body);
+            }
+            if (Wave.Peak(recording) < 0.002f) return Settled("nothing", "");
+            try { text = HeardNames.Correct((await Hear!(recording, closing.Token)).Trim()); }
+            catch (Exception e) when (e is not OperationCanceledException) { lock (guard) answers.Remove(key); return ("503 Service Unavailable", Error("Your words couldn't be understood. Try again, or type.")); }
+            if (!text.Any(char.IsLetterOrDigit)) return Settled("nothing", "");
+            // A phone that is locked may lie anywhere: a voice near it gives no yes.
+            if (request.Headers.GetValueOrDefault("x-locked") == "1" && state.Confirm is not null && Words.IsYes(text)) return Settled("locked", text);
         }
         var said = await OnBar(() =>
         {
-            (askedBy, phoneSaid) = (phone.TokenHash, text.Trim());
+            given = null;
+            (askedBy, phoneSaid) = (phone.TokenHash, text!.Trim());
             return Say(text.Trim());
         });
-        var answer = new JsonObject { ["status"] = said, ["heard"] = text.Trim() };
+        var answer = new JsonObject { ["status"] = said, ["heard"] = text!.Trim() };
         lock (guard) answers[key] = (clock.GetUtcNow(), "200 OK", (JsonObject)answer.DeepClone());
         return ("200 OK", answer);
+    }
+
+    /// The phone has told its user about an alert. Saying so twice does no harm.
+    private async Task<(string, JsonObject?)> Told(HttpRequest request, PairedPhone phone)
+    {
+        if (!Guid.TryParse(Json(request)?.Text("id"), out var id)) return ("400 Bad Request", Error("id is needed."));
+        return await OnBar(() =>
+        {
+            Show(state with { Alerts = new([.. state.Alerts.All.Where(a => a.Id != id || a.Phone != phone.TokenHash)]) });
+            return ("204 No Content", (JsonObject?)null);
+        });
     }
 
     private async Task<(string, JsonObject?)> Confirmed(HttpRequest request)

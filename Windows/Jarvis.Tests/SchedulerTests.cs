@@ -37,7 +37,7 @@ public abstract class WithScheduler : IDisposable
     {
         Look = place => place == "Nowhere" ? throw new ToolException("Nowhere isn't open.") : Task.FromResult(sight),
         Ask = (question, instructions) => { asked.Add(question); return Task.FromResult(verdict); },
-        IsLocked = () => isLocked, IsFree = () => isFree, IsUserBusy = () => isBusy, Announce = told.Add, HoldAwake = awake.Add, Power = () => power, Perform = (t, n) => perform(t, n),
+        IsLocked = () => isLocked, IsFree = () => isFree, IsUserBusy = () => isBusy, Announce = (words, _) => told.Add(words), HoldAwake = awake.Add, Power = () => power, Perform = (t, n) => perform(t, n),
     }, where, clock) { Confirm = (question, _) => { confirmed.Add(question); return Task.FromResult(isYes); } };
     public void Dispose() => Directory.Delete(folder, true);
 

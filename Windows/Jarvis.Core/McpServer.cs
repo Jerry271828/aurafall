@@ -147,7 +147,9 @@ internal sealed class TooLongException() : IOException("The request is too long.
 internal sealed record HttpRequest(string Method, string Path, IReadOnlyDictionary<string, string> Headers, byte[] Body)
 {
     /// Null if it isn't a request we can read, or too long.
-    public static async Task<HttpRequest?> Read(Stream stream, int maxHead, int maxBody, CancellationToken stop)
+    public static Task<HttpRequest?> Read(Stream stream, int maxHead, int maxBody, CancellationToken stop) => Read(stream, maxHead, _ => maxBody, stop);
+    /// `maxBody`: how long the body may be, for a request whose head has arrived.
+    public static async Task<HttpRequest?> Read(Stream stream, int maxHead, Func<HttpRequest, int> maxBody, CancellationToken stop)
     {
         var buffer = new byte[maxHead];
         int have = 0, end;
@@ -173,7 +175,7 @@ internal sealed record HttpRequest(string Method, string Path, IReadOnlyDictiona
         if (headers.ContainsKey("transfer-encoding")) return null;
         int length = 0;
         if (headers.TryGetValue("content-length", out var text) && (!int.TryParse(text, out length) || length < 0)) return null;
-        if (length > maxBody) throw new TooLongException();
+        if (length > maxBody(new(first[0], first[1].Split('?')[0], headers, []))) throw new TooLongException();
         var body = new byte[length];
         int already = Math.Min(length, have - end - 4);
         buffer.AsSpan(end + 4, already).CopyTo(body);

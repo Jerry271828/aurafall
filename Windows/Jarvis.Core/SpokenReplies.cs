@@ -40,7 +40,7 @@ public sealed partial class SpokenReplies(ISpeaker speaker, SettingsStore settin
     [GeneratedRegex(@"\s+")] private static partial Regex Space();
 
     /// What is said: without formatting, links or code, and cut at the end of a sentence.
-    public static string Spoken(string reply)
+    public static string Spoken(string reply, int longest = Longest)
     {
         var text = Code().Replace(reply, " ");
         text = Named().Replace(text, "$1");
@@ -48,8 +48,8 @@ public sealed partial class SpokenReplies(ISpeaker speaker, SettingsStore settin
         text = Marks().Replace(text, "");
         text = Lines().Replace(text, " ");
         text = Space().Replace(text, " ").Trim();
-        if (text.Length <= Longest) return text;
-        int end = text.LastIndexOfAny(['.', '!', '?', '。', '！', '？'], Longest - 1);
-        return end >= Longest / 3 ? text[..(end + 1)] : text[..Longest].TrimEnd() + "…";
+        if (text.Length <= longest) return text;
+        int end = text.LastIndexOfAny(['.', '!', '?', '。', '！', '？'], longest - 1);
+        return end >= longest / 3 ? text[..(end + 1)] : text[..longest].TrimEnd() + "…";
     }
 }
