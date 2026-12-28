@@ -25,7 +25,7 @@ public sealed class AgentTests : IDisposable
             Settings = new(folder);
             Settings.Change(s => s with { ClaudePath = Fake });
             Server.List = () => [new JsonObject { ["name"] = "touch", ["inputSchema"] = new JsonObject { ["type"] = "object" } }];
-            Server.Call = (name, args) => { lock (Calls) Calls.Add(name + " " + args.ToJsonString()); return Task.FromResult(new ToolResult("touched")); };
+            Server.Call = (name, args, _) => { lock (Calls) Calls.Add(name + " " + args.ToJsonString()); return Task.FromResult(new ToolResult("touched")); };
             Server.Start();
             Agent = new(Session, Settings, Server, Gate, Path.Combine(folder, "work")) { Prompt = () => "Be Jarvis." };
             Agent.Finished += () => over++;

@@ -16,7 +16,7 @@ public sealed class RealClaudeTests(Xunit.Abstractions.ITestOutputHelper output)
             using var server = new McpServer();
             var calls = new List<string>();
             server.List = () => [JsonNode.Parse("""{"name":"room_temperature","description":"The temperature in the user's room.","inputSchema":{"type":"object","properties":{}}}""")];
-            server.Call = (name, _) => { calls.Add(name); return Task.FromResult(new ToolResult("21 degrees")); };
+            server.Call = (name, _, _) => { calls.Add(name); return Task.FromResult(new ToolResult("21 degrees")); };
             server.Start();
             using var agent = new Agent(session, new(folder), server, new(), Path.Combine(folder, "work")) { Prompt = () => "You are Jarvis. Reply in one short sentence." };
             int over = 0;

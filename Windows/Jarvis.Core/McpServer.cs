@@ -23,8 +23,8 @@ public sealed class McpServer : IDisposable
 
     /// The list Claude is shown.
     public Func<JsonArray> List { get; set; } = () => [];
-    /// Does one thing. Called on a thread of the server.
-    public Func<string, JsonObject, Task<ToolResult>> Call { get; set; } = (_, _) => Task.FromResult(ToolResult.Error("Not ready."));
+    /// Does one thing. Called on a thread of the server, with the key the call came with: see `IsCurrent`.
+    public Func<string, JsonObject, string, Task<ToolResult>> Call { get; set; } = (_, _, _) => Task.FromResult(ToolResult.Error("Not ready."));
 
     public void Start()
     {
@@ -36,6 +36,8 @@ public sealed class McpServer : IDisposable
     /// A key for a new Claude. The one before stops working.
     public string NewKey() => key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     public void RevokeKey() => key = null;
+    /// Asked again on the thread that acts: a call that was already on its way when the user said stop mustn't count for the next request.
+    public bool IsCurrent(string key) => this.key == key;
 
     public void Dispose()
     {
@@ -108,7 +110,7 @@ public sealed class McpServer : IDisposable
             case "tools/list": reply["result"] = new JsonObject { ["tools"] = List() }; break;
             case "tools/call" when parameters.Text("name") is { } tool:
                 ToolResult result;
-                try { result = await Call(tool, parameters["arguments"] as JsonObject ?? []); }
+                try { result = await Call(tool, parameters["arguments"] as JsonObject ?? [], request.Headers["authorization"]["Bearer ".Length..]); }
                 catch (ToolException e) { result = ToolResult.Error(e.Message); }
                 catch (OperationCanceledException) { result = ToolResult.Error(new StoppedException().Message); }
                 catch (Exception e) { result = ToolResult.Error($"That didn't work ({e.GetType().Name})."); }

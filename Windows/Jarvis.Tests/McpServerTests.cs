@@ -15,7 +15,7 @@ public sealed class McpServerTests : IDisposable
 
     public McpServerTests()
     {
-        server.Call = (name, _) => { calls++; return name == "bad" ? throw new ToolException("No such luck.") : name == "worse" ? throw new InvalidOperationException("private words") : Task.FromResult(new ToolResult("ok", [255])); };
+        server.Call = (name, _, _) => { calls++; return name == "bad" ? throw new ToolException("No such luck.") : name == "worse" ? throw new InvalidOperationException("private words") : Task.FromResult(new ToolResult("ok", [255])); };
         server.Start();
     }
     public void Dispose() { http.Dispose(); server.Dispose(); }
@@ -40,7 +40,9 @@ public sealed class McpServerTests : IDisposable
         Assert.NotEqual(first, second);
         Assert.Equal(HttpStatusCode.Unauthorized, (await Post(Tool("x"), first)).Item1);
         Assert.Equal(HttpStatusCode.OK, (await Post(Tool("x"), second)).Item1);
+        Assert.True(server.IsCurrent(second) && !server.IsCurrent(first));
         server.RevokeKey();
+        Assert.False(server.IsCurrent(second));
         Assert.Equal(HttpStatusCode.Unauthorized, (await Post(Tool("x"), second)).Item1);
         Assert.Equal(2, calls);
     }

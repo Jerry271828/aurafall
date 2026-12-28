@@ -13,6 +13,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
     <ProjectReference Include="../Jarvis.App/Jarvis.App.csproj" />
     <ProjectReference Include="../FakeClaude/FakeClaude.csproj" />
+    <ProjectReference Include="../TestApp/TestApp.csproj" />
     <Using Include="Xunit" />
     <Using Include="System.IO" />
     <Using Remove="System.Windows.Forms" />

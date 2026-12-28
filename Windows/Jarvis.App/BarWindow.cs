@@ -6,6 +6,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Jarvis.Core;
+using TextBox = System.Windows.Controls.TextBox;
 
 namespace Jarvis.App;
 
@@ -136,6 +137,16 @@ internal sealed class BarWindow : Window
         if (!IsActive) return;
         if (appBefore != 0 && Native.IsWindow(appBefore)) Native.SetForegroundWindow(appBefore);
         Keyboard.ClearFocus();
+    }
+
+    /// Out of the way of a click that is meant for what is under the bar. Esc Esc still stops meanwhile.
+    public void StepAside()
+    {
+        if (!IsVisible || session.IsUsersTurn) return;
+        Hide();
+        var back = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+        back.Tick += (_, _) => { back.Stop(); Open(toType: false); };
+        back.Start();
     }
 
     /// On the screen with the mouse, at the top.

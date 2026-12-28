@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-11-arm]
-        part: [Jarvis.Tests, Jarvis.WindowsTests]
+        part: [Shared, BarTests, MachineTests, WholeTests]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -26,17 +26,17 @@ jobs:
       - uses: actions/checkout@v4
       # This machine starts with a page of Windows' first-run setup in front of everything.
       - name: Close the setup page
-        if: matrix.os == 'windows-11-arm' && matrix.part == 'Jarvis.WindowsTests'
+        if: matrix.os == 'windows-11-arm' && matrix.part != 'Shared'
         shell: pwsh
         run: |
           Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
           Get-Process WWAHost, CloudExperienceHost*, UserOOBEBroker, FirstLogonAnim, SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction Continue
           Start-Sleep 3
-      - run: dotnet test Windows/${{ matrix.part }} --logger "console;verbosity=normal" --blame-hang-timeout 3m
+      - run: dotnet test ${{ matrix.part == 'Shared' && 'Windows/Jarvis.Tests' || format('Windows/Jarvis.WindowsTests --filter FullyQualifiedName~{0}', matrix.part) }} --logger "console;verbosity=normal" --blame-hang-timeout 4m
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.part == 'Jarvis.WindowsTests'
+        if: always() && matrix.part != 'Shared'
         with:
-          name: pictures-${{ matrix.os }}
+          name: pictures-${{ matrix.os }}-${{ matrix.part }}
           path: pictures
           if-no-files-found: ignore
           retention-days: 7

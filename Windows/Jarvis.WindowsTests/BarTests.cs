@@ -10,6 +10,8 @@ public sealed class BarTests
     {
         using var jarvis = new RunningJarvis();
         var bar = await jarvis.Bar();
+        // Windows doesn't let an app that has just started take the keyboard, but the shortcut may.
+        Desk.Tap(0x11, 0x12, 0x4A);
         await jarvis.Ask("say Hello from the other side");
         await Desk.Until(() => jarvis.Reply(bar) == "Hello from the other side", "the answer is shown");
         // The shortcut works from another app and gives the bar the keyboard again.

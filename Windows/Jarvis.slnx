@@ -4,4 +4,5 @@
   <Project Path="Jarvis.Core/Jarvis.Core.csproj" />
   <Project Path="Jarvis.Tests/Jarvis.Tests.csproj" />
   <Project Path="Jarvis.WindowsTests/Jarvis.WindowsTests.csproj" />
+  <Project Path="TestApp/TestApp.csproj" />
 </Solution>

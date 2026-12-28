@@ -1,0 +1,164 @@
+using System.Runtime.InteropServices;
+using Jarvis.Core;
+
+namespace Jarvis.App;
+
+/// Moves the mouse and presses keys. Everything it sends carries a mark, so the watch can tell it from the user's own.
+internal static class Hands
+{
+    public const nuint Mark = 0x4A525653;   // "JRVS"
+
+    private static void Send(CancellationToken pass, params Native.Input[] inputs)
+    {
+        Gate.Check(pass);
+        SendAlways(inputs);
+    }
+    private static void SendAlways(params Native.Input[] inputs)
+    {
+        if (Native.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Native.Input>()) != inputs.Length)
+            throw new ToolException("Windows didn't let Jarvis use the mouse and keyboard. Perhaps the PC is locked or Windows is asking for permission; the user has to do this part.");
+    }
+
+    private static Native.Input Mouse(uint flags, int x = 0, int y = 0, uint data = 0) => new() { Data = new() { Mouse = new() { X = x, Y = y, Flags = flags, Data = data, Extra = Mark } } };
+    private static Native.Input Key(ushort code, ushort scan, uint flags) => new() { Type = 1, Data = new() { Key = new() { Code = code, Scan = scan, Flags = flags, Extra = Mark } } };
+
+    /// Doesn't move or press anything: only the watch notices it. The key is one no keyboard has.
+    public static void Knock() => SendAlways(Mouse(Native.MouseMove), Key(0xE8, 0, Native.KeyUp));
+
+    // MARK: Mouse
+
+    private static Native.Input MoveTo(ScreenPoint p)
+    {
+        // Windows wants 0 to 65535 across all screens together.
+        int left = Native.GetSystemMetrics(76), top = Native.GetSystemMetrics(77), width = Native.GetSystemMetrics(78), height = Native.GetSystemMetrics(79);
+        static int Along(int at, int size) => (int)Math.Ceiling(at * 65536.0 / size);
+        return Mouse(Native.MouseMove | Native.Absolute | Native.WholeDesk, Along(p.X - left, width), Along(p.Y - top, height));
+    }
+
+    /// Glides there quickly, so the user can see where it goes.
+    public static async Task Move(ScreenPoint to, CancellationToken pass)
+    {
+        var from = Native.Pointer;
+        double far = Math.Sqrt(Math.Pow(to.X - from.X, 2) + Math.Pow(to.Y - from.Y, 2));
+        int steps = Math.Clamp((int)(far / 90), 1, 14);
+        for (int i = 1; i <= steps; i++)
+        {
+            double t = (double)i / steps, eased = t < 0.5 ? 2 * t * t : 1 - Math.Pow(-2 * t + 2, 2) / 2;
+            Send(pass, MoveTo(i == steps ? to : new((int)(from.X + (to.X - from.X) * eased), (int)(from.Y + (to.Y - from.Y) * eased))));
+            if (i < steps) await Task.Delay(8, pass);
+        }
+        await Task.Delay(15, pass);   // for what lights up under the mouse
+    }
+
+    public static async Task Click(ScreenPoint at, bool isRight, int count, CancellationToken pass)
+    {
+        await Move(at, pass);
+        var (down, up) = isRight ? (Native.RightDown, Native.RightUp) : (Native.LeftDown, Native.LeftUp);
+        for (int i = 0; i < count; i++)
+        {
+            // Both in one go: a button must never stay down.
+            Send(pass, Mouse(down), Mouse(up));
+            if (i < count - 1) await Task.Delay(40, pass);
+        }
+    }
+
+    public static async Task Drag(ScreenPoint from, ScreenPoint to, CancellationToken pass)
+    {
+        await Move(from, pass);
+        Send(pass, Mouse(Native.LeftDown));
+        try
+        {
+            await Task.Delay(60, pass);
+            for (int i = 1; i <= 20; i++)
+            {
+                Send(pass, MoveTo(new(from.X + (to.X - from.X) * i / 20, from.Y + (to.Y - from.Y) * i / 20)));
+                await Task.Delay(12, pass);
+            }
+            await Task.Delay(60, pass);
+        }
+        finally { SendAlways(Mouse(Native.LeftUp)); }   // also when stopped
+    }
+
+    public static async Task Scroll(ScreenPoint at, int right, int down, CancellationToken pass)
+    {
+        await Move(at, pass);
+        for (int left = Math.Abs(down); left > 0; left -= 3)
+        {
+            Send(pass, Mouse(Native.Wheel, data: unchecked((uint)(-Math.Sign(down) * 40 * Math.Min(3, left)))));   // a third of a notch is a line
+            await Task.Delay(12, pass);
+        }
+        for (int left = Math.Abs(right); left > 0; left -= 3)
+        {
+            Send(pass, Mouse(Native.SidewaysWheel, data: unchecked((uint)(Math.Sign(right) * 40 * Math.Min(3, left)))));
+            await Task.Delay(12, pass);
+        }
+    }
+
+    // MARK: Keyboard
+
+    private static readonly (Modifiers One, ushort Code)[] modifiers = [(Modifiers.Ctrl, 0x11), (Modifiers.Alt, 0x12), (Modifiers.Shift, 0x10), (Modifiers.Win, 0x5B)];
+
+    private static Native.Input Key(ushort code, bool isDown) =>
+        Key(code, (ushort)Native.MapVirtualKey(code, 0), (KeyCombo.IsExtended(code) ? Native.KeyExtended : 0) | (isDown ? 0 : Native.KeyUp));
+
+    public static void Press(KeyCombo keys, CancellationToken pass)
+    {
+        var (with, code) = (keys.Modifiers, keys.Code);
+        if (code is null)
+        {
+            // Where "/" or "+" is depends on the keyboard the app in front uses.
+            nint layout = Native.GetKeyboardLayout(Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out _));
+            short found = Native.VkKeyScanEx(keys.Character!.Value, layout);
+            if (found == -1) throw new ToolException($"This keyboard has no key for '{keys.Name}'. Use type_text for text.");
+            code = (ushort)(found & 0xFF);
+            if ((found >> 8 & 1) != 0) with |= Modifiers.Shift;
+            if ((found >> 8 & 2) != 0) with |= Modifiers.Ctrl;
+            if ((found >> 8 & 4) != 0) with |= Modifiers.Alt;
+        }
+        var held = modifiers.Where(m => with.HasFlag(m.One)).Select(m => m.Code).ToList();
+        // All in one go, so that no Ctrl or Windows key can stay down.
+        Send(pass, [.. held.Select(k => Key(k, true)), Key(code.Value, true), Key(code.Value, false), .. held.AsEnumerable().Reverse().Select(k => Key(k, false))]);
+    }
+
+    private static readonly KeyCombo enter = KeyCombo.Parse("enter"), softEnter = KeyCombo.Parse("shift+enter"), tab = KeyCombo.Parse("tab");
+
+    /// As characters, so that neither the keyboard layout nor an input method changes them.
+    public static async Task Type(string text, bool softBreaks, CancellationToken pass)
+    {
+        await FreeKeys(pass);
+        var batch = new List<Native.Input>();
+        async Task Flush()
+        {
+            if (batch.Count == 0) return;
+            Send(pass, [.. batch]);
+            batch.Clear();
+            await Task.Delay(8, pass);
+        }
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (rune.Value is '\n' or '\t')
+            {
+                await Flush();
+                Press(rune.Value == '\t' ? tab : softBreaks ? softEnter : enter, pass);
+                await Task.Delay(12, pass);
+                continue;
+            }
+            var units = rune.ToString();
+            foreach (var unit in units) batch.Add(Key(0, unit, Native.KeyUnicode));
+            foreach (var unit in units) batch.Add(Key(0, unit, Native.KeyUnicode | Native.KeyUp));
+            if (batch.Count >= 24) await Flush();
+        }
+        await Flush();
+    }
+
+    /// With Ctrl or the Windows key held, letters would be shortcuts.
+    private static async Task FreeKeys(CancellationToken pass)
+    {
+        for (int i = 0; i < 40; i++)
+        {
+            if (modifiers.All(m => Native.GetAsyncKeyState(m.Code) >= 0) && Native.GetAsyncKeyState(0x5C) >= 0) return;
+            await Task.Delay(50, pass);
+        }
+        throw new ToolException("The user is holding down Ctrl, Alt, Shift or the Windows key, so nothing was typed.");
+    }
+}

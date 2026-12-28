@@ -1,0 +1,39 @@
+using System.Text.RegularExpressions;
+
+namespace Jarvis.Core;
+
+/// Steps that need the user's yes, whatever Claude thinks of them. Claude is told to ask by itself; this is for when it forgets,
+/// or when something it read on a page talks it out of it. A yes given with confirm_action covers just the steps that came with it.
+public static partial class Risk
+{
+    /// Buttons that send, buy, delete or throw work away. As whole words, so that "Sender" and "Display" don't count.
+    [GeneratedRegex(@"\b(?:send|sends|post|publish|tweet|reply all|submit|buy|purchase|pay|pay now|place (?:your )?order|order now|checkout|check out|subscribe|donate|transfer|delete|erase|remove|uninstall|discard|don['’]?t save|do not save|empty (?:the )?(?:recycle )?bin|empty trash|unsubscribe|confirm (?:order|payment|purchase)|sign and send)\b|发送|发表|发布|提交|购买|支付|付款|下单|结算|转账|删除|清空|卸载|不保存|丢弃", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Words();
+
+    /// Only short names: a mail that begins with "Please send me…" is a line in a list, not a button.
+    public static bool IsRisky(string? name, string role = "button")
+    {
+        if (string.IsNullOrWhiteSpace(name) || role is "edit" or "document" or "text") return false;
+        var plain = name.Trim();
+        return plain.Length <= 40 && plain.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length <= 5 && Words().IsMatch(plain);
+    }
+
+    /// Why these keys need a yes in this window, or null.
+    public static string? OfKeys(KeyCombo keys, AppWindow? front)
+    {
+        if (front is null) return null;
+        bool isEnter = keys.Name is "enter" or "return", isDelete = keys.Name is "delete" or "del";
+        if (isEnter && (keys.Modifiers & ~Modifiers.Ctrl) == 0 && KnownApps.SendsToPeople(front)) return "Return may send a message here";
+        if (isEnter && keys.Modifiers == Modifiers.Ctrl && KnownApps.IsBrowser(front.App)) return "Ctrl+Enter may send something here";
+        if (keys is { Name: "s", Modifiers: Modifiers.Alt } && front.App.Equals("OUTLOOK", StringComparison.OrdinalIgnoreCase)) return "this sends the mail";
+        if (front.App.Equals("explorer", StringComparison.OrdinalIgnoreCase) && (isDelete || keys is { Name: "d", Modifiers: Modifiers.Ctrl })) return "this deletes files";
+        return null;
+    }
+
+    private static readonly HashSet<string> programs = new(StringComparer.OrdinalIgnoreCase) { ".exe", ".msi", ".msix", ".appx", ".appinstaller", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".scr", ".pif", ".reg", ".lnk", ".url", ".cpl", ".msc", ".jar", ".py", ".pyw" };
+    /// Opening one of these files runs it.
+    public static bool IsProgramFile(string path) => (path.Contains('\\') || path.Contains('/') || path.Contains(':')) && programs.Contains(Path.GetExtension(path.Trim().Trim('"')));
+
+    public static string Refusal(string why) =>
+        $"Not done: {why}, and the user hasn't agreed to that. Call confirm_action, with this as one of its steps. If you only want to look around, find another way.";
+}
