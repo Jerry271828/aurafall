@@ -61,6 +61,8 @@ final class BarController {
         panel.setFrame(frame, display: true)
     }
 
+    var hasKeyboard: Bool { panel?.isKeyWindow == true }
+
     func focusInput() {
         panel?.makeKey()
         NotificationCenter.default.post(name: .focusBarInput, object: nil)

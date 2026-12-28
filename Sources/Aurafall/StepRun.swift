@@ -7,6 +7,7 @@ final class StepRun {
     private(set) var failed = false
     private(set) var interrupted = false
     private(set) var lastStepSettled = false
+    private(set) var isDoubtful = false
     private(set) var handedOver = 0
     private let generation = ComputerControl.shared.generation
     private var last: Task<Void, Never>?
@@ -50,6 +51,7 @@ final class StepRun {
         lastStepSettled = result.settled
         interrupted = result.interrupted
         failed = result.isError
+        isDoubtful = isDoubtful || result.isDoubtful
     }
 }
 
