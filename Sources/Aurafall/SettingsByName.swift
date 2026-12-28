@@ -70,7 +70,7 @@ enum SettingsByName {
     private static func names(for key: String) -> [(id: String, name: String)]? {
         switch key {
         case "voice": NaturalVoice.voices.map { ($0.id, $0.name) } + Speaker.voices().map { ($0.identifier, Speaker.label($0)) }
-        case "mandarinVoice": ChineseVoice.voices().map { ($0.identifier, ChineseVoice.label($0)) }
+        case "mandarinVoice": NaturalVoice.mandarinVoices.map { ($0.id, $0.name) } + ChineseVoice.voices().map { ($0.identifier, ChineseVoice.label($0)) }
         default: nil
         }
     }
