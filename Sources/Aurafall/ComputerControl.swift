@@ -172,6 +172,7 @@ final class ComputerControl {
             for keyDown in [true, false] {
                 let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: keyDown)
                 e?.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
+                e?.flags = []   // or a ⌘ from the last shortcut, or one held at the Mac, would turn the text into a command
                 post(e)
             }
             if !remaining.isEmpty { try await Task.sleep(for: spacing) }

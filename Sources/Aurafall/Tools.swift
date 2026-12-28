@@ -15,6 +15,8 @@ struct ToolResult {
     var isError = false
     var interrupted = false
     var settled = false
+    /// It may not have worked, so Claude has to look before the user is told anything.
+    var isDoubtful = false
 
     var json: [String: Any] {
         var content: [[String: Any]] = [["type": "text", "text": text]]
@@ -224,9 +226,11 @@ enum Tools {
             let text = try string(a, "text")
             let app = await frontApp()
             session.phase = .acting("Typing")
-            try await control.type(text)
+            lastTyped = nil   // until it is there
+            let outcome = try await Typist().type(text)
             lastTyped = (text, app, false)
             ScreenCapture.shared.actionFinished()
+            if outcome == .doubtful { return try await doubtful() }
             if batching { return ToolResult(text: "Done.") }   // later keys queue up behind the typing, so there is nothing to wait for
         case "press_keys":
             try control.press(try string(a, "keys"))
@@ -346,16 +350,31 @@ enum Tools {
         return try await actionResult("Done.")
     }
 
+    private static func doubtful() async throws -> ToolResult {
+        var result = batching ? ToolResult(text: Typist.doubt) : try await screenshotResult(Typist.doubt)
+        result.isDoubtful = true
+        return result
+    }
+
     private static let chatApps = ChatSurface.allCases.reduce(into: Set(["com.tinyspeck.slackmacgap"])) { $0.formUnion($1.bundleIDs) }
 
     /// Return sends in a chat, so a line break inside a message is typed as Shift+Return. Otherwise its first line would go out alone.
     private static func typeMessage(_ text: String) async throws -> ToolResult {
         let control = ComputerControl.shared, app = await frontApp(), isSent = text.hasSuffix("\n")
-        for (i, line) in (isSent ? text.dropLast() : text[...]).split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-            if i > 0 { if let standIn { _ = await standIn("press_keys", ["keys": "shift+return"]) } else { try control.press("shift+return") } }
-            if line.isEmpty { continue }
-            if let standIn { _ = await standIn("type_text", ["text": String(line)]) } else { try await control.type(String(line)) }
+        func write(_ text: String) async throws {
+            for (i, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                if i > 0 { if let standIn { _ = await standIn("press_keys", ["keys": "shift+return"]) } else { try control.press("shift+return") } }
+                if line.isEmpty { continue }
+                if let standIn { _ = await standIn("type_text", ["text": String(line)]) } else { try await control.type(String(line)) }
+            }
         }
+        let message = isSent ? String(text.dropLast()) : text
+        if standIn == nil {
+            var typist = Typist()
+            typist.send = write
+            lastTyped = nil
+            _ = try await typist.type(message)
+        } else { try await write(message) }
         lastTyped = (text, app, false)
         if isSent { return try await dispatch("press_keys", ["keys": "return"]) }
         return try await standIn == nil ? actionResult("Done.") : ToolResult(text: "Done.")
@@ -417,6 +436,7 @@ enum Tools {
             let shot = try? await screenshotResult("")
             return ToolResult(text: "Stopped at step \(run.log.count).\n\(log)\n\(shot?.text ?? "")", imageBase64: shot?.imageBase64, isError: true)
         }
+        if run.isDoubtful { return try await screenshotResult("\(log)\nThe user hasn't been told anything yet.") }
         let told = Agent.shared.tell(a["say"], steps: a["again"] as? Bool == true ? steps : nil), next = told.isEmpty && !Agent.shared.isChecking ? goOn : told
         let look = a["look"] as? Bool ?? !readingTools.contains(steps.last?["tool"] as? String ?? "")
         if !look { return ToolResult(text: log + (Agent.shared.finish() ?? "\n(No screenshot, as requested.)" + next)) }
