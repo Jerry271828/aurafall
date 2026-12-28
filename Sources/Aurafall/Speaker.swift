@@ -87,11 +87,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         }
         stop()
         self.script = script
-        guard language == .en, let voice = NaturalVoice.id(chosen: AppSettings.shared.voiceID), NaturalVoice.shared.state == .ready else { return readWithMacVoice(script, in: language) }
+        let settings = AppSettings.shared, natural = language.isChinese ? NaturalVoice.mandarin : .shared
+        guard let voice = language.isChinese ? NaturalVoice.mandarinID(chosen: settings.mandarinVoiceID) : NaturalVoice.id(chosen: settings.voiceID), natural.state == .ready else { return readWithMacVoice(script, in: language) }
         Voice.shared.setMuted(true, saying: script.text)
         playback = Task {
             do {
-                try await NaturalVoice.shared.play(script, voice: voice, volume: Self.volume)
+                try await natural.play(script, voice: voice, volume: Self.volume)
                 try await Task.sleep(for: Self.echoTail)
                 await Voice.shared.heardOut()
             } catch {
@@ -150,6 +151,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     func warmUp() {
         guard AppSettings.shared.speakReplies else { return }
         if NaturalVoice.id(chosen: AppSettings.shared.voiceID) != nil { Task { await NaturalVoice.shared.load() } }
+        NaturalVoice.updateMandarin()
         let utterance = AVSpeechUtterance(string: "Ready")
         utterance.voice = Self.voice(chosen: AppSettings.shared.voiceID)
         synthesizer.write(utterance) { _ in }

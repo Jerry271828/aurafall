@@ -52,7 +52,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("alsoGuests", store: .app) var alsoGuests = false                 // except from people whose voices the owner added
     @AppStorage("speakReplies", store: .app) var speakReplies = true
     @AppStorage("voiceID", store: .app) var voiceID = ""                          // empty = best installed voice
-    @AppStorage("mandarinVoiceID", store: .app) var mandarinVoiceID = ""          // empty = Tingting, or the best installed one
+    @AppStorage("mandarinVoiceID", store: .app) var mandarinVoiceID = ""          // empty = Kokoro's first, see `NaturalVoice.mandarinVoices`
     @AppStorage("speechSpeed", store: .app) var speechSpeed = 1.0                 // see `Tempo`
     @AppStorage("phoneLink", store: .app) var phoneLink = false                   // lets paired phones control this Mac
     @AppStorage("directLink", store: .app) var directLink = false                 // phones reach this Mac without Tailscale
