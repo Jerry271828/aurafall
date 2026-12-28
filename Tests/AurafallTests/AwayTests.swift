@@ -689,3 +689,52 @@ private struct SeededNumbers: RandomNumberGenerator {
     #expect((0...4).contains(heat.level) && (heat.battery ?? 25) > 0 && (heat.battery ?? 25) < 80)
     print("HEAT\t\(heat)")
 }
+
+/// Apps under the black cover must go on drawing, or the live view shows their old contents. The ones while it locks and with help stay solid.
+@MainActor @Test func theBlackCoverLetsTheAppsBelowGoOnDrawing() async throws {
+    let screen = try #require(NSScreen.screens.first)
+    for cover in [Away.Cover.black, .blocking, .help] {
+        let w = AwayCovers.window(on: screen, cover)
+        #expect(!w.isOpaque && w.frame == screen.frame && w.ignoresMouseEvents == (cover == .black))
+        #expect(w.backgroundColor.alphaComponent == (cover == .black ? 0.9999 : 1))
+        w.close()
+    }
+    // macOS itself decides, so ask it. Inside the camera notch, where no pixel exists, nothing of this is ever seen.
+    guard let notch = NSScreen.screens.lazy.compactMap(\.cameraNotch).first else {
+        print("COVER\tno camera notch here, so how macOS sees it wasn't checked")
+        return
+    }
+    let spot = NSRect(x: notch.midX - 10, y: notch.minY + 10, width: 20, height: 10)
+    let below = NSPanel(contentRect: spot, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    below.isReleasedWhenClosed = false
+    below.level = .screenSaver
+    below.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    (below.isOpaque, below.backgroundColor, below.hasShadow) = (false, .clear, false)
+    below.orderFrontRegardless()
+    defer { below.close() }
+    /// macOS tells a window how visible it is with an event, so events have to be handled meanwhile.
+    func isSeen(after seconds: Double) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+        }
+        return below.occlusionState.contains(.visible)
+    }
+    #expect(isSeen(after: 0.6))
+    for cover in [Away.Cover.black, .blocking] {
+        let w = AwayCovers.window(on: screen, cover)
+        w.setFrame(spot, display: false)   // before it is ever shown
+        w.orderFrontRegardless()
+        #expect(isSeen(after: 0.6) == (cover == .black), "\(cover)")
+        w.close()
+        #expect(isSeen(after: 0.4))
+    }
+}
+
+private extension NSScreen {
+    /// The part of the menu bar the camera takes, in screen coordinates.
+    var cameraNotch: NSRect? {
+        guard safeAreaInsets.top > 0, let left = auxiliaryTopLeftArea?.width, let right = auxiliaryTopRightArea?.width, frame.width - left - right > 40 else { return nil }
+        return NSRect(x: frame.minX + left, y: frame.maxY - safeAreaInsets.top, width: frame.width - left - right, height: safeAreaInsets.top)
+    }
+}
