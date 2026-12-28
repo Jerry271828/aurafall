@@ -20,6 +20,9 @@ internal sealed class SettingsHooks
     public bool MayStartWithWindows { get; init; } = true;
     public Routines? Routines { get; init; }
     public IKeyStore Keys { get; init; } = new KeysInMemory();
+    public ReactionLog? Reactions { get; init; }
+    /// One question to a fresh Claude without tools.
+    public Func<string, Task<string>> AskClaude { get; init; } = _ => throw new ToolException("Not here.");
     /// A key was saved or removed, so a Claude that is running has the wrong one.
     public Action KeyChanged { get; init; } = () => { };
 }
@@ -72,6 +75,11 @@ internal sealed partial class SettingsWindow : Window
         Add(Choice("Voice", [("Windows' default", ""), .. voices.Select(v => (v, v))], voices.Contains(now.Voice) ? now.Voice : "", v => Change(s => s with { Voice = v })));
 
         Add(Phones(hooks.NewPhoneCode));
+
+        Add(Head("Teach"), Note("Show Jarvis how you like to be told things: pick answers in short situations, or let it learn from what you say about its replies."));
+        var teach = new Button { Content = "Open Teach", HorizontalAlignment = HorizontalAlignment.Left };
+        teach.Click += (_, _) => { new TeachWindow(store, hooks.Reactions, hooks.AskClaude) { Owner = this }.ShowDialog(); };
+        Add(teach);
 
         Add(Head("What it should know"), Note("Your wishes, in your own words. Jarvis follows them with every request."), Words("Your wishes", now.Instructions, Settings.InstructionsLimit, v => Change(s => s with { Instructions = v })));
         Add(Note("What it has remembered. Change or delete anything here.", 14), Words("What it has remembered", now.Memory, Settings.MemoryLimit, v => Change(s => s with { Memory = v })));

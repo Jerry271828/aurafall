@@ -88,6 +88,12 @@ public sealed class Agent : IDisposable
         server.IsFinished = () => isFinished;
     }
 
+    /// Something Claude should know for this one request, such as how long its reply is meant to be.
+    public Func<string, string?> Extra { get; set; } = _ => null;
+    /// The user corrected this request before, so Claude has to do it, not the steps that got it wrong.
+    public Func<string, bool> KnowsBetter { get; set; } = _ => false;
+    /// A request was done with steps that worked before.
+    public event Action? Repeated;
     /// What background jobs have finished since Claude last heard.
     public Func<string?> News { get; set; } = () => null;
 
@@ -128,7 +134,7 @@ public sealed class Agent : IDisposable
     /// The same words as a request that worked. True: it is done, or stopped.
     private async Task<bool> RepeatIt(string text, CancellationToken pass)
     {
-        if (tools is null || routines?.Find(text, requestFront) is not { } routine) return false;
+        if (tools is null || routines?.Find(text, requestFront) is not { } routine || KnowsBetter(text)) return false;
         // Return may send something, and nobody may be at the PC: then Claude has another look.
         if (isFromPhone() && routine.List().Select(ToolCatalog.Step).Any(s => s.Arguments.Text("keys") is "enter" or "return" || s.Arguments.Text("text")?.Contains('\n') == true)) return false;
         session.Phase = Phase.Acting("Working");
@@ -142,7 +148,9 @@ public sealed class Agent : IDisposable
             return false;
         }
         repeated = (text, Environment.TickCount64);
-        session.Reply = routine.Say;
+        Repeated?.Invoke();
+        // Over in a moment and plain to see, so it is told as briefly as they like.
+        session.Reply = settings.Now.Taught.Brief switch { Brief.Done => "Done.", Brief.Silent when !isFromPhone() => "", _ => routine.Say };
         aside.Add($"\"{text}\" → {routine.Say}");
         End();
         return true;
@@ -193,7 +201,7 @@ public sealed class Agent : IDisposable
             if (News() is { } news) aside.Add(news);
             var meanwhile = aside.Count > 0 && past.Length == 0 || aside.Any(a => a.StartsWith("Jarvis ran") || a.StartsWith("Background agents")) ? "[Meanwhile, without you:\n" + string.Join('\n', aside) + "]\n\n" : "";
             aside.Clear();
-            await Write(past + meanwhile + text, screen);
+            await Write(past + meanwhile + text + (Extra(text) is { } extra ? "\n\n" + extra : ""), screen);
         }
         catch (Exception e)   // whatever it is, the user mustn't be left with "Thinking"
         {

@@ -52,15 +52,16 @@ public sealed class JobsTests : IDisposable
     [Fact] public void StoppedMeansStopped() => OneThread.Run(async () =>
     {
         using var jobs = Jobs();
-        var proof = Path.Combine(folder, "proof");
+        string[] files = [Path.Combine(folder, "pid1"), Path.Combine(folder, "pid2")];
         int ended = 0;
         jobs.Ended += _ => ended++;
-        jobs.Start([Job("sleep 1500\nwrite " + proof), Job("sleep 1500\nwrite " + proof)], null);
-        await Task.Delay(300);
+        jobs.Start([.. files.Select(f => Job($"pid {f}\nsleep 60000"))], null);
+        await OneThread.Until(() => files.All(File.Exists), what: "both have begun");
+        var running = files.Select(f => System.Diagnostics.Process.GetProcessById(int.Parse(File.ReadAllText(f)))).ToList();
         jobs.CancelAll();
         Assert.All(jobs.All, j => Assert.Equal((AgentJob.States.Failed, "Stopped."), (j.State, j.Result)));
-        await Task.Delay(2200);
-        Assert.False(File.Exists(proof));
+        foreach (var process in running) using (process) Assert.True(process.WaitForExit(3000), "a stopped job goes on");
+        await Task.Delay(200);
         Assert.Equal(0, ended);   // the user knows, so nobody announces it
         jobs.Dismiss(1);
         Assert.Single(jobs.All);

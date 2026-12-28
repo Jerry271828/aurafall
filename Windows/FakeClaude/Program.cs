@@ -20,7 +20,7 @@ string? After(string name) => Array.IndexOf(args, name) is >= 0 and var i && i +
 void Write(JsonObject line) { Console.WriteLine(line.ToJsonString()); Console.Out.Flush(); }
 
 // One task and out, as for questions without tools and jobs in the background. The task is a script too:
-//   answer <text> · sleep <ms> · where (its folder) · args · names (of the variables about other services) · fail <text> · write <file> · spawn (starts a program that goes on)
+//   answer <text> · sleep <ms> · where (its folder) · args · names (of the variables about other services) · fail <text> · write <file> · pid <file>
 if (After("--mcp-config") is null)
 {
     var task = Console.In.ReadToEnd();
@@ -35,6 +35,7 @@ if (After("--mcp-config") is null)
             case "args": Console.WriteLine(string.Join(" ", args)); break;
             case "names": Console.WriteLine(Names()); break;
             case "write": File.WriteAllText(rest, "written"); break;
+            case "pid": File.WriteAllText(rest + ".new", Environment.ProcessId.ToString()); File.Move(rest + ".new", rest); break;
             case "fail": Console.Error.WriteLine(rest); return 1;
         }
     }

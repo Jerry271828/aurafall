@@ -31,6 +31,7 @@ internal sealed class Host : IDisposable
     private PhoneServer? phone;
     private Routines? routines;
     private AgentJobs? jobs;
+    private ReactionLog? reactions;
     private Pointer? pointer;
     private readonly Sounds sounds = new();
     private readonly IKeyStore keys;
@@ -76,7 +77,20 @@ internal sealed class Host : IDisposable
         watch.Clicked += at => app.Dispatcher.BeginInvoke(() => pointer.Clicked(at));
         watch.Scrolled += () => app.Dispatcher.BeginInvoke(pointer.Scrolled);
         announcing.Tick += (_, _) => AnnounceNext();
-        server.List = ToolCatalog.List;
+        reactions = new(settings, keys, settings.Folder);
+        tools.Reactions = reactions;
+        agent.Learned = () => (reactions.Instructions, reactions.Version);
+        agent.KnowsBetter = reactions.KnowsBetter;
+        agent.Repeated += reactions.Repeated;
+        agent.Extra = text =>
+        {
+            var length = reactions.Length.Choose(text);
+            reactions.WillReply(length);
+            return ReplyLength.Note(length);
+        };
+        agent.Told += () => reactions.Finished(isOk: true);
+        agent.Finished += () => reactions.Finished(session.Phase.Kind != PhaseKind.Error);
+        server.List = () => ToolCatalog.List(reactions.Tools);
         // The tools belong to the thread of the bar, and each call to the request that is under way when it comes in.
         server.Call = (name, arguments, key, id) => app.Dispatcher.InvokeAsync(() => server.IsCurrent(key) ? tools.Call(name, arguments, agent.Pass, id) : throw new StoppedException()).Task.Unwrap();
         server.Start();
@@ -282,7 +296,7 @@ internal sealed class Host : IDisposable
     {
         if (window is null)
         {
-            window = new(settings, new() { Models = models!, TryShortcut = TryShortcut, NewPhoneCode = NewPhoneCode, MayStartWithWindows = data is null, Routines = routines, Keys = keys, KeyChanged = () => agent?.StartAfresh() });
+            window = new(settings, new() { Models = models!, TryShortcut = TryShortcut, NewPhoneCode = NewPhoneCode, MayStartWithWindows = data is null, Routines = routines, Keys = keys, KeyChanged = () => agent?.StartAfresh(), Reactions = reactions, AskClaude = question => ClaudeRun.Ask(question, isSmall: false, Path.Combine(data ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jarvis"), "ask"), settings.Now, keys, CancellationToken.None) });
             window.Closed += (_, _) => window = null;
             window.Show();
         }
@@ -299,9 +313,14 @@ internal sealed class Host : IDisposable
 
     private void Ask(string text)
     {
-        if (Words.IsStop(text)) { Stop(); return; }   // also when something waits for an answer
+        bool isStop = Words.IsStop(text);
+        // What answers a question isn't a judgement.
+        var told = session.IsUsersTurn && !isStop ? null : reactions!.Hear(text, phone?.IsPhonesTurn == true ? "phone" : null, session.Reply, isStop, session.IsWorking);
+        if (isStop) { Stop(); return; }   // also when something waits for an answer
         replies?.Stop();
         if (session.TakeAnswer(text)) return;
+        if (told is not null) { session.Reply = told; replies?.Answered(told); return; }   // "perfect" needs no Claude
+        reactions!.Asked(text);
         pointer?.Clear();
         takeover.Forget();
         if (agent!.IsBusy) agent.Stop();

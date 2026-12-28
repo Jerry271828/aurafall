@@ -200,6 +200,36 @@ public sealed class BarTests
         Assert.Equal(0, pointer.Count);
     });
 
+    [Fact] public void TeachLooksAndWorks() => Desk.Run(async () =>
+    {
+        var folder = Directory.CreateTempSubdirectory("jarvis-teach-").FullName;
+        var store = new SettingsStore(folder);
+        store.Change(s => s with { LearnsFromReactions = true, TriesLengths = true, Taught = Situation.All.Take(12).Aggregate(Taught.Nothing, (t, x) => t.Answered(x, x.Choices[1])) with { Guide = "Short and plain.", Fit = new(1, 2, 2) } });
+        var log = new ReactionLog(store, new KeysInMemory(), folder);
+        log.Hear("open the browser", null, "", false, false);
+        log.Finished(true);
+        log.Hear("No, I meant Chrome", null, "Edge is open.", false, false);
+        log.Learn(new() { ["kind"] = "correction", ["lesson"] = "“The browser” means Chrome", ["only_feedback"] = true });
+        var window = new TeachWindow(store, log, _ => throw new ToolException("Not now."));
+        window.Show();
+        window.Activate();
+        await Task.Delay(500);
+        Desk.Draw(window, "teach");
+        ((System.Windows.Controls.ScrollViewer)window.Content).ScrollToEnd();
+        await Task.Delay(300);
+        Desk.Draw(window, "teach-end");
+        // The keyboard is enough: go on, then 1 to 3.
+        var go = Desk.Find<System.Windows.Controls.Button>(window).First(b => (b.Content as string) == "Go on");
+        go.RaiseEvent(new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        await Task.Delay(300);
+        Desk.Draw(window, "teach-practice");
+        await Desk.Until(() => window.IsActive, "the window has the keyboard");
+        Desk.Tap(0x32);
+        await Desk.Until(() => store.Now.Taught.Lessons.All.Count == 13, "2 picks the second answer");
+        Assert.Equal(Situation.With(13)!.Choices[1], store.Now.Taught.Lessons.All[^1].Wanted);
+        window.Close();
+    });
+
     [Fact] public void ShowsBackgroundJobs() => Desk.Run(async () =>
     {
         var folder = Directory.CreateTempSubdirectory("jarvis-jobs-").FullName;

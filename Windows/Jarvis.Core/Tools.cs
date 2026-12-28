@@ -64,6 +64,8 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
             }
             else isBusy = false;   // it goes on in here
         }
+        Using(name, a);
+        if (name == ReactionLog.Tool && Reactions is not null) return Reactions.Learn(a);
         if (isBusy) return ToolResult.Error("Another call is still running. Make one call at a time.");
         isBusy = true;
         try
@@ -217,6 +219,10 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
         var result = await Steps(a, pass, isApproved: true, approvedFor: asked);
         return result with { Text = "The user said yes. " + result.Text };
     }
+
+    /// What the user says about results, if the app keeps it.
+    public ReactionLog? Reactions { get; set; }
+    private void Using(string name, JsonObject a) => Reactions?.Using(name, a);
 
     /// Claude Code jobs in the background, if the app has them.
     public AgentJobs? Jobs { get; set; }

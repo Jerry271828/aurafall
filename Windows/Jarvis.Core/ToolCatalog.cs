@@ -46,6 +46,8 @@ public static class ToolCatalog
     public static readonly IReadOnlySet<string> Names = actions.Select(a => a.Name).ToHashSet();
     private static readonly Dictionary<string, string> main = actions.Where(a => a.Properties.Length > 0).ToDictionary(a => a.Name, a => (a.Properties.FirstOrDefault(p => p.IsNeeded) ?? a.Properties[0]).Name);
 
+    /// `more`: those that are only there while something is switched on.
+    public static JsonArray List(JsonArray more) => [.. List().Concat(more).Select(t => t!.DeepClone())];
     public static JsonArray List()
     {
         var all = string.Join('\n', actions.Select(a =>

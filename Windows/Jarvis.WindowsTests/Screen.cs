@@ -61,6 +61,16 @@ internal static class Desk
     public static Task Until(Func<bool> isTrue, string what, int seconds = 15) => Until(() => isTrue() ? "" : null, what, seconds);
 
     /// How one of Jarvis's own windows looks. It isn't in pictures of the screen.
+    public static IEnumerable<T> Find<T>(DependencyObject under) where T : DependencyObject
+    {
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(under); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(under, i);
+            if (child is T found) yield return found;
+            foreach (var inner in Find<T>(child)) yield return inner;
+        }
+    }
+
     public static void Draw(Window window, string name)
     {
         window.UpdateLayout();
