@@ -69,7 +69,9 @@ public sealed class McpServer : IDisposable
     {
         using var patience = CancellationTokenSource.CreateLinkedTokenSource(closing.Token);
         patience.CancelAfter(TimeSpan.FromSeconds(30));   // for the request to arrive, not for the tool
-        var request = await HttpRequest.Read(stream, MaxHead, MaxBody, patience.Token);
+        HttpRequest? request;
+        try { request = await HttpRequest.Read(stream, MaxHead, MaxBody, patience.Token); }
+        catch (TooLongException) { request = null; }
         var (status, body) = request is null ? ("400 Bad Request", null) : await Answer(request);
         var bytes = body is null ? [] : Encoding.UTF8.GetBytes(body.ToJsonString());
         var head = $"HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {bytes.Length}\r\n{(body is null ? "" : "Content-Type: application/json\r\n")}\r\n";
@@ -122,6 +124,9 @@ public sealed class McpServer : IDisposable
     }
 }
 
+/// A request whose body is longer than allowed.
+internal sealed class TooLongException() : IOException("The request is too long.");
+
 internal sealed record HttpRequest(string Method, string Path, IReadOnlyDictionary<string, string> Headers, byte[] Body)
 {
     /// Null if it isn't a request we can read, or too long.
@@ -150,7 +155,8 @@ internal sealed record HttpRequest(string Method, string Path, IReadOnlyDictiona
         }
         if (headers.ContainsKey("transfer-encoding")) return null;
         int length = 0;
-        if (headers.TryGetValue("content-length", out var text) && (!int.TryParse(text, out length) || length < 0 || length > maxBody)) return null;
+        if (headers.TryGetValue("content-length", out var text) && (!int.TryParse(text, out length) || length < 0)) return null;
+        if (length > maxBody) throw new TooLongException();
         var body = new byte[length];
         int already = Math.Min(length, have - end - 4);
         buffer.AsSpan(end + 4, already).CopyTo(body);

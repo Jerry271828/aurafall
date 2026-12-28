@@ -27,6 +27,9 @@ public sealed record Settings
     public bool SpeaksReplies { get; init; }
     /// Its name; empty: Windows' default voice.
     public string Voice { get; init; } = "";
+    /// Phones may connect, on 127.0.0.1 only. Off until the user switches it on.
+    public bool PhoneLink { get; init; }
+    public PhoneList Phones { get; init; } = PhoneList.None;
 
     public const string DefaultShortcut = "ctrl+space";
     public const int MemoryLimit = 4000, InstructionsLimit = 4000;
@@ -42,6 +45,14 @@ public sealed record Settings
         while (lines.Count > 1 && lines.Sum(l => l.Length + 1) > MemoryLimit) lines.RemoveAt(0);
         return this with { Memory = string.Join('\n', lines) };
     }
+}
+
+/// The paired phones, compared by what is in the list, so that settings read back from the file equal those written.
+public sealed record PhoneList(IReadOnlyList<PairedPhone> All)
+{
+    public static readonly PhoneList None = new([]);
+    public bool Equals(PhoneList? other) => other is not null && All.SequenceEqual(other.All);
+    public override int GetHashCode() => All.Count;
 }
 
 public sealed class SettingsStore
