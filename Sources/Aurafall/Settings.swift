@@ -46,6 +46,7 @@ final class AppSettings: ObservableObject {
     @AppStorage("voiceAutoSend", store: .app) var voiceAutoSend = true
     @AppStorage("listeningSounds", store: .app) var listeningSounds = true        // when it begins and stops listening
     @AppStorage("wakeByName", store: .app) var wakeByName = false                 // the microphone stays on, so only if asked for
+    @AppStorage("greetsBack", store: .app) var greetsBack = true                  // says hi when it hears its name, and bye
     @AppStorage("wakeName", store: .app) var wakeName = WakeName.standard
     @AppStorage("onlyMyVoice", store: .app) var onlyMyVoice = false               // ignore requests from other voices
     @AppStorage("alsoGuests", store: .app) var alsoGuests = false                 // except from people whose voices the owner added

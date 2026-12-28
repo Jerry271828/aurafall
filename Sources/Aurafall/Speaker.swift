@@ -10,6 +10,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
     private var playback: Task<Void, Never>?
     private var script: Script?
+    static var volume: Float = 1   // tests are silent
     private var onSaid: ((ObjectIdentifier) -> Void)?
     var isSpeaking: Bool { playback != nil }
 
@@ -29,6 +30,27 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         AppSettings.shared.speakReplies && !Away.isUserGone() && !(Session.shared.micOn && !Session.shared.input.isEmpty)   // never talk over the user
     }
 
+    var answersToItsName: Bool { AppSettings.shared.greetsBack && AppSettings.shared.speakReplies && !Away.isUserGone() }
+
+    /// Answers to its name, so that whoever said it knows it is listening.
+    func greet() {
+        guard maySpeak, !isSpeaking else { return }
+        let hi = Script(Voice.greeting)
+        hi.isBrief = true   // the microphone has to be free again at once
+        read(hi, in: .en)
+    }
+
+    /// Answers "bye". The microphone hears nothing meanwhile, so it doesn't answer itself.
+    func sayGoodbye() {
+        guard answersToItsName, !isSpeaking else { return }
+        let bye = Script(Voice.farewell)
+        bye.isBrief = true
+        read(bye, in: .en)
+        farewell = bye
+    }
+    private var farewell: Script?
+    var isSayingGoodbye: Bool { isSpeaking && farewell != nil && script === farewell }
+
     /// Starts on a reply that is still being written. Add the rest to what this returns, then `finish` it. Nil if nobody is to hear it now.
     func begin(_ text: String) -> Script? {
         if PhoneLink.shared.origin != nil { return PhoneLink.shared.begin(text.plainText) }
@@ -41,7 +63,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         return script
     }
 
-    func isReading(_ script: Script) -> Bool { self.script === script }
+    func isReading(_ script: Script) -> Bool { self.script === script || next?.script === script }
+    private var next: (script: Script, language: Language)?, waiting: Task<Void, Never>?   // until "bye" has been said
 
     func finish(_ script: Script, with rest: String, whole: String) {
         script.add(rest.plainText)
@@ -50,13 +73,25 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     private func read(_ script: Script, in language: Language) {
+        if isSayingGoodbye {   // "open Notes, bye Jarvis": what came of it is told after the "bye", not over it
+            next?.script.end()
+            next = (script, language)
+            guard waiting == nil else { return }
+            waiting = Task {
+                while isSayingGoodbye { try? await Task.sleep(for: .milliseconds(20)); if Task.isCancelled { return } }
+                let after = next
+                (next, waiting) = (nil, nil)
+                if let after { read(after.script, in: after.language) }
+            }
+            return
+        }
         stop()
         self.script = script
         guard language == .en, let voice = NaturalVoice.id(chosen: AppSettings.shared.voiceID), NaturalVoice.shared.state == .ready else { return readWithMacVoice(script, in: language) }
         Voice.shared.setMuted(true, saying: script.text)
         playback = Task {
             do {
-                try await NaturalVoice.shared.play(script, voice: voice)
+                try await NaturalVoice.shared.play(script, voice: voice, volume: Self.volume)
                 try await Task.sleep(for: Self.echoTail)
                 await Voice.shared.heardOut()
             } catch {
@@ -81,6 +116,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
                 guard !Task.isCancelled else { return }
                 let utterance = AVSpeechUtterance(string: text)
                 utterance.voice = voice
+                utterance.volume = Self.volume
                 left.append(utterance)
                 synthesizer.speak(utterance)   // right after the one before
                 count += 1
@@ -97,6 +133,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func stop() {
+        waiting?.cancel()
+        next?.script.end()
+        (next, waiting) = (nil, nil)
         guard isSpeaking else { return }
         playback?.cancel()
         playback = nil

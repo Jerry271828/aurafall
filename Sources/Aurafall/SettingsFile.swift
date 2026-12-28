@@ -61,6 +61,7 @@ enum SettingsFile {
         flag("sendVoiceWhenIPause", "Send voice requests when I pause", \.voiceAutoSend),
         flag("listeningSounds", "Listening sounds", \.listeningSounds),
         choice("name", "Name it listens for", \.wakeName, show: { $0.isEmpty ? WakeName.standard : $0 }) { $0.count <= 40 && $0 == cleaned($0) && !$0.contains(where: \.isNewline) },
+        flag("sayHiBack", "Say hi and bye back", \.greetsBack),
         flag("readRepliesAloud", "Read replies aloud", \.speakReplies, .voice),
         choice("voice", "Voice", \.voiceID, .voice, show: voiceName) { id in id.isEmpty || NaturalVoice.voices.contains { $0.id == id } || Speaker.voices().contains { $0.identifier == id } },
         flag("understandChinese", "Understand Chinese", \.understandChinese, .chinese),

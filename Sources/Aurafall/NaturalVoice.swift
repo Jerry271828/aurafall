@@ -87,7 +87,8 @@ final class NaturalVoice: ObservableObject {
         while let text = await script.part(texts) {
             try Task.checkCancellation()
             texts += 1
-            for try await part in synthesize(text, voice: voice) {
+            for try await sound in synthesize(text, voice: voice) {
+                let part = script.isBrief ? Array(Self.withoutLead(sound.reversed()).reversed()) : sound
                 guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(part.count)), !part.isEmpty else { continue }
                 parts += 1
                 guard parts > skipping else { continue }

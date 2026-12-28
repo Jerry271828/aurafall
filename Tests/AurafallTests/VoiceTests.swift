@@ -549,3 +549,26 @@ func e2eShortCommandsActAtOnce() async throws {
     tap.ingest(try sound(0.025))
     #expect(calls.all.count == 1)
 }
+
+extension SharedAgentTests {
+    /// "Hi!" and "Bye!" take the place of the sound, for that one change of the microphone.
+    @MainActor @Test func noSoundWhereItSaysSomething() {
+        let session = Session.shared, settings = AppSettings.shared, before = (session.playChime, settings.listeningSounds)
+        var heard: [Bool] = []
+        session.playChime = { heard.append($0) }
+        defer { (session.playChime, settings.listeningSounds) = before }
+        settings.listeningSounds = true
+        session.micOn = true
+        session.micOn = false
+        #expect(heard == [true, false])
+        session.isWordEnough = true
+        session.micOn = true
+        #expect(heard == [true, false])
+        session.micOn = false
+        #expect(heard == [true, false, false])
+        settings.listeningSounds = false
+        session.micOn = true
+        session.micOn = false
+        #expect(heard.count == 3)
+    }
+}

@@ -37,9 +37,16 @@ final class Session: ObservableObject {
     @Published var hoveredOverlayItem: UUID?        // the text box showing its × button
     var isPointerOnBar = false
 
+    /// It says something itself about the next change of the microphone, so there is no sound for that one.
+    var isWordEnough = false
+    var playChime: (_ isListening: Bool) -> Void = { isListening in   // tests listen in
+        guard BarController.isInApp else { return }   // nobody wants to hear the tests
+        Task { await Chime.shared.play(isListening: isListening) }
+    }
     private func chime() {
-        guard AppSettings.shared.listeningSounds, BarController.isInApp else { return }   // nobody wants to hear the tests
-        Task { [micOn] in await Chime.shared.play(isListening: micOn) }
+        defer { isWordEnough = false }
+        guard !isWordEnough, AppSettings.shared.listeningSounds else { return }
+        playChime(micOn)
     }
 
     private var askContinuation: CheckedContinuation<String, Never>?
@@ -91,15 +98,15 @@ final class Session: ObservableObject {
 
     /// `phone` asked for it, so that is where the answer goes; nil is the user at the Mac.
     /// `note`: what Claude should know besides. `byOwner`: it was their voice for sure, which is what unlocking takes.
-    func submit(_ text: String, from phone: UUID? = nil, note: String? = nil, byOwner: Bool = false) {
+    func submit(_ text: String, from phone: UUID? = nil, note: String? = nil, byOwner: Bool = false, isSpokenHere: Bool = false) {
         LiveGuide.shared.cancel()
         if confirmNeedsYes, PhoneLink.shared.settlesConfirm(text) { return }   // said at the Mac, about what a phone asked for
         (phoneAsked, headStartJoined) = (phone != nil || isPhoneWork, .distantPast)
         PhoneLink.shared.origin = phone
         ReactionLog.shared.heard(text, from: phone)
         if obeyStop(text) { return }
-        if Voice.isGoodbye(text) { return leave() }
-        defer { if Voice.endsInGoodbye(text) { leave() } }   // "open Notes, bye Jarvis"
+        if Voice.isGoodbye(text) { return leave(aloud: isSpokenHere) }
+        defer { if Voice.endsInGoodbye(text) { leave(aloud: isSpokenHere) } }   // "open Notes, bye Jarvis"
         if learnTaste(text) { return }
         if let told = ReactionLog.shared.takeAnswer() { return settle(text, told) }
         Speaker.shared.stop()
@@ -348,7 +355,11 @@ final class Session: ObservableObject {
     private func isTasteComment(_ text: String) -> Bool { isFree && reply?.isEmpty == false && transcript.contains { $0.hasPrefix("You: ") } && Teaching.isCorrection(text) }
 
     /// "Bye" puts the bar away and ends the listening. Work under way carries on, but nothing that still needed the user's word.
-    func leave() {
+    /// `aloud`: it was said at the Mac, so it says bye back.
+    func leave(aloud: Bool = false) {
+        let saysBye = aloud && Speaker.shared.answersToItsName && !Voice.isScreenLocked()
+        isWordEnough = saysBye && micOn
+        defer { if saysBye { Speaker.shared.sayGoodbye() } }   // last, as leaving silences it
         switch phase {
         case .asking, .confirming: return stop()
         default: break
