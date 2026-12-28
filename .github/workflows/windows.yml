@@ -21,3 +21,26 @@ jobs:
         with:
           name: probe-${{ matrix.os }}
           path: probe-*.png
+  claude-code:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - name: Installed with npm
+        shell: pwsh
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          $root = npm root -g
+          Get-ChildItem (Split-Path $root) -Filter claude* | Format-Table FullName, Length
+          Get-ChildItem $root/@anthropic-ai -Recurse -Depth 3 -Include *.exe, *.js, *.cjs, package.json | Format-Table FullName, Length
+      - name: Installed with Anthropic's installer
+        shell: pwsh
+        run: |
+          irm https://claude.ai/install.ps1 | iex
+          Get-ChildItem $env:USERPROFILE/.local/bin | Format-Table FullName, Length
+      - name: Signed out
+        shell: pwsh
+        run: |
+          $c = "$env:USERPROFILE/.local/bin/claude.exe"
+          & $c auth status; "exit $LASTEXITCODE"
+          '{"type":"user","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}' | & $c -p --input-format stream-json --output-format stream-json --verbose --tools '""' --no-session-persistence --setting-sources project
+          "exit $LASTEXITCODE"; exit 0
