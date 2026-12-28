@@ -100,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if VoiceCheck.shared.isOn { Task { await VoiceCheck.shared.load() } }
         Voice.shared.updateStandby()
         ReactionLog.shared.applySetting()
+        ChineseSpeech.shared.applySetting()
         if AppSettings.shared.phoneLink { PhoneLink.shared.applySetting() }
     }
 

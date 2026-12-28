@@ -245,7 +245,7 @@ final class SettingsImport: ObservableObject {
         let settings = AppSettings.shared
         if effects.contains(.shortcut) { Hotkey.shared.register(settings.shortcut) }
         if effects.contains(.voice) { Speaker.shared.warmUp() }
-        if effects.contains(.chinese), settings.phoneLink || !settings.understandChinese { ChineseSpeech.shared.applySetting() }
+        if effects.contains(.chinese) { ChineseSpeech.shared.applySetting() }
         if effects.contains(.bar) { BarController.shared.moveToAnchor() }
         if effects.contains(.claude) { Agent.shared.restartWhenIdle() }
     }

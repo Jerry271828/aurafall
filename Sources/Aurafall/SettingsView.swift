@@ -68,6 +68,7 @@ struct GeneralSettings: View {
                 Hint("“Hi \(settings.wakeName.isEmpty ? WakeName.standard : settings.wakeName)” opens the bar, “bye” closes it.",
                      more: "The microphone stays on, so macOS shows its orange dot. Until it hears the name, nothing leaves this Mac or is kept. To be heard from further away, turn up Input volume in System Settings › Sound › Input.")
             }
+            ChineseSettings()
             SpeechSettings()
             LiveGuideSettings()
             Section {
