@@ -80,7 +80,7 @@ extension SharedAgentTests {
             let plain = try SettingsFile.export(withNotes: false), text = String(decoding: plain, as: UTF8.self)
             let all = try json(plain), values = try #require(all["settings"] as? [String: Any]), withNotes = String(decoding: try SettingsFile.export(withNotes: true), as: UTF8.self)
             #expect(Set(all.keys) == ["kind", "version", "saved", "settings", "teach"])
-            #expect(Set(values.keys) == ["shortcut", "model", "actionSpeed", "mouseSpeed", "sendVoiceWhenIPause", "listeningSounds", "name", "readRepliesAloud", "voice", "understandChinese", "replyBackground", "replyText", "barPosition"])
+            #expect(Set(values.keys) == ["shortcut", "model", "actionSpeed", "mouseSpeed", "sendVoiceWhenIPause", "listeningSounds", "name", "sayHiBack", "readRepliesAloud", "voice", "mandarinVoice", "speechSpeed", "understandChinese", "replyBackground", "replyText", "barPosition"])
             for word in ["secret", "Google Docs", "Sam", "budget", "Too long"] { #expect(!text.contains(word), "\(word)") }
             #expect(!withNotes.contains("secret") && withNotes.contains("Google Docs"))
         }

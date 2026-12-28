@@ -351,7 +351,8 @@ private let noon = Date(timeIntervalSince1970: 1_798_372_800)   // Sunday 2026-1
     let other = try await stage.add { ($0.trigger, $0.every, $0.place, $0.giveUp) = (.now, nil, nil, stage.now + 900) }
     await stage.step(after: 900)
     #expect(stage.task(other)?.state == .expired && stage.task(other)?.result?.contains("wasn't ready in time") == true)
-    // It survives a restart.
+    // It survives a restart. A task without a shortcut has no word of it in what is saved.
+    #expect(!String(decoding: try JSONEncoder().encode(stage.scheduler.tasks), as: UTF8.self).contains("shortcut"))
     #expect(stage.make().tasks.map(\.trigger) == [.now, .now])
 }
 
@@ -456,16 +457,19 @@ extension SharedAgentTests {
 
     /// What the user confirmed when scheduling isn't asked again; what they never agreed to is, and doesn't go ahead by itself.
     @MainActor @Test func aConfirmedTaskAsksOnlyAboutSomethingElse() async throws {
-        let session = Session.shared, scheduler = TaskScheduler.shared, hands = scheduler.hands, perform = scheduler.perform
+        let session = Session.shared, scheduler = TaskScheduler.shared, hands = scheduler.hands, perform = scheduler.perform, isTalkedTo = session.isTalkedTo
         AppSettings.shared.speakReplies = false
-        defer { (scheduler.hands, scheduler.perform, session.phase, AppSettings.shared.speakReplies) = (hands, perform, .idle, true); scheduler.tasks.forEach { scheduler.remove($0.id) } }
+        defer { (scheduler.hands, scheduler.perform, session.phase, AppSettings.shared.speakReplies, session.isTalkedTo) = (hands, perform, .idle, true, isTalkedTo); scheduler.tasks.forEach { scheduler.remove($0.id) } }
         (scheduler.hands.isLocked, scheduler.hands.isFree, scheduler.hands.isUserBusy, scheduler.hands.holdAwake) = ({ false }, { true }, { false }, { _ in })
         var seen: [String] = []
         scheduler.hands.covers = { agreed, step in seen.append(agreed); return step == "delete the old installers" }
-        var covered: ToolResult?, wasAsked = true, needsYes = false, limit = 0.0, nested: ToolResult?, question: ToolResult?
+        var covered: ToolResult?, leftOut: ToolResult?, wasAsked = true, needsYes = false, limit = 0.0, nested: ToolResult?, question: ToolResult?
         scheduler.perform = { _ in
             covered = await Tools.call("confirm_action", ["description": "delete the old installers"])
+            session.isTalkedTo = { false }   // nobody has woken it: then it doesn't ask at all
+            leftOut = await Tools.call("confirm_action", ["description": "delete the photos"])
             wasAsked = session.confirmID != nil
+            session.isTalkedTo = { true }
             let answer = Task { await Tools.call("confirm_action", ["description": "delete the photos"]) }
             _ = await AppControl.waitUntil(3) { session.confirmID != nil }
             (needsYes, limit) = (session.confirmNeedsYes, session.confirmLimit)
@@ -479,6 +483,7 @@ extension SharedAgentTests {
         try await Task.sleep(for: .milliseconds(250))
         await scheduler.step()
         #expect(await AppControl.waitUntil(5) { scheduler.tasks.last?.state == .done })
+        #expect(leftOut?.text.hasPrefix("not approved") == true && leftOut?.text.contains("say in your reply what you left out") == true)
         #expect(covered?.text == "approved" && !wasAsked && seen.first == "delete the old installers in Downloads")
         #expect(needsYes && limit == TaskScheduler.confirmSeconds && nested?.isError == true && question?.isError == true)
         // Outside a task nothing has changed: a request at the Mac isn't looked up anywhere.

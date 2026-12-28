@@ -46,12 +46,16 @@ final class AppSettings: ObservableObject {
     @AppStorage("voiceAutoSend", store: .app) var voiceAutoSend = true
     @AppStorage("listeningSounds", store: .app) var listeningSounds = true        // when it begins and stops listening
     @AppStorage("wakeByName", store: .app) var wakeByName = false                 // the microphone stays on, so only if asked for
+    @AppStorage("greetsBack", store: .app) var greetsBack = true                  // says hi when it hears its name, and bye
     @AppStorage("wakeName", store: .app) var wakeName = WakeName.standard
     @AppStorage("onlyMyVoice", store: .app) var onlyMyVoice = false               // ignore requests from other voices
     @AppStorage("alsoGuests", store: .app) var alsoGuests = false                 // except from people whose voices the owner added
     @AppStorage("speakReplies", store: .app) var speakReplies = true
     @AppStorage("voiceID", store: .app) var voiceID = ""                          // empty = best installed voice
+    @AppStorage("mandarinVoiceID", store: .app) var mandarinVoiceID = ""          // empty = Tingting, or the best installed one
+    @AppStorage("speechSpeed", store: .app) var speechSpeed = 1.0                 // see `Tempo`
     @AppStorage("phoneLink", store: .app) var phoneLink = false                   // lets paired phones control this Mac
+    @AppStorage("directLink", store: .app) var directLink = false                 // phones reach this Mac without Tailscale
     @AppStorage("understandChinese", store: .app) var understandChinese = false   // speech from phones set to Chinese
     @AppStorage("watchChats", store: .app) var watchChats = false                 // tell when any AI chat on this Mac has finished, see `ChatScan`
     @AppStorage("watchedChatApps", store: .app) private var watchedChatAppsRaw = ""

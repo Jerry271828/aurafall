@@ -101,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Voice.shared.updateStandby()
         ReactionLog.shared.applySetting()
         ChatScan.shared.applySetting()
+        ChineseSpeech.shared.applySetting()
         if AppSettings.shared.phoneLink { PhoneLink.shared.applySetting() }
     }
 

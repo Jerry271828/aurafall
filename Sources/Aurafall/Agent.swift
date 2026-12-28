@@ -76,6 +76,7 @@ final class Agent {
     - When sending a request in the ChatGPT, Claude or DeepSeek Harness desktop app, prepare the message and obtain any required approval. Then call watch_chat_response with that app just before you send it. If sending needs another try, call it again just before that; the new try is tracked and announced as usual, so don't mention the first one. Chats on websites can't be tracked, so don't promise an alert for those. Don't report that the other app has finished while it is generating.
     - "When X happens, do Y", "at eleven tonight, do Y" and anything else for later goes to schedule_task. Never sit and wait for it. If it says something is missing, ask exactly that with ask_user, \
     then call it again with what the user answered. A yes to your suggestion means the suggested values; "yes, but 3 hours" changes only that.
+    - Making, changing, moving, showing or deleting a numbered shortcut ("make shortcut 27: …") goes to task_shortcuts, in the same way.
     - Use ask_sentient only when the user asks for Sentient (Sentient OS, sometimes heard as "sentinel").
     - The bar already shows what each action does. Use set_status (2–4 words), inside do_steps, only for a long wait or a long task.
     - Reply in plain text only: no markdown, bullets, headings, bold or code. Your final text message is \
@@ -277,6 +278,33 @@ final class Agent {
 
     /// Changes whenever a turn is thrown away, so work still under way for it can tell.
     private(set) var turn = 0
+
+    // MARK: Speaking while Claude is still writing
+
+    /// The reply being read aloud before it is whole, or `isLater` if it had better wait until then.
+    private var aloud: (script: Script?, isLater: Bool)?
+    private var reader = SentenceReader()
+
+    /// Reads each sentence as soon as it is whole. Only if Claude has done nothing yet for this request: what it writes in between is no reply.
+    private func readAlong() {
+        guard told == nil, given == nil, callsInTurn == 0, toolsInReply == 0, aloud?.isLater != true else { return }
+        var further = reader
+        guard let sentence = further.next(in: streamingText) else { return }
+        let script = SentenceReader.isAnnouncement(sentence) ? nil : aloud?.script ?? Speaker.shared.begin(sentence)
+        if script != nil, aloud != nil { script?.add(sentence.plainText) }
+        if script != nil { reader = further }   // or it still belongs to the rest
+        aloud = (script ?? aloud?.script, script == nil)
+    }
+
+    /// What was said so far was no reply, or its end will never come.
+    private func stopAloud() {
+        if let script = aloud?.script {
+            script.end()
+            if Speaker.shared.isReading(script) { Speaker.shared.stop() }
+        }
+        aloud = nil
+        reader = SentenceReader()
+    }
 
     // MARK: Early start
 
@@ -634,6 +662,7 @@ final class Agent {
         early?.calls.forEach { $0.go.resume(returning: false) }
         early = nil
         (told, given, isFinished) = (nil, nil, false)
+        stopAloud()
         turn += 1
         contextTokens = 0
         countedCost = 0
@@ -811,7 +840,9 @@ final class Agent {
         case "stream_event":
             guard let ev = e["event"] as? [String: Any] else { return }
             followSteps(ev)
+            if toolsInReply > 0 { stopAloud() }   // Claude does something after all, so that was no reply
             if ev["type"] as? String == "message_start" {
+                stopAloud()
                 streamingText = ""
                 isReplying = true
                 timesOffline = 0
@@ -820,6 +851,7 @@ final class Agent {
             if let delta = ev["delta"] as? [String: Any], delta["type"] as? String == "text_delta", let t = delta["text"] as? String {
                 streamingText += t
                 if told == nil { session.reply = streamingText }
+                readAlong()
             }
         case "assistant" where e["error"] == nil:   // an error isn't Claude's reply; it comes with the result too
             if let u = (e["message"] as? [String: Any])?["usage"] as? [String: Any] {
@@ -865,7 +897,13 @@ final class Agent {
                 session.phase = .idle
             }
             if let r = session.reply, !r.isEmpty { Self.record("Aurafall: \(r)") }
-            Speaker.shared.say(session.reply)
+            if e["is_error"] as? Bool != true, let script = aloud?.script, let reply = session.reply {
+                Speaker.shared.finish(script, with: reader.rest(of: streamingText), whole: reply)
+                aloud = nil
+            } else {
+                stopAloud()
+                Speaker.shared.say(session.reply)
+            }
             recycleIfLarge()
         case "system" where e["subtype"] as? String == "api_retry":
             if told == nil, turnActive { session.phase = Self.reconnecting }

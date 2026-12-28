@@ -59,6 +59,12 @@ final class ChineseSpeech: ObservableObject {
         }
     }
 
+    /// Whether what is said at the Mac may be Mandarin.
+    var isListening: Bool { AppSettings.shared.understandChinese && state == .ready }
+    func pretend(ready: Bool) { state = ready ? .ready : .off }   // for tests
+    /// Tests put their own in its place.
+    static var hear: ([Float]) async throws -> Heard = { try await recognize($0) }
+
     /// Why a recording can't be understood now, as a sentence for the phone; nil if it can.
     func problem() async -> String? {
         await AppControl.waitUntil(5) { self.state != .checking }
@@ -120,14 +126,14 @@ final class ChineseSpeech: ObservableObject {
     }
 }
 
-/// The part of Settings › Phone about Chinese.
+/// The part of Settings › General and › Phone about Chinese.
 struct ChineseSettings: View {
     @EnvironmentObject var settings: AppSettings
 
     var body: some View {
         Section {
             ChineseSetting(title: "Understand Chinese", isOn: $settings.understandChinese, speech: .shared)
-        } footer: { Hint("Recognizes Mandarin when you press Talk on your phone.", more: "macOS downloads Apple's Mandarin speech model the first time.") }
+        } footer: { Hint("Recognizes Mandarin at your Mac and from your phone.", more: "It works out by itself whether you speak Mandarin or English. macOS downloads Apple's Mandarin speech model the first time.") }
     }
 }
 

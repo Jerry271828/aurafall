@@ -32,6 +32,14 @@ struct WakeName {
         return rest.first.map { ",.!?".contains($0) } ?? true ? trimmed(rest) : nil
     }
 
+    /// In a Mandarin sentence, where no space follows the name: "Hey Javis帮我打开备忘录", "嘿贾维斯，打开备忘录". One short word may come before it, whatever "hey" was heard as.
+    func rest(ofChinese text: String) -> String? {
+        guard LanguageGuess.isChinese(text), let match = text.firstMatch(of: #/^\s*(?:[A-Za-z]{1,5}[\s,，.。!！]+|\p{Han}[\s,，.。!！]*)?([A-Za-z'’]{3,}|[贾加佳家嘉賈][维威維]斯)[\s,，.。!！?？]*/#) else { return nil }
+        let name = match.1.lowercased()
+        guard LanguageGuess.isChinese(name) ? letters == Self.standard.lowercased() : matches(name) else { return nil }
+        return String(text[match.range.upperBound...])
+    }
+
     /// The name may be heard as several words ("jar vis"); the closest match counts.
     private func nameEnd(in words: [(text: String, range: Range<String.Index>)], from start: Int) -> Int? {
         guard start < words.count else { return nil }
