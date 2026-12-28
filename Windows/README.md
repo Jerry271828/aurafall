@@ -21,7 +21,7 @@ If <kbd>Ctrl</kbd> <kbd>Space</kbd> switches your input method, choose another s
 - Reads the text it typed back, and puts it right if something is missing. If typing doesn't work, it pastes the text once and gives you your clipboard back.
 - **Hold a key to talk** (English), if you switch it on in the settings: hold the right Ctrl key, talk, let go. Your voice is understood on the PC by [Moonshine Base](https://huggingface.co/UsefulSensors/moonshine) (MIT) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0); the model, about 290 MB, is downloaded only after you say yes.
 - **Reads answers aloud** with a voice of Windows, if you switch it on. Esc, Stop or talking makes it quiet at once.
-- **Phones** (basic): pairing with a code, typed requests, state, yes and no, and stop, as in [the phone protocol](../docs/ecosystem.md). Off at first, and only on 127.0.0.1: a phone reaches it only through a connection you set up yourself.
+- **Phones** (basic): pairing with a code, typed requests, state, yes and no, and stop, as in [the phone protocol](../docs/ecosystem.md). Off at first, and only on 127.0.0.1: a phone reaches it only through a connection you set up yourself that keeps that address, such as `adb reverse tcp:47615 tcp:47615` over USB. Tailscale isn't supported yet.
 
 ## You stay in control
 

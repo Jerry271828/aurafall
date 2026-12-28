@@ -78,7 +78,7 @@ internal sealed class SettingsWindow : Window
     {
         var part = new StackPanel();
         part.Children.Add(Head("Phone"));
-        part.Children.Add(Note($"Lets the Jarvis app on your phone send typed requests, see what Jarvis is doing, answer its questions and stop it. Only on this PC's own address (127.0.0.1, port {PhoneServer.Port}): a phone reaches it only through a connection you set up yourself, such as Tailscale Serve. A paired phone can do everything Jarvis can, so only pair your own."));
+        part.Children.Add(Note($"Lets the Jarvis app on your phone send typed requests, see what Jarvis is doing, answer its questions and stop it. Only on this PC's own address (127.0.0.1, port {PhoneServer.Port}): a phone reaches it only through a connection you set up yourself that keeps that address, such as adb reverse over USB. Tailscale isn't supported yet. A paired phone can do everything Jarvis can, so only pair your own."));
         var on = new CheckBox { Content = "Let my phones connect", IsChecked = store.Now.PhoneLink, Margin = new(0, 4, 0, 0) };
         var show = new Button { Content = "Show a code", Margin = new(0, 8, 8, 0), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = store.Now.PhoneLink };
         var code = new TextBox { IsReadOnly = true, FontSize = 20, FontFamily = new FontFamily("Consolas"), Visibility = Visibility.Collapsed, Margin = new(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 200 };
