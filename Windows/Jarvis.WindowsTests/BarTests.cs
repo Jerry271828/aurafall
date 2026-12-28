@@ -32,6 +32,7 @@ public sealed class BarTests
 
     [Fact] public void TheCursorIsInTheFieldAtOnce() => Desk.Run(async () =>
     {
+        await Desk.CloseMenus();
         var bar = new BarWindow(new Session());
         for (int i = 0; i < 2; i++)
         {

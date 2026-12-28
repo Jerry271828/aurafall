@@ -104,7 +104,14 @@ internal static class Desk
         // GitHub's Windows 11 keeps offering to install Linux, in a window that comes to the front by itself. Only there: elsewhere it may be somebody's work.
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true") foreach (var p in Process.GetProcessesByName("wsl")) try { p.Kill(); } catch (Exception) { }
         for (int i = 0; i < 5 && Jarvis.App.OpenWindows.Front()?.App is "SearchHost" or "StartMenuExperienceHost"; i++) { Tap(0x1B); await Task.Delay(500); }
+        if (Jarvis.App.OpenWindows.Front()?.App is not ("SearchHost" or "StartMenuExperienceHost")) return;
+        // On a session nobody has used yet it can have the keyboard unseen. The first click of a user ends that: here on an empty part of the taskbar.
+        mouse_event(0x8001, 65535 * 7 / 10, 65535 * 97 / 100, 0, 0);
+        mouse_event(2, 0, 0, 0, 0);
+        mouse_event(4, 0, 0, 0, 0);
+        await Task.Delay(700);
     }
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, int x, int y, uint data, nuint extra);
     public static void Tap(params byte[] together) => Keys([.. together.Select(k => (k, true)), .. together.Reverse().Select(k => (k, false))]);
     [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, nint extra);
 }

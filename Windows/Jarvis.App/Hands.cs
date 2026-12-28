@@ -138,7 +138,7 @@ internal static class Hands
     {
         await FreeKeys(pass);
         nint window = Native.GetForegroundWindow();
-        void StillThere() { if (Native.GetForegroundWindow() != window) throw new ToolException("Another window came to the front while typing, so the rest wasn't typed. Look at the screenshot."); }
+        void StillThere() { if (Native.GetForegroundWindow() != window) throw new ToolException($"Another window came to the front while typing ({OpenWindows.Front()?.App ?? "none"}), so the rest wasn't typed. Look at the screenshot."); }
         nint layout = Native.GetKeyboardLayout(Native.GetWindowThreadProcessId(window, out _));
         // An input method for Chinese, Japanese or Korean would take letters as the beginning of a word.
         bool hasKeys = (layout & 0x3FF) is not (0x04 or 0x11 or 0x12) && (Native.GetKeyState(0x14) & 1) == 0;

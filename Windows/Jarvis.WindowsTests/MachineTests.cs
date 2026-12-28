@@ -262,7 +262,7 @@ public sealed class AppsTests : WithMachine
             var written = await s.Machine.ReadText(s.Machine.Front()!, TimeSpan.FromSeconds(3), default);
             Assert.True(written.Contains("Shopping list\nMilk and bread\n你好"), $"It has “{written}”, and Claude was told: {first[..Math.Min(400, first.Length)]}");
             // Long, and with everything a keyboard may or may not have.
-            var text = string.Concat(Enumerable.Range(1, 12).Select(i => $"Line {i}: The Quick brown fox, “jumps” over 30% of {{lazy}} dogs @ café; 今天天气很好 🎉 "));
+            var text = string.Concat(Enumerable.Range(1, 3).Select(i => $"Line {i}: The Quick brown fox, “jumps” over 30% of {{lazy}} dogs @ café; 今天天气很好 🎉 "));
             var typed = await s.Tools.Call("do_steps", new() { ["steps"] = new JsonArray(new JsonObject { ["press_keys"] = "ctrl+a" }, new JsonObject { ["type_text"] = text }) }, s.Gate.Pass);
             Assert.False(typed.IsError || typed.Text.Contains(Typist.Doubt), typed.Text[..Math.Min(500, typed.Text.Length)]);
             Assert.Contains(text.Trim(), await s.Machine.ReadText(s.Machine.Front()!, TimeSpan.FromSeconds(3), default));

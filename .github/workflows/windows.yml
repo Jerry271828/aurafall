@@ -30,6 +30,7 @@ jobs:
         shell: pwsh
         run: |
           Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
+          Get-CimInstance Win32_Process -Filter "Name='wsl.exe'" | ForEach-Object { $p = $_; Get-CimInstance Win32_Process -Filter "ProcessId=$($p.ParentProcessId)" | Select-Object Name, CommandLine } | Format-List
           Get-Process WWAHost, CloudExperienceHost*, UserOOBEBroker, FirstLogonAnim, SystemSettings, wsl -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction Continue
           # It comes back, so it is watched for as long as the machine runs.
           Start-Process pwsh -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', 'while ($true) { Get-Process wsl -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 500 }'
