@@ -18,6 +18,11 @@ public sealed record Settings
     public string ClaudePath { get; init; } = "";
     public bool StartsWithWindows { get; init; }
     public bool HasSeenWelcome { get; init; }
+    /// Off until the user switches it on, which also fetches the speech model after their yes.
+    public bool HoldToTalk { get; init; }
+    /// The key to hold: "rctrl" or a function key.
+    public string TalkKey { get; init; } = DefaultTalkKey;
+    public const string DefaultTalkKey = "rctrl";
 
     public const string DefaultShortcut = "ctrl+space";
     public const int MemoryLimit = 4000, InstructionsLimit = 4000;

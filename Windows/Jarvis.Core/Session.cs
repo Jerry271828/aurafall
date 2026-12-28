@@ -26,13 +26,19 @@ public sealed class Session(TimeProvider? clock = null)
     public Phase Phase { get => phase; set { if (phase != value) { phase = value; Changed?.Invoke(); } } }
     public string Reply { get => reply; set { if (reply != value) { reply = value; Changed?.Invoke(); } } }
     public Confirmation? Confirmation => confirming?.Question;
+    private bool isListening;
+    private string heard = "";
+    /// The microphone is on, while the user holds the key to talk.
+    public bool IsListening { get => isListening; set { if (isListening != value) { isListening = value; Changed?.Invoke(); } } }
+    /// What was understood the last time the user talked, so they can see it.
+    public string Heard { get => heard; set { if (heard != value) { heard = value; Changed?.Invoke(); } } }
     /// What the user typed instead of a yes to the last question, if it was more than a no.
     public string? Objection { get; private set; }
     public bool IsWorking => phase.Kind is PhaseKind.Thinking or PhaseKind.Acting or PhaseKind.Asking or PhaseKind.Confirming;
     /// The user has a question to read or answer, so what they do with the mouse is not taking over.
     public bool IsUsersTurn => phase.Kind is PhaseKind.Asking or PhaseKind.Confirming;
 
-    public string Label => phase.Kind switch
+    public string Label => isListening ? "Listening" : phase.Kind switch
     {
         PhaseKind.Idle => "Ready",
         PhaseKind.Thinking => "Thinking",
