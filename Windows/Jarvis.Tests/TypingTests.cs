@@ -31,13 +31,13 @@ public sealed class TypingTests : WithTypist
 
     [Fact] public async Task GapsMeanAFreshStartButOnlyInAnEmptyBox()
     {
-        pc.Taking = _ => "Hlo Sam";
+        pc.Taking = _ => "Helo Sam";
         Assert.Equal(Typist.Outcome.Arrived, await Type("Hello Sam"));
         Assert.Equal(["type Hello Sam", "press Ctrl+A", "paste Hello Sam"], pc.Done);
         Assert.Equal("Hello Sam", pc.Box.Value);
         pc.Box = pc.Box with { Value = "Dear all, " };
         Assert.Equal(Typist.Outcome.Doubtful, await Type("Hello Sam"));
-        Assert.Equal("Dear all, Hlo Sam", pc.Box.Value);
+        Assert.Equal("Dear all, Helo Sam", pc.Box.Value);
     }
 
     [Theory] [InlineData("+49 30 1234567 is garbled into this", "Call us")] [InlineData("Hi", "Welcome! You wrote: Hi")]
@@ -58,6 +58,21 @@ public sealed class TypingTests : WithTypist
         pc.Box = pc.Box with { Value = "" };
         pc.CanPaste = false;   // the user has a picture in the clipboard
         Assert.Equal(Typist.Outcome.Doubtful, await Type(text));
+    }
+
+    [Theory]
+    [InlineData("Old words here", "Shopping li", true)]           // all of it was selected
+    [InlineData("Shop for shoes", "Shop for Shopping li", false)]  // only the end was
+    [InlineData("I like tea", "Shopping li tea", false)]           // only the beginning was
+    [InlineData("Old words here", "Old words here Shopping li", false)]
+    public async Task OnlyWhatWasTypedOverCompletelyIsReplaced(string old, string after, bool isReplaced)
+    {
+        pc.Box = pc.Box with { Value = old };
+        bool isFirst = true;
+        pc.Typed = _ => { var now = isFirst ? after : null; isFirst = false; return now; };
+        await Type("Shopping list");
+        Assert.Equal(isReplaced, pc.Done.Contains("paste Shopping list"));
+        if (isReplaced) Assert.Equal("Shopping list", pc.Box.Value);
     }
 
     [Fact] public async Task AMessageThatWasSentIsntWrittenAgain()

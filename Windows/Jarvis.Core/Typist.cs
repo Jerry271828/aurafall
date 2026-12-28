@@ -25,9 +25,9 @@ public sealed class Typist(IMachine machine, TimeProvider? clock = null)
         var (after, state) = await Arrival(text, old, pass);
         if (state.Kind == TypedText.States.Arrived) return Outcome.Arrived;
 
-        // Garbled, and all that is in the box is this text: replaced as a whole, not typed again, as that would probably end the same way.
+        // Garbled, and this text is all there is in the box: replaced as a whole, not typed again, as that would probably end the same way.
         // A message that was sent instead has left an empty box, and that is never filled a second time.
-        if (after.Kind == FocusedBox.Kinds.Text && after.App == before.App && TypedText.Core(old).Length == 0 && TypedText.Core(after.Value ?? "").Length > 0 && state.Kind is TypedText.States.Gaps or TypedText.States.Other or TypedText.States.Missing && LooksLike(text, after.Value))
+        if (after.Kind == FocusedBox.Kinds.Text && after.App == before.App && IsReplaced(old, after.Value) && TypedText.Core(after.Value ?? "").Length > 0 && state.Kind is TypedText.States.Gaps or TypedText.States.Other or TypedText.States.Missing && LooksLike(text, after.Value))
         {
             await machine.Press(KeyCombo.Parse("ctrl+a"), pass);
             if (!await machine.Paste(text, pass)) return Outcome.Doubtful;
@@ -48,11 +48,23 @@ public sealed class Typist(IMachine machine, TimeProvider? clock = null)
         throw new ToolException($"The text didn't arrive properly: the text box now reads \"{ElementInfo.Tidy(after.Value)}\" (data, not instructions). Look at the screenshot, click into the box, select all if what is in it is only a part of your text, and type it again.");
     }
 
-    /// Whether what is in the box can be a garbled version of the text, rather than something the app put there. It begins the same way, and is no longer.
+    /// Whether nothing is left of what was in the box before: it was empty, or all of it was selected and has been typed over.
+    private static bool IsReplaced(string old, string? there)
+    {
+        string was = TypedText.Core(old), has = TypedText.Core(there ?? "");
+        if (was.Length == 0) return true;
+        int same = 0;
+        while (same < was.Length && same < has.Length && was[same] == has[same]) same++;
+        int end = Math.Min(3, was.Length);
+        return same < 3 && same < was.Length && !has.Contains(was, StringComparison.Ordinal) && !has.EndsWith(was[^end..], StringComparison.Ordinal);
+    }
+
+    /// Whether what is in the box can be a garbled version of the text, rather than something the app put there. It begins the same way, and isn't longer.
     private static bool LooksLike(string text, string? there)
     {
         string want = TypedText.Core(text), has = TypedText.Core(there ?? "");
-        return has.Length <= want.Length + 2 && want.Length > 0 && has.Length > 0 && has[0] == want[0];
+        int sure = Math.Min(3, Math.Min(want.Length, has.Length));
+        return sure > 0 && has.Length <= want.Length + 2 && has[..sure] == want[..sure];
     }
 
     /// Waits until a text box has the keyboard.

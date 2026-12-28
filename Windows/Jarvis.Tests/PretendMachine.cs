@@ -17,6 +17,8 @@ public sealed class PretendMachine : IMachine
     public byte[]? Jpeg;
     /// What the text box makes of what is typed.
     public Func<string, string> Taking = t => t;
+    /// All that is in the box afterwards, if it isn't simply added.
+    public Func<string, string?>? Typed;
     public Func<Task>? BeforeAct;
 
     private async Task Do(string what, CancellationToken pass)
@@ -48,7 +50,7 @@ public sealed class PretendMachine : IMachine
     public async Task Type(string text, bool softBreaks, CancellationToken pass)
     {
         await Do($"type {text.Replace("\n", softBreaks ? "⇧⏎" : "⏎")}", pass);
-        if (Box.Kind == FocusedBox.Kinds.Text) Box = Box with { Value = Box.Value + Taking(text) };
+        if (Box.Kind == FocusedBox.Kinds.Text) Box = Box with { Value = Typed?.Invoke(text) ?? Box.Value + Taking(text) };
     }
     public bool CanPaste = true;
     public async Task<bool> Paste(string text, CancellationToken pass)
