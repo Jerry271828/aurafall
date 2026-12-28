@@ -57,6 +57,12 @@ final class AppSettings: ObservableObject {
     @AppStorage("phoneLink", store: .app) var phoneLink = false                   // lets paired phones control this Mac
     @AppStorage("directLink", store: .app) var directLink = false                 // phones reach this Mac without Tailscale
     @AppStorage("understandChinese", store: .app) var understandChinese = false   // speech from phones set to Chinese
+    @AppStorage("watchChats", store: .app) var watchChats = false                 // tell when any AI chat on this Mac has finished, see `ChatScan`
+    @AppStorage("watchedChatApps", store: .app) private var watchedChatAppsRaw = ""
+    var watchedChatApps: Set<ChatApp> {
+        get { Set(watchedChatAppsRaw.split(separator: ",").compactMap { ChatApp(rawValue: String($0)) }) }
+        set { watchedChatAppsRaw = ChatApp.allCases.filter(newValue.contains).map(\.rawValue).joined(separator: ",") }
+    }
     @AppStorage("onboarded", store: .app) var onboarded = false
     @AppStorage("claudePath", store: .app) var claudePath = ""
     @AppStorage("reportGuide", store: .app) var reportGuide = ""                  // how the user wants to be told things, learned by `Teaching`

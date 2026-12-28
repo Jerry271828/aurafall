@@ -2,7 +2,7 @@
 
 Everything it can do, how to set up your phone, and what to know about safety. For the short version, see the [README](../README.md).
 
-**Contents:** [Permissions](#permissions) · [What it can do](#what-it-can-do) · [Use it](#use-it) · [Other AIs](#other-ais) · [From your phone](#from-your-phone) · [Scheduled tasks](#scheduled-tasks) · [Safety and privacy](#safety-and-privacy) · [Optional extras](#optional-extras) · [Development](#development)
+**Contents:** [Permissions](#permissions) · [What it can do](#what-it-can-do) · [Use it](#use-it) · [Other AIs](#other-ais) · [From your phone](#from-your-phone) · [Scheduled tasks](#scheduled-tasks) · [Chat alerts](#chat-alerts) · [Safety and privacy](#safety-and-privacy) · [Optional extras](#optional-extras) · [Development](#development)
 
 ## Permissions
 
@@ -39,6 +39,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 | Keep the Mac awake | Say "keep my Mac awake for two hours", or pick a time in **Settings › Stay awake** and click **Start**. The time that is left counts down in the bar. The screen stays on, so it doesn't lock by itself either |
 | Leave it running while you're out | Say "turn on away mode", then close the lid. That is **Stay awake** with both of its switches on: **Keep running when I close the lid** and **Black screen when I leave**. A test for your own MacBook is in the same place. To have Aurafall back after a restart, switch on **Start Aurafall at login** in General |
 | Hear shorter or fuller answers | Say "too long" or "next time just say done" after a reply, or pick what you'd like to hear in 30 examples in **Settings › Teach** |
+| Hear when any AI chat is done | Switch on **Settings › General › Chat alerts** and the apps you want. [More](#chat-alerts) |
 | Have something done later | Say "when my GPT usage has reset, send Continue in my ChatGPT chat" or "at eleven tonight, run the tests", or use **Settings › Tasks**. [More](#scheduled-tasks) |
 | Move to another Mac, or keep a backup | **Settings › Backup** saves your settings and Teach answers in a file, and reads one back. You see every change first and can undo it |
 | Stop everything | Say or type "stop", or press <kbd>Esc</kbd> <kbd>Esc</kbd> |
@@ -154,6 +155,24 @@ Say it, from your phone too, or fill it in under **Settings › Tasks**. If some
 - **Your Mac stays awake** until the task is over, unless you turn that off, and until the battery is as low as chosen under Stay awake or the Mac gets too hot. It has to be unlocked, with Aurafall open. With the lid closed, turn on Stay awake too.
 - **If it didn't happen in time,** the task expires and Aurafall tells you, also if it couldn't look.
 - **Shortcuts** keep a task under a number from 10 to 99: "Make shortcut 27: when my GPT usage has reset, send Continue in my ChatGPT chat. Check every 5 minutes, give up after 2 hours." It can also start right away or at a time of day. Saving it starts nothing. Later, say or type just "27" (or "shortcut 27", "二十七"), on the Mac or your phone: Aurafall reads it back and starts it after one yes. Change, move or delete one by voice or in **Settings › Tasks**; a task already waiting keeps the version you confirmed.
+
+## Chat alerts
+
+Aurafall tells you when an answer it asked for is there. With **Settings › General › Chat alerts** it does so for every AI chat on your Mac, also those you started yourself. All of it is off at first, and each app has its own switch.
+
+| App | What it follows |
+|---|---|
+| Claude | Every chat in the list, and Claude Code in the app. The list has to be showing |
+| ChatGPT | The chat that is open, and longer work, also in the background |
+| DeepSeek Harness | Every chat in the list |
+| Orca | Every chat and agent |
+| Terminal | Claude Code and Codex |
+
+- **Every 10 seconds** it notes which chats are at work and whether the noted ones are done. A chat that begins and ends in between is missed, and so is one that was done before you switched this on.
+- **You hear nothing** about a chat you are looking at. If you have left the Mac, your phone is told instead.
+- **If it can't tell how a chat ended,** it says that it couldn't confirm it. Stopped or failed isn't called finished where the app shows the difference. A chat that waits for your OK isn't over, so you hear nothing yet.
+- **It only reads titles and states,** keeps them in memory and sends them nowhere but to your phone. Websites aren't read.
+- **An update of one of these apps can break this,** because they have no official way to ask.
 
 ## Safety and privacy
 

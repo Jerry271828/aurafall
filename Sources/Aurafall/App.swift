@@ -17,7 +17,7 @@ struct AurafallApp: App {
             }
         }
         AwayWatchdog.runIfAsked()
-        MainActor.assumeIsolated { ChatWatch.checkIfAsked(); ConditionCheck.checkIfAsked() }
+        MainActor.assumeIsolated { ChatWatch.checkIfAsked(); ChatScanCheck.checkIfAsked(); ConditionCheck.checkIfAsked() }
         // Build-time hook: scripts/bundle.sh renders the Dock/Finder icon from the logo view.
         if let i = CommandLine.arguments.firstIndex(of: "--export-icon"), i + 1 < CommandLine.arguments.count {
             let url = URL(fileURLWithPath: CommandLine.arguments[i + 1])
@@ -100,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if VoiceCheck.shared.isOn { Task { await VoiceCheck.shared.load() } }
         Voice.shared.updateStandby()
         ReactionLog.shared.applySetting()
+        ChatScan.shared.applySetting()
         ChineseSpeech.shared.applySetting()
         if AppSettings.shared.phoneLink { PhoneLink.shared.applySetting() }
     }
