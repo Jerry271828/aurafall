@@ -10,6 +10,17 @@ using TextBox = System.Windows.Controls.TextBox;
 
 namespace Jarvis.App;
 
+/// What the settings can do beyond changing the file.
+internal sealed class SettingsHooks
+{
+    public required ModelStore Models { get; init; }
+    /// Returns why a shortcut can't be used, or null.
+    public Func<string, string?> TryShortcut { get; init; } = _ => null;
+    public Func<string?> NewPhoneCode { get; init; } = () => null;
+    public bool MayStartWithWindows { get; init; } = true;
+    public Routines? Routines { get; init; }
+}
+
 /// Every change counts at once.
 internal sealed class SettingsWindow : Window
 {
@@ -18,10 +29,9 @@ internal sealed class SettingsWindow : Window
     private readonly TextBlock claude = Note(""), problem = Note("");
     private readonly Button install = new() { Content = "How to install it", Margin = new(0, 8, 8, 0) }, again = new() { Content = "Check again", Margin = new(0, 8, 8, 0) };
 
-    /// `tryShortcut` returns why a shortcut can't be used, or null. `restore`: the shortcut works again once the keys have been chosen.
-    public SettingsWindow(SettingsStore store, ModelStore models, Func<string, string?> tryShortcut, Func<string?> newPhoneCode, bool mayStartWithWindows)
+    public SettingsWindow(SettingsStore store, SettingsHooks hooks)
     {
-        (this.store, this.tryShortcut) = (store, tryShortcut);
+        (this.store, tryShortcut) = (store, hooks.TryShortcut);
         (Title, Width, Height, MinWidth, MinHeight) = ("Jarvis settings", 560, 720, 420, 360);
         (WindowStartupLocation, Icon, ThemeMode) = (WindowStartupLocation.CenterScreen, Look.Icon, ThemeMode.System);
         var now = store.Now;
@@ -42,11 +52,11 @@ internal sealed class SettingsWindow : Window
         Add(Head("How it works"));
         Add(Choice("Thinking", [("Quick: best for most things", Thinking.Quick), ("Smartest: slower and uses more of your Claude plan", Thinking.Smartest)], now.Thinking, v => Change(s => s with { Thinking = v })));
         Add(Choice("Place of the bar", [("Left", BarPlace.Left), ("Middle", BarPlace.Center), ("Right", BarPlace.Right)], now.BarPlace, v => Change(s => s with { BarPlace = v })));
-        var start = new CheckBox { Content = "Start Jarvis with Windows", IsChecked = now.StartsWithWindows, Margin = new(0, 14, 0, 0), IsEnabled = mayStartWithWindows };
+        var start = new CheckBox { Content = "Start Jarvis with Windows", IsChecked = now.StartsWithWindows, Margin = new(0, 14, 0, 0), IsEnabled = hooks.MayStartWithWindows };
         start.Click += (_, _) => Change(s => s with { StartsWithWindows = start.IsChecked == true });
         Add(start);
 
-        Add(Talking(models));
+        Add(Talking(hooks.Models));
 
         Add(Head("Reading aloud"), Note("Jarvis reads the beginning of each answer with a voice of Windows. It stays on this PC. Press Esc, Stop, or start talking, and it is quiet at once."));
         var speaks = new CheckBox { Content = "Read answers aloud", IsChecked = now.SpeaksReplies, Margin = new(0, 4, 0, 0) };
@@ -56,10 +66,20 @@ internal sealed class SettingsWindow : Window
         try { voices = WindowsVoice.Names(); } catch (Exception e) when (e is InvalidOperationException or PlatformNotSupportedException) { voices = []; }
         Add(Choice("Voice", [("Windows' default", ""), .. voices.Select(v => (v, v))], voices.Contains(now.Voice) ? now.Voice : "", v => Change(s => s with { Voice = v })));
 
-        Add(Phones(newPhoneCode));
+        Add(Phones(hooks.NewPhoneCode));
 
         Add(Head("What it should know"), Note("Your wishes, in your own words. Jarvis follows them with every request."), Words("Your wishes", now.Instructions, Settings.InstructionsLimit, v => Change(s => s with { Instructions = v })));
         Add(Note("What it has remembered. Change or delete anything here.", 14), Words("What it has remembered", now.Memory, Settings.MemoryLimit, v => Change(s => s with { Memory = v })));
+        if (hooks.Routines is { } routines)
+        {
+            var count = Note("");
+            var forget = new Button { Content = "Forget them", HorizontalAlignment = HorizontalAlignment.Left };
+            void Count() { count.Text = routines.Count == 0 ? "Requests it has done before with fixed steps, such as opening certain apps, are repeated without asking Claude. There are none yet." : $"It can repeat {routines.Count} request{(routines.Count == 1 ? "" : "s")} at once, without asking Claude."; forget.IsEnabled = routines.Count > 0; }
+            forget.Click += (_, _) => { routines.ForgetAll(); Count(); };
+            Activated += (_, _) => Count();
+            Count();
+            Add(count, forget);
+        }
 
         Add(Head("Good to know"), Note(
             "• Press Esc twice, move the mouse or type, and Jarvis stops at once.\n" +
@@ -134,6 +154,9 @@ internal sealed class SettingsWindow : Window
         part.Children.Add(Note($"Hold the key, say what you want, and let go. Your voice is understood on this PC by {model.Title} ({model.Licence}) and never leaves it; only the words go to Claude, as when you type. The first time it needs a download of {model.SizeText} from Hugging Face."));
         part.Children.Add(on);
         part.Children.Add(Choice("Key to hold", TalkKeys.Choices.Select(c => (c.Text, c.Name)).ToArray(), store.Now.TalkKey, v => Change(s => s with { TalkKey = v })));
+        var sounds = new CheckBox { Content = "A soft sound when it starts and stops listening", IsChecked = store.Now.ListeningSounds, Margin = new(0, 8, 0, 0) };
+        sounds.Click += (_, _) => Change(s => s with { ListeningSounds = sounds.IsChecked == true });
+        part.Children.Add(sounds);
         part.Children.Add(status);
         part.Children.Add(remove);
         Show();

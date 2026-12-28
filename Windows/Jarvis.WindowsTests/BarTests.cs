@@ -52,7 +52,7 @@ public sealed class BarTests
         var folder = Directory.CreateTempSubdirectory("jarvis-settings-").FullName;
         var bar = new BarWindow(new Session());
         SettingsWindow? settings = null;
-        bar.WantsSettings += () => { settings = new SettingsWindow(new SettingsStore(folder), new ModelStore(folder), _ => null, () => null, true); settings.Show(); settings.Activate(); };
+        bar.WantsSettings += () => { settings = new SettingsWindow(new SettingsStore(folder), new() { Models = new(folder) }); settings.Show(); settings.Activate(); };
         bar.Toggle();
         await Desk.Until(() => Native.ProcessOf(Native.GetForegroundWindow()) == Environment.ProcessId && bar.IsKeyboardFocusWithin, "the bar has the keyboard");
         Desk.Tap(0x11, 0xBC);   // Ctrl and the comma key
@@ -86,6 +86,32 @@ public sealed class BarTests
         Desk.Keys((0x78, true), (0x41, true), (0x41, false), (0x78, false));   // F9 with A: not talking
         await Desk.Until(() => { lock (seen) return seen.Count == 3; }, "down, other, up");
         Assert.Equal([Watch.TalkKeyEvent.Down, Watch.TalkKeyEvent.Other, Watch.TalkKeyEvent.Up], seen);
+    });
+
+    /// Tab gives the yes that is waiting, but not to somebody who is typing, and otherwise it belongs to the app in front.
+    [Fact] public void TabGivesTheYesThatWaits() => Desk.Run(async () =>
+    {
+        await Desk.CloseMenus();
+        // Windows asks the newer watch first, so this one only sees what the other lets through to apps.
+        using var apps = new Watch(new Takeover(new Gate())) { TalkKey = 0x09 };
+        int passed = 0, yes = 0;
+        apps.Talk += e => { if (e == Watch.TalkKeyEvent.Down) Interlocked.Increment(ref passed); };
+        using var watch = new Watch(new Takeover(new Gate()));
+        watch.Tab += () => Interlocked.Increment(ref yes);
+        Desk.Tap(0x09);
+        await Desk.Until(() => passed == 1, "without a question, apps get Tab");
+        Assert.Equal(0, yes);
+
+        watch.TabIsYes = true;
+        Desk.Tap(0x41);
+        Desk.Tap(0x09);   // right after a letter: somebody is typing
+        await Desk.Until(() => passed == 2, "whoever types keeps Tab");
+        Assert.Equal(0, yes);
+        await Task.Delay(1700);
+        Desk.Tap(0x09);
+        await Desk.Until(() => yes == 1, "Tab is a yes");
+        await Task.Delay(300);
+        Assert.Equal(2, passed);
     });
 
     /// Plays as speakers do, in real time, and counts what it played. These machines may have no speakers.
@@ -173,7 +199,7 @@ public sealed class BarTests
         var folder = Directory.CreateTempSubdirectory("jarvis-settings-").FullName;
         var store = new SettingsStore(folder);
         store.Change(s => s with { ClaudePath = Desk.Fake, Instructions = "Call me Sam.", Memory = "- Uses Edge" });
-        var window = new SettingsWindow(store, new ModelStore(folder), _ => null, () => null, true);
+        var window = new SettingsWindow(store, new() { Models = new(folder) });
         window.Show();
         await Task.Delay(2500);
         Desk.Draw(window, "settings");

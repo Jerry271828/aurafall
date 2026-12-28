@@ -15,7 +15,7 @@ public sealed class McpServerTests : IDisposable
 
     public McpServerTests()
     {
-        server.Call = (name, _, _) => { calls++; return name == "bad" ? throw new ToolException("No such luck.") : name == "worse" ? throw new InvalidOperationException("private words") : Task.FromResult(new ToolResult("ok", [255])); };
+        server.Call = (name, _, _, _) => { calls++; return name == "bad" ? throw new ToolException("No such luck.") : name == "worse" ? throw new InvalidOperationException("private words") : Task.FromResult(new ToolResult("ok", [255])); };
         server.Start();
     }
     public void Dispose() { http.Dispose(); server.Dispose(); }

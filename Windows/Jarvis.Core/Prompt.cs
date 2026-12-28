@@ -16,6 +16,9 @@ public static class Prompt
           look something up: browser_navigate, wait {until: "a word you expect", seconds: 10}, browser_read
           fill in a form: click the first field, type_text, press_keys tab, type_text
           two windows side by side: window_action {action: "tile_left", app: …}, window_action {action: "tile_right", app: …}
+        - When a do_steps call should finish the request, even with a single action, give it say: your final reply, written as if it all worked. The user gets it the moment the steps have worked, and the request ends there; if a step fails or nothing changes on the screen, you get to look after all. If a command in it can fail, wait for its success text, not for the prompt. Leave say out only if these steps still have to find out what to reply, such as test results.
+        - Along with say, set again to true when the same request tomorrow would need exactly these steps, whatever is on the screen by then (opening and arranging apps, files and pages, starting a server or running a fixed command). Jarvis then repeats them at once when asked. Leave it out if you wrote or chose anything from what you saw.
+        - Write steps first in the call, before say. They begin while you are still writing, so never write a step you may take back.
         - Prefer shortcuts, open_app, open_url and ui_press with an element's number over hunting with the mouse. If a number is refused because something moved or changed, call ui_tree again.
         - Never guess a wait: give until, and don't check again what its output already showed.
         - After anything that changes the screen a lot, such as a new page or dialog, look before you go on.

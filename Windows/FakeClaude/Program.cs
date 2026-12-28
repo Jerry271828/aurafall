@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 
 // Stands in for Claude Code in tests: takes the same arguments, writes the same kind of lines and calls Jarvis's tools for real.
 // What the user "asks" is a script, one command per line:
+//   stream <ms> <json> (a do_steps written over so long, then called) · cut <ms> <json> (the same, but it breaks off before the call)
 //   say <text> · call <tool> <json> · wait <ms> · crash <text> · die <ms> · signed-out · limit · offline · hang · recall (repeats all it was sent) · prompt (repeats its instructions)
 
 Console.OutputEncoding = new UTF8Encoding(false);
@@ -68,6 +69,32 @@ while (Console.In.ReadLine() is { } line)
                 var result = await Rpc("tools/call", new JsonObject { ["name"] = tool, ["arguments"] = JsonNode.Parse(json) });
                 last = result?["content"]?[0]?["text"]?.ToString() ?? result?.ToJsonString() ?? "nothing";
                 if ((result?["content"] as JsonArray)?.Count > 1) last += " +picture";
+                break;
+            case "stream" or "cut":
+                var gapAt = rest.IndexOf(' ');
+                var (time, written) = (int.Parse(rest[..gapAt]), rest[(gapAt + 1)..]);
+                var call = "toolu_" + Guid.NewGuid().ToString("N");
+                Write(new() { ["type"] = "stream_event", ["event"] = new JsonObject { ["type"] = "message_start" } });
+                Write(new() { ["type"] = "stream_event", ["event"] = new JsonObject { ["type"] = "content_block_start", ["content_block"] = new JsonObject { ["type"] = "tool_use", ["id"] = call, ["name"] = "mcp__jarvis__do_steps" } } });
+                var pieces = written.Chunk(9).ToList();
+                foreach (var piece in pieces)
+                {
+                    Write(new() { ["type"] = "stream_event", ["event"] = new JsonObject { ["type"] = "content_block_delta", ["delta"] = new JsonObject { ["type"] = "input_json_delta", ["partial_json"] = new string(piece) } } });
+                    await Task.Delay(time / pieces.Count);
+                }
+                if (word == "cut") break;
+                Write(new() { ["type"] = "stream_event", ["event"] = new JsonObject { ["type"] = "content_block_stop" } });
+                var done = await Rpc("tools/call", new JsonObject { ["name"] = "do_steps", ["arguments"] = JsonNode.Parse(written), ["_meta"] = new JsonObject { ["claudecode/toolUseId"] = call } });
+                last = done?["content"]?[0]?["text"]?.ToString() ?? "nothing";
+                // As Claude Code does after a tool that Jarvis's settings name.
+                var hook = JsonNode.Parse(File.ReadAllText(After("--settings")!))!["hooks"]!["PostToolUse"]![0]!["hooks"]![0]!;
+                using (var asked = new HttpRequestMessage(HttpMethod.Post, (string)hook["url"]!) { Content = new StringContent("{}", Encoding.UTF8, "application/json") })
+                {
+                    asked.Headers.TryAddWithoutValidation("Authorization", (string)hook["headers"]!["Authorization"]!);
+                    using var plain = new HttpClient();
+                    var goesOn = JsonNode.Parse(await (await plain.SendAsync(asked)).Content.ReadAsStringAsync());
+                    if ((bool?)goesOn?["continue"] == false) { isOver = true; Write(new() { ["type"] = "result", ["subtype"] = "success", ["is_error"] = false, ["result"] = "" }); }
+                }
                 break;
             case "crash": Console.Error.WriteLine(rest); return 3;
             case "die":   // ends by itself after so many milliseconds, whatever it is doing then

@@ -25,7 +25,7 @@ public sealed class AgentTests : IDisposable
             Settings = new(folder);
             Settings.Change(s => s with { ClaudePath = Fake });
             Server.List = () => [new JsonObject { ["name"] = "touch", ["inputSchema"] = new JsonObject { ["type"] = "object" } }];
-            Server.Call = (name, args, _) => { lock (Calls) Calls.Add(name + " " + args.ToJsonString()); return Task.FromResult(new ToolResult("touched")); };
+            Server.Call = (name, args, _, _) => { lock (Calls) Calls.Add(name + " " + args.ToJsonString()); return Task.FromResult(new ToolResult("touched")); };
             Server.Start();
             Agent = new(Session, Settings, Server, Gate, Path.Combine(folder, "work")) { Prompt = () => "Be Jarvis." };
             Agent.Finished += () => over++;
@@ -123,7 +123,7 @@ public sealed class AgentTests : IDisposable
     [Fact] public void AClaudeThatDiesWhileAskingLeavesNothingWaiting() => Run(async s =>
     {
         var thread = SynchronizationContext.Current!;
-        s.Server.Call = (name, args, _) =>
+        s.Server.Call = (name, args, _, _) =>
         {
             var done = new TaskCompletionSource<ToolResult>();
             thread.Post(async _ =>   // as the app does it: what goes wrong goes back with the call
@@ -138,7 +138,7 @@ public sealed class AgentTests : IDisposable
         Assert.Equal(PhaseKind.Error, s.Session.Phase.Kind);
         Assert.Null(s.Session.Confirmation);
         Assert.True(s.Agent.Pass.IsCancellationRequested);   // nothing more can be done for it
-        s.Server.Call = (_, _, _) => Task.FromResult(new ToolResult("touched"));
+        s.Server.Call = (_, _, _, _) => Task.FromResult(new ToolResult("touched"));
         var again = await s.Ask("say fine again");
         Assert.True(again == "fine again", again);
         Assert.Equal(PhaseKind.Idle, s.Session.Phase.Kind);

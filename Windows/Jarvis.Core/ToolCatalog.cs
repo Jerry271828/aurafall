@@ -53,7 +53,9 @@ public static class ToolCatalog
         return
         [
             Describe("do_steps", "Act on the PC: runs one or more actions in order and returns ONE screenshot at the end. The first one that fails stops the rest. Put everything you already know you will do into one call. Actions (? = optional; x and y are pixels of the latest screenshot; app is a program's name from list_windows, default the window in front):\n" + all,
-                new() { ["steps"] = steps.DeepClone(), ["look"] = Property_("boolean", "false = no screenshot at the end, if you don't need to see the result") }, "steps"),
+                new() { ["steps"] = steps.DeepClone(), ["look"] = Property_("boolean", "false = no screenshot at the end, if you don't need to see the result"),
+                    ["say"] = Property_("string", "your final reply, if these steps finish the request; the user gets it the moment they have worked"),
+                    ["again"] = Property_("boolean", "with say: true if the same request tomorrow needs exactly these steps, whatever is on the screen by then") }, "steps"),
             Describe("screenshot", "Take a picture of the user's screen.", []),
             Describe("ask_user", "Ask the user something only they know, and wait for the answer.", new() { ["question"] = Property_("string", "") }, "question"),
             Describe("confirm_action", "REQUIRED before anything that sends (messages, mail, posts, forms), buys, pays, deletes, or closes unsaved work. Shows the user what you are about to do and waits for their yes; without one the answer is no. The steps run at once after a yes, and never otherwise.",

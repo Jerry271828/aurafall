@@ -21,10 +21,26 @@ public sealed class McpServer : IDisposable
     public int Port { get; private set; }
     public string Address => $"http://127.0.0.1:{Port}/mcp";
 
+    private const string TurnEnd = "/turn-end";
+    /// Whether the request is over with the reply given along with the steps. Asked by Claude Code after a do_steps, which saves it from writing another reply.
+    public Func<bool> IsFinished { get; set; } = () => false;
+    /// Settings that have Claude Code ask here.
+    public JsonObject TurnEndSettings(string key) => new()
+    {
+        ["hooks"] = new JsonObject
+        {
+            ["PostToolUse"] = new JsonArray(new JsonObject
+            {
+                ["matcher"] = $"mcp__{Name}__(do_steps|start_agents|point_out)",
+                ["hooks"] = new JsonArray(new JsonObject { ["type"] = "http", ["url"] = $"http://127.0.0.1:{Port}{TurnEnd}", ["headers"] = new JsonObject { ["Authorization"] = "Bearer " + key } }),
+            }),
+        },
+    };
+
     /// The list Claude is shown.
     public Func<JsonArray> List { get; set; } = () => [];
-    /// Does one thing. Called on a thread of the server, with the key the call came with: see `IsCurrent`.
-    public Func<string, JsonObject, string, Task<ToolResult>> Call { get; set; } = (_, _, _) => Task.FromResult(ToolResult.Error("Not ready."));
+    /// Does one thing. Called on a thread of the server, with the key the call came with, see `IsCurrent`, and Claude's own number for the call.
+    public Func<string, JsonObject, string, string?, Task<ToolResult>> Call { get; set; } = (_, _, _, _) => Task.FromResult(ToolResult.Error("Not ready."));
 
     public void Start()
     {
@@ -89,6 +105,7 @@ public sealed class McpServer : IDisposable
         // Web pages can send requests to this computer too, but they can't leave this header out.
         if (request.Headers.ContainsKey("origin")) return ("403 Forbidden", null);
         if (!IsAllowed(request)) return ("401 Unauthorized", null);
+        if (request is { Path: TurnEnd, Method: "POST" }) return ("200 OK", IsFinished() ? new() { ["continue"] = false, ["stopReason"] = "finished" } : []);
         if (request.Path != "/mcp") return ("404 Not Found", null);
         if (request.Method != "POST") return ("405 Method Not Allowed", null);
         JsonObject? message;
@@ -112,7 +129,7 @@ public sealed class McpServer : IDisposable
             case "tools/list": reply["result"] = new JsonObject { ["tools"] = List() }; break;
             case "tools/call" when parameters.Text("name") is { } tool:
                 ToolResult result;
-                try { result = await Call(tool, parameters["arguments"] as JsonObject ?? [], request.Headers["authorization"]["Bearer ".Length..]); }
+                try { result = await Call(tool, parameters["arguments"] as JsonObject ?? [], request.Headers["authorization"]["Bearer ".Length..], (parameters["_meta"] as JsonObject)?.Text("claudecode/toolUseId")); }
                 catch (ToolException e) { result = ToolResult.Error(e.Message); }
                 catch (OperationCanceledException) { result = ToolResult.Error(new StoppedException().Message); }
                 catch (Exception e) { result = ToolResult.Error($"That didn't work ({e.GetType().Name})."); }

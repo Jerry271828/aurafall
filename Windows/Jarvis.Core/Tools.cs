@@ -30,15 +30,37 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
     /// The request comes from a phone: nobody may be at the PC to see what Return sends.
     public Func<bool> IsFromPhone { get; set; } = () => false;
 
+    /// Gives the user the reply Claude wrote along with steps that have now worked, and returns what to tell Claude about it; null if it can't be given.
+    /// The steps come along if Claude thinks the same request can be done with them another time.
+    public Func<string, JsonArray?, string?> Tell { get; set; } = (_, _) => null;
+    /// Whether the request is over with that reply: then what to tell Claude, otherwise null.
+    public Func<string?> Finish { get; set; } = () => null;
+
     /// What uses the mouse, the keyboard or the user's windows.
     private static readonly HashSet<string> acts = ["click", "move_mouse", "drag", "scroll", "type_text", "press_keys", "open_app", "open_url", "window_action", "quit_app", "ui_press", "ui_set_value",
         "browser_navigate", "browser_switch_tab", "browser_back", "browser_forward", "browser_reload"];
     /// Their text is the answer, so a picture on top would only cost time.
     private static readonly HashSet<string> reads = ["ui_tree", "list_windows", "browser_tabs", "browser_read"];
 
-    public async Task<ToolResult> Call(string name, JsonObject a, CancellationToken pass)
+    /// `id`: Claude's own number for this call, which its steps had already while it was still writing them.
+    public async Task<ToolResult> Call(string name, JsonObject a, CancellationToken pass, string? id = null)
     {
         Gate.Check(pass);
+        if (id is null) knowsIds = false; else over.Add(id);
+        if (early is { } begun)
+        {
+            // Those of a request that is over or of a reply that broke off end first, so that never two act at once.
+            bool isThis = begun.Pass == pass && name == "do_steps" && (id is null || id == begun.Id);
+            if (!isThis)
+            {
+                await begun.Last;
+                if (early == begun) (early, isBusy) = (null, false);
+                Gate.Check(pass);
+                if (begun.Pass == pass && begun.Log.Count > 0)
+                    return await Picture($"Not done yet: your last reply broke off after these steps had been done already:\n{string.Join('\n', begun.Log)}\nLook at the screenshot and send only what is left.\n", pass) with { IsError = true };
+            }
+            else isBusy = false;   // it goes on in here
+        }
         if (isBusy) return ToolResult.Error("Another call is still running. Make one call at a time.");
         isBusy = true;
         try
@@ -52,6 +74,107 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 _ when ToolCatalog.Names.Contains(name) => await Steps(new() { ["steps"] = new JsonArray(new JsonObject { [name] = a.DeepClone() }) }, pass, isApproved: false),
                 _ => ToolResult.Error($"There is no tool '{name}'."),
             };
+        }
+        catch (OperationCanceledException) { throw new StoppedException(); }
+        finally { (isBusy, early) = (false, null); }
+    }
+
+    // MARK: Acting while Claude is still writing
+
+    /// Steps done one after the other, and what became of them.
+    private sealed class Run(CancellationToken pass)
+    {
+        public readonly CancellationToken Pass = pass;
+        public readonly List<string> Log = [];
+        public bool IsDoubtful, HasFailed, WasStopped, HasActed;
+        /// The app a yes was for.
+        public string? ApprovedFor;
+        // For those that begin early:
+        public string Id = "";
+        public readonly List<JsonObject> Given = [];
+        public Task Last = Task.CompletedTask;
+    }
+    private Run? early;
+    private bool knowsIds = true;
+    /// Calls that have arrived. What is still read of their steps afterwards has been done.
+    private readonly HashSet<string> over = [];
+
+    /// A finished step of a do_steps call that Claude is still writing. It is done like any other, with every check, only sooner.
+    public void Begin(JsonObject step, string id, CancellationToken pass)
+    {
+        if (pass.IsCancellationRequested || !knowsIds || over.Contains(id)) return;
+        if (early is { } old && old.Id != id)
+        {
+            if (!old.Last.IsCompleted || old.Pass == pass) return;
+            (early, isBusy) = (null, false);
+        }
+        if (early is null)
+        {
+            if (isBusy) return;
+            early = new(pass) { Id = id };
+            isBusy = true;
+        }
+        if (early.Given.Count >= MostSteps) return;
+        early.Given.Add(step);
+        early.Last = Next(early, early.Last, step);
+    }
+
+    private async Task Next(Run run, Task before, JsonObject step)
+    {
+        await before;
+        if (run.HasFailed || run.WasStopped) return;
+        try
+        {
+            Gate.Check(run.Pass);
+            var (name, arguments) = ToolCatalog.Step(step);
+            if (!ToolCatalog.Names.Contains(name)) throw new ToolException($"There is no action '{name}'.");
+            await One(run, name, arguments, isApproved: false);
+        }
+        catch (Exception e) when (e is StoppedException or OperationCanceledException) { run.WasStopped = true; }
+        catch (Exception e) { run.HasFailed = true; run.Log.Add($"{run.Log.Count + 1}. {(e is ToolException ? e.Message : $"That didn't work ({e.GetType().Name}).")}"); }
+    }
+
+    /// Does one step after those before it. False: it failed, and nothing after it may be done.
+    private async Task<bool> One(Run run, string name, JsonObject arguments, bool isApproved)
+    {
+        var pass = run.Pass;
+        if (run.HasActed) await Task.Delay(betweenSteps, clock, pass);
+        Gate.Check(pass);
+        int number = run.Log.Count + 1;
+        try
+        {
+            if (isApproved && acts.Contains(name) && !choosesWindow.Contains(name) && machine.Front()?.App is var now && !string.Equals(now, run.ApprovedFor, StringComparison.OrdinalIgnoreCase))
+                throw new ToolException($"Not done: {now ?? "nothing"} is in front now instead of {run.ApprovedFor ?? "nothing"}, where the user said yes. Look at the screenshot; ask again if it still has to be done.");
+            var result = await Step(name, arguments, pass, isApproved);
+            if (isApproved && choosesWindow.Contains(name)) run.ApprovedFor = machine.Front()?.App;
+            run.IsDoubtful |= result.IsDoubtful;
+            run.HasActed = acts.Contains(name);
+            run.Log.Add($"{number}. {name}: {result.Text}");
+            return true;
+        }
+        catch (ToolException e) when (e is not StoppedException)
+        {
+            run.HasFailed = true;
+            run.Log.Add($"{number}. {name}: {e.Message}");
+            return false;
+        }
+    }
+
+    // MARK: Repeating without Claude
+
+    /// Does the steps of a request that worked before. Null if all of them did, otherwise what happened.
+    public async Task<string?> Repeat(JsonArray steps, CancellationToken pass)
+    {
+        Gate.Check(pass);
+        if (early is { } old) await old.Last;
+        if (isBusy && early is null) return "Something else was still being done.";
+        (early, isBusy) = (null, true);
+        try
+        {
+            var run = new Run(pass);
+            foreach (var (name, arguments) in Parse(new() { ["steps"] = steps.DeepClone() }))
+                if (!await One(run, name, arguments, isApproved: false) || run.IsDoubtful) return string.Join('\n', run.Log);
+            return null;
         }
         catch (OperationCanceledException) { throw new StoppedException(); }
         finally { isBusy = false; }
@@ -103,36 +226,32 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
 
     private async Task<ToolResult> Steps(JsonObject a, CancellationToken pass, bool isApproved, string? approvedFor = null)
     {
-        var steps = Parse(a);
-        var log = new List<string>();
-        bool isDoubtful = false;
-        for (int i = 0; i < steps.Count; i++)
+        var run = !isApproved && early is { } begun && begun.Pass == pass ? begun : new Run(pass) { ApprovedFor = approvedFor };
+        await run.Last;
+        if (run.WasStopped) throw new StoppedException();
+        List<(string Name, JsonObject Arguments)> steps = [];
+        try { steps = Parse(a); } catch (ToolException e) when (run.Given.Count > 0) { run.HasFailed = true; run.Log.Add(e.Message); }
+        // What Claude wrote and what it now sends are the same, or it doesn't know what has been done.
+        if (!run.HasFailed && run.Given.Count > 0 && (run.Given.Count > steps.Count || run.Given.Where((g, i) => !JsonNode.DeepEquals(g, a["steps"]![i])).Any()))
         {
-            var (name, arguments) = steps[i];
-            Gate.Check(pass);
-            try
-            {
-                if (isApproved && acts.Contains(name) && !choosesWindow.Contains(name) && machine.Front()?.App is var now && !string.Equals(now, approvedFor, StringComparison.OrdinalIgnoreCase))
-                    throw new ToolException($"Not done: {now ?? "nothing"} is in front now instead of {approvedFor ?? "nothing"}, where the user said yes. Look at the screenshot; ask again if it still has to be done.");
-                var result = await Step(name, arguments, pass, isApproved);
-                if (isApproved && choosesWindow.Contains(name)) approvedFor = machine.Front()?.App;
-                isDoubtful |= result.IsDoubtful;
-                log.Add($"{i + 1}. {name}: {result.Text}");
-                if (i < steps.Count - 1 && acts.Contains(name)) await Task.Delay(betweenSteps, clock, pass);
-            }
-            catch (ToolException e) when (e is not StoppedException)
-            {
-                log.Add($"{i + 1}. {name}: {e.Message}");
-                var shown = await Picture($"Stopped at step {i + 1} of {steps.Count}.\n{string.Join('\n', log)}\n", pass);
-                return shown with { IsError = true };
-            }
+            run.HasFailed = true;
+            run.Log.Add("These steps are not the ones that had begun already.");
         }
-        var text = string.Join('\n', log);
+        foreach (var (name, arguments) in steps.Skip(run.Given.Count))
+            if (run.HasFailed || !await One(run, name, arguments, isApproved)) break;
+        var text = string.Join('\n', run.Log);
+        if (run.HasFailed) return await Picture($"Stopped at step {run.Log.Count} of {Math.Max(steps.Count, run.Log.Count)}.\n{text}\n", pass) with { IsError = true };
         if (session.Phase.Kind == PhaseKind.Acting) session.Phase = Phase.Thinking;
+        // Only what surely worked is told as done. After a yes Claude always looks whether it did.
+        var told = isApproved || run.IsDoubtful || a.Text("say") is not { Length: > 0 } say ? null : Tell(say, a.Flag("again") ? (JsonArray)a["steps"]!.DeepClone() : null);
         bool looks = a["look"] is null ? !reads.Contains(steps[^1].Name) : a.Flag("look");
-        if (!looks && !isDoubtful) return new(text);
+        if (!looks && !run.IsDoubtful) return new(text + (told is null ? "" : Finish() is { } end ? "\n" + end : "\n" + told));
         if (steps.Any(s => acts.Contains(s.Name))) await Task.Delay(settle, clock, pass);
-        return await Picture(text + "\n", pass, mayBeSame: true);
+        var shown = await Picture(text + (told is null ? "" : "\n" + told) + "\n", pass, mayBeSame: true);
+        // Steps that left no trace on the screen may have missed, so then Claude does look.
+        if (told is null || shown.Jpeg is null || Finish() is not { } finished) return shown;
+        Forget();   // Claude doesn't get this picture
+        return new(text + "\n" + finished);
     }
 
     /// Before the mouse, the keyboard or a window is touched.

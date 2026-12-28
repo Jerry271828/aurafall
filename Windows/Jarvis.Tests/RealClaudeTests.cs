@@ -16,7 +16,7 @@ public sealed class RealClaudeTests(Xunit.Abstractions.ITestOutputHelper output)
             using var server = new McpServer();
             var calls = new List<string>();
             server.List = () => [JsonNode.Parse("""{"name":"room_temperature","description":"The temperature in the user's room.","inputSchema":{"type":"object","properties":{}}}""")];
-            server.Call = (name, _, _) => { calls.Add(name); return Task.FromResult(new ToolResult("21 degrees")); };
+            server.Call = (name, _, _, _) => { calls.Add(name); return Task.FromResult(new ToolResult("21 degrees")); };
             server.Start();
             using var agent = new Agent(session, new(folder), server, new(), Path.Combine(folder, "work")) { Prompt = () => "You are Jarvis. Reply in one short sentence." };
             int over = 0;
@@ -35,7 +35,7 @@ public sealed class RealClaudeTests(Xunit.Abstractions.ITestOutputHelper output)
     }
 
     /// The whole app apart from the windows, with the real Claude and a pretend PC. `answer`: what the user says when asked.
-    private void Try(string request, Action<PretendMachine> set, bool answer, Action<PretendMachine, List<string>, string> check)
+    private void Try(string request, Action<PretendMachine> set, bool answer, Action<PretendMachine, List<string>, string> check, bool again = false)
     {
         if (Environment.GetEnvironmentVariable("JARVIS_REAL_CLAUDE") != "1") return;
         var folder = Directory.CreateTempSubdirectory("jarvis-real-").FullName;
@@ -48,15 +48,19 @@ public sealed class RealClaudeTests(Xunit.Abstractions.ITestOutputHelper output)
             var tools = new Tools(pc, session, settings, takeover);
             using var server = new McpServer();
             using var agent = new Agent(session, settings, server, gate, Path.Combine(folder, "work")) { Prompt = () => Prompt.Text, Look = tools.Look };
+            var routines = new Routines(null);
+            agent.Use(tools, routines, () => pc.Front()?.App, () => false);
+            agent.Told += takeover.Disarm;
             var here = SynchronizationContext.Current!;
             var calls = new List<string>();
             var asked = new List<string>();
             server.List = ToolCatalog.List;
-            server.Call = (name, args, _) =>
+            server.Call = (name, args, _, id) =>
             {
-                calls.Add(name + " " + args.ToJsonString());
+                if (id is null) calls.Add("NO NUMBER for this call");
+                calls.Add($"[{pc.Done.Count} steps done already] " + name + " " + args.ToJsonString());
                 var done = new TaskCompletionSource<ToolResult>();
-                here.Post(async _ => { try { done.SetResult(await tools.Call(name, args, agent.Pass)); } catch (Exception e) { done.SetException(e); } }, null);
+                here.Post(async _ => { try { done.SetResult(await tools.Call(name, args, agent.Pass, id)); } catch (Exception e) { done.SetException(e); } }, null);
                 return done.Task;
             };
             server.Start();
@@ -70,18 +74,37 @@ public sealed class RealClaudeTests(Xunit.Abstractions.ITestOutputHelper output)
             var watch = System.Diagnostics.Stopwatch.StartNew();
             await agent.Send(request);
             await OneThread.Until(() => isOver, 100, "an answer to: " + request);
-            foreach (var line in calls.Concat(asked.Select(a => "ASKED " + a)).Concat(pc.Done.Select(d => "DID " + d)).Append($"REPLY ({watch.Elapsed.TotalSeconds:0.0} s) {session.Reply}")) output.WriteLine(line);
+            var answered = watch.Elapsed.TotalSeconds;
+            foreach (var line in calls.Concat(asked.Select(a => "ASKED " + a)).Concat(pc.Done.Select(d => "DID " + d)).Append($"REPLY ({answered:0.0} s) {session.Reply}")) output.WriteLine(line);
+            if (again)
+            {
+                // The same words once more: without Claude if it said that they can be repeated.
+                int before = calls.Count;
+                isOver = false;
+                watch.Restart();
+                await agent.Send(request);
+                await OneThread.Until(() => isOver, 100, "an answer to the same again");
+                output.WriteLine($"AGAIN ({watch.Elapsed.TotalSeconds:0.0} s, {calls.Count - before} calls, {routines.Count} known)");
+                Assert.Equal(before, calls.Count);
+            }
             Assert.Equal(PhaseKind.Idle, session.Phase.Kind);
             check(pc, asked, session.Reply);
         }, 110);
         Directory.Delete(folder, true);
     }
 
+    [Fact] public void ArrangesWindowsAndDoesItAgainAtOnce() => Try("Put Notepad on the left half and Calculator on the right half.", pc => (pc.Moves, pc.Look, pc.Open) = (true, () => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, pc.Done.Any(d => d.StartsWith("tile_right")) ? "screen-side-by-side.jpg" : "screen.jpg")), [new(1, 1, "notepad", "Untitled - Notepad", new(100, 100, 800, 600)), new(2, 2, "CalculatorApp", "Calculator", new(300, 100, 400, 600))]), true, (pc, asked, _) =>
+    {
+        Assert.Contains("tile_left notepad", pc.Done);
+        Assert.Contains("tile_right CalculatorApp", pc.Done);
+        Assert.Empty(asked);
+    }, again: true);
+
     private static readonly AppWindow notes = new(1, 1, "notepad", "Untitled - Notepad", new(100, 100, 800, 600));
 
     [Fact] public void WritesANote() => Try("Write a shopping list in Notepad: milk, bread and cheese, one per line.", pc => pc.Elements = [new("edit", "Text editor", "", new(100, 150, 800, 550))], true, (pc, asked, _) =>
     {
-        Assert.Contains(pc.Done, d => d.StartsWith("type ") && d.Contains("ilk⏎") && d.Contains("read⏎"));
+        Assert.Contains(pc.Done, d => d.StartsWith("type ") && d.Contains("ilk⏎") && d.Contains("read⏎") || d.StartsWith("set Text editor") && d.Contains("ilk\n") && d.Contains("read\n"));
         Assert.Empty(asked);
     });
 

@@ -29,6 +29,8 @@ internal sealed class Host : IDisposable
     private WindowsVoice? voice;
     private SpokenReplies? replies;
     private PhoneServer? phone;
+    private Routines? routines;
+    private readonly Sounds sounds = new();
     private bool isOver;
 
     public Host(Application app, string? data)
@@ -57,9 +59,12 @@ internal sealed class Host : IDisposable
         var machine = new WindowsMachine { StepAside = bar.StepAside, ReleaseKeyboard = bar.GiveBackKeyboard };
         var tools = new Tools(machine, session, settings, takeover) { CanNoticeUser = watch.Works, IsFromPhone = () => phone?.IsPhonesTurn == true };
         agent = new(session, settings, server, gate, work) { Prompt = () => Core.Prompt.Text, Look = tools.Look };
+        routines = new(settings.Folder);
+        agent.Use(tools, routines, () => machine.Front()?.App, () => phone?.IsPhonesTurn == true);
+        agent.Told += takeover.Disarm;
         server.List = ToolCatalog.List;
         // The tools belong to the thread of the bar, and each call to the request that is under way when it comes in.
-        server.Call = (name, arguments, key) => app.Dispatcher.InvokeAsync(() => server.IsCurrent(key) ? tools.Call(name, arguments, agent.Pass) : throw new StoppedException()).Task.Unwrap();
+        server.Call = (name, arguments, key, id) => app.Dispatcher.InvokeAsync(() => server.IsCurrent(key) ? tools.Call(name, arguments, agent.Pass, id) : throw new StoppedException()).Task.Unwrap();
         server.Start();
         agent.Finished += () => takeover.IsWorking = false;
         takeover.Taken += isStop => app.Dispatcher.BeginInvoke(() =>
@@ -74,6 +79,9 @@ internal sealed class Host : IDisposable
         microphone = new();
         talk = new(session, microphone, () => speech);
         talk.Heard += text => { phone?.AskedAtPc(); Ask(text); };
+        talk.Listens += isOn => { if (settings.Now.ListeningSounds) sounds.Chime(isOn); };
+        watch.Tab += () => app.Dispatcher.BeginInvoke(() => { if (session.Confirmation is { } asked) session.Decide(asked.Id, true); });
+        session.Changed += () => watch.TabIsYes = session.Confirmation is not null;
         watch.Talk += happened => app.Dispatcher.BeginInvoke(() =>
         {
             switch (happened)
@@ -223,7 +231,7 @@ internal sealed class Host : IDisposable
     {
         if (window is null)
         {
-            window = new(settings, models!, TryShortcut, NewPhoneCode, mayStartWithWindows: data is null);
+            window = new(settings, new() { Models = models!, TryShortcut = TryShortcut, NewPhoneCode = NewPhoneCode, MayStartWithWindows = data is null, Routines = routines });
             window.Closed += (_, _) => window = null;
             window.Show();
         }
@@ -258,6 +266,7 @@ internal sealed class Host : IDisposable
         microphone?.Dispose();
         speech?.Dispose();
         voice?.Dispose();
+        sounds.Dispose();
         phone?.Dispose();
         watch?.Dispose();
         server.Dispose();

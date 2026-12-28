@@ -15,6 +15,7 @@ public sealed class PretendMachine : IMachine
     public byte Shade;
     /// A real picture, for the real Claude.
     public byte[]? Jpeg;
+    public Func<byte[]>? Look;
     /// What the text box makes of what is typed.
     public Func<string, string> Taking = t => t;
     /// All that is in the box afterwards, if it isn't simply added.
@@ -30,7 +31,7 @@ public sealed class PretendMachine : IMachine
         Shade++;
     }
 
-    public Task<Picture> Capture(CancellationToken pass) { Gate.Check(pass); return Task.FromResult(new Picture(Jpeg is null ? [Shade] : [.. Jpeg, Shade], ScreenMapping.For(Screen), Open.Any(w => PasswordApps.Has(w.App)))); }
+    public Task<Picture> Capture(CancellationToken pass) { Gate.Check(pass); return Task.FromResult(new Picture(Look is { } look ? [.. look(), Shade] : Jpeg is null ? [Shade] : [.. Jpeg, Shade], ScreenMapping.For(Screen), Open.Any(w => PasswordApps.Has(w.App)))); }
     public IReadOnlyList<AppWindow> Windows() => Open;
     public AppWindow? Front() => Open.FirstOrDefault(w => !w.IsMinimized);
     public Task<ElementList?> Read(AppWindow window, int most, TimeSpan limit, CancellationToken pass)
@@ -70,10 +71,17 @@ public sealed class PretendMachine : IMachine
     public Task<ElementInfo?> Now(ListedElement element, CancellationToken pass) => Task.FromResult(Elements.FirstOrDefault(e => e.Name == (string)element.Handle));
     /// The app that is in front after opening something, if it isn't the one that was.
     public string? Opens;
-    async Task<(string Text, string App)> IMachine.Open(string name, CancellationToken pass) { await Do("open " + name, pass); return ($"Opened {name}.", Opens ?? Front()?.App ?? ""); }
+    /// Windows come to the front and change their place, as on a real PC.
+    public bool Moves;
+    private void ToFront(AppWindow w, ScreenRect? frame = null) { if (Moves) { Open.RemoveAll(o => o.Handle == w.Handle); Open.Insert(0, w with { Frame = frame ?? w.Frame, IsMinimized = false }); } }
+    async Task<(string Text, string App)> IMachine.Open(string name, CancellationToken pass) { await Do("open " + name, pass); if (Open.FirstOrDefault(w => w.Title.Contains(name)) is { } known) ToFront(known); return ($"Opened {name}.", Opens ?? Front()?.App ?? ""); }
     public Task OpenPage(Uri page, CancellationToken pass) => Do("page " + page, pass);
-    public Task Bring(AppWindow window, CancellationToken pass) => Do("bring " + window.App, pass);
-    public Task Arrange(AppWindow window, string action, ScreenRect? frame, CancellationToken pass) => Do($"{action} {window.App}{(frame is { } f ? $" {f.X},{f.Y} {f.Width}x{f.Height}" : "")}", pass);
+    public async Task Bring(AppWindow window, CancellationToken pass) { await Do("bring " + window.App, pass); ToFront(window); }
+    public async Task Arrange(AppWindow window, string action, ScreenRect? frame, CancellationToken pass)
+    {
+        await Do($"{action} {window.App}{(frame is { } f ? $" {f.X},{f.Y} {f.Width}x{f.Height}" : "")}", pass);
+        ToFront(window, action switch { "tile_left" => Screen with { Width = 1024 }, "tile_right" => new(1024, 0, 1024, 1536), "maximize" => Screen, _ => frame });
+    }
     public async Task Close(AppWindow window, CancellationToken pass) { await Do("close " + window.App, pass); Open.Remove(window); }
     public async Task Kill(AppWindow window, CancellationToken pass) { await Do("kill " + window.App, pass); Open.Remove(window); }
 }
