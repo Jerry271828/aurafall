@@ -68,6 +68,7 @@ public sealed class Agent : IDisposable
     private Func<bool> isFromPhone = () => false;
     private string request = "";
     private string? requestFront;
+    private bool isScheduled;
     /// The reply the user got along with steps that worked, until Claude finds something to put right; and the last one of this request.
     private string? told, given;
     private JsonArray? repeatable;
@@ -104,7 +105,7 @@ public sealed class Agent : IDisposable
     {
         say = say.Trim();
         if (!isBusy || say.Length == 0 || IsOk(say)) return null;
-        (told, given, repeatable) = (say, say, steps);
+        (told, given, repeatable) = (say, say, isScheduled ? null : steps);
         Remember("Jarvis: " + say);
         session.Reply = say;
         session.Phase = Phase.Idle;
@@ -169,7 +170,8 @@ public sealed class Agent : IDisposable
     }
 
     /// Starts a request. One that is still under way is stopped for it.
-    public async Task Send(string text)
+    /// `note`: what Claude should know besides, for something the user scheduled. Then nothing is repeated or learned from it.
+    public async Task Send(string text, string? note = null)
     {
         text = text.Trim();
         if (text.Length == 0) return;
@@ -178,7 +180,7 @@ public sealed class Agent : IDisposable
         isBusy = true;
         streaming = "";
         ForgetTurn();
-        (request, requestFront) = (text, front());
+        (request, requestFront, isScheduled) = (text, front(), note is not null);
         session.Reply = "";
         session.Phase = Phase.Thinking;
         if (repeated is { } last && Routines.IsComplaint(text) && Environment.TickCount64 - last.At < 60_000) routines?.Forget(last.Request);
@@ -186,7 +188,7 @@ public sealed class Agent : IDisposable
         Remember("User: " + text);
         try
         {
-            if (await RepeatIt(text, pass)) return;
+            if (note is null && await RepeatIt(text, pass)) return;
             if (process is not null && (launchedWith != ForLaunch(settings.Now) || learnedVersion != Learned().Version || contextTokens > LongConversation)) Quit();
             if (process is null)
             {
@@ -201,7 +203,7 @@ public sealed class Agent : IDisposable
             if (News() is { } news) aside.Add(news);
             var meanwhile = aside.Count > 0 && past.Length == 0 || aside.Any(a => a.StartsWith("Jarvis ran") || a.StartsWith("Background agents")) ? "[Meanwhile, without you:\n" + string.Join('\n', aside) + "]\n\n" : "";
             aside.Clear();
-            await Write(past + meanwhile + text + (Extra(text) is { } extra ? "\n\n" + extra : ""), screen);
+            await Write(past + meanwhile + text + ((note ?? Extra(text)) is { } extra ? "\n\n" + extra : ""), screen);
         }
         catch (Exception e)   // whatever it is, the user mustn't be left with "Thinking"
         {

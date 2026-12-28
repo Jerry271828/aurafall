@@ -200,6 +200,55 @@ public sealed class BarTests
         Assert.Equal(0, pointer.Count);
     });
 
+    [Fact] public void TasksLookAndWork() => Desk.Run(async () =>
+    {
+        var folder = Directory.CreateTempSubdirectory("jarvis-tasks-").FullName;
+        var store = new SettingsStore(folder);
+        var tasks = new Scheduler(store, new() { Look = _ => Task.FromResult("report.pdf.crdownload") }, folder) { Confirm = (_, _) => Task.FromResult(true) };
+        var book = new ShortcutBook(store, tasks);
+        book.Save(new() { Number = 27, When = WhenKind.At, Hour = 23, Action = "run the tests", GiveUpMinutes = 60 });
+        await tasks.Schedule((System.Text.Json.Nodes.JsonObject)System.Text.Json.Nodes.JsonNode.Parse("""{"condition": "the download is finished", "look_in": "C:\\Windows", "then": "open it", "check_minutes": 5, "give_up_minutes": 120}""")!, default);
+        var window = new TasksWindow(tasks, book);
+        window.Show();
+        await Task.Delay(400);
+        Desk.Draw(window, "tasks");
+        void Press(string text) => Desk.Find<System.Windows.Controls.Button>(window).First(b => (b.Content as string) == text).RaiseEvent(new(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Press("New shortcut…");
+        await Task.Delay(300);
+        Desk.Draw(window, "tasks-edit");
+        System.Windows.Controls.TextBox Field(string name) => Desk.Find<System.Windows.Controls.TextBox>(window).First(f => AutomationProperties.GetName(f) == name);
+        (Field("What has to be true").Text, Field("Where to look").Text, Field("What to do then").Text) = ("the build is green", "msedge", "tell me");
+        Press("Save");
+        Assert.Equal(("the build is green", 5, 120), (book.With(10)!.Condition, book.With(10)!.Every, book.With(10)!.GiveUpMinutes));
+        Press("Cancel it");
+        Assert.Empty(tasks.Open);
+        window.Close();
+        Directory.Delete(folder, true);
+    });
+
+    /// As Windows itself lists what keeps it awake. That list needs administrator rights, which these machines have.
+    [Fact] public void KeepsThePcAwakeOnlyWhileAsked() => Desk.Run(async () =>
+    {
+        static string Requests()
+        {
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powercfg", "/requests") { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true })!;
+            return p.StandardOutput.ReadToEnd();
+        }
+        var own = Path.GetFileName(Environment.ProcessPath!);
+        Assert.DoesNotContain(own, Requests());
+        Power.Hold("a", true);
+        Power.Hold("b", true);
+        Assert.Contains(own, Requests());
+        Power.Hold("a", false);
+        Assert.Contains(own, Requests());
+        Power.Hold("b", false);
+        Assert.DoesNotContain(own, Requests());
+        var (percent, _) = Power.Now();
+        Assert.True(percent is null or >= 0 and <= 100);
+        Assert.False(Power.IsLocked);
+        await Task.CompletedTask;
+    });
+
     [Fact] public void TeachLooksAndWorks() => Desk.Run(async () =>
     {
         var folder = Directory.CreateTempSubdirectory("jarvis-teach-").FullName;

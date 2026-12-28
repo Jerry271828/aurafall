@@ -32,6 +32,10 @@ internal sealed class Host : IDisposable
     private Routines? routines;
     private AgentJobs? jobs;
     private ReactionLog? reactions;
+    private Scheduler? tasks;
+    private ShortcutBook? shortcuts;
+    private StayAwake? awake;
+    private readonly DispatcherTimer waiting = new() { Interval = TimeSpan.FromSeconds(2) };
     private Pointer? pointer;
     private readonly Sounds sounds = new();
     private readonly IKeyStore keys;
@@ -90,6 +94,31 @@ internal sealed class Host : IDisposable
         };
         agent.Told += () => reactions.Finished(isOk: true);
         agent.Finished += () => reactions.Finished(session.Phase.Kind != PhaseKind.Error);
+        awake = new(settings, on => Power.Hold("mode", on), Power.Now);
+        awake.Changed += bar.ShowAside;
+        awake.Ended += Announce;
+        bar.Aside = () => awake.Label;
+        tasks = new(settings, new()
+        {
+            Look = place => LookAt(machine, place),
+            Ask = (question, instructions) => ClaudeRun.Ask(question, isSmall: true, Path.Combine(local, "ask"), settings.Now, keys, CancellationToken.None, TimeSpan.FromSeconds(60), instructions),
+            IsLocked = () => Power.IsLocked,
+            IsFree = () => !session.IsWorking && !session.IsListening && !session.IsSpeaking && !agent.IsBusy && announcements.Count == 0,
+            IsUserBusy = () => !takeover.IsQuietFor(Scheduler.HandsOff),
+            Announce = Announce,
+            HoldAwake = on => Power.Hold("tasks", on),
+            Power = Power.Now,
+            Perform = Perform,
+            StopWork = Stop,
+        }, settings.Folder)
+        {
+            Confirm = async (question, pass) => { takeover.Disarm(); bar.Open(toType: false); return await session.Confirm(question, pass); },
+            Phone = () => phone?.IsPhonesTurn == true ? "phone" : null,
+        };
+        shortcuts = new(settings, tasks);
+        (tools.Tasks, tools.Shortcuts, tools.Awake) = (tasks, shortcuts, awake);
+        waiting.Tick += (_, _) => { awake.Look(); _ = tasks.Step(); };
+        waiting.Start();
         server.List = () => ToolCatalog.List(reactions.Tools);
         // The tools belong to the thread of the bar, and each call to the request that is under way when it comes in.
         server.Call = (name, arguments, key, id) => app.Dispatcher.InvokeAsync(() => server.IsCurrent(key) ? tools.Call(name, arguments, agent.Pass, id) : throw new StoppedException()).Task.Unwrap();
@@ -174,6 +203,70 @@ internal sealed class Host : IDisposable
         replies?.Stop();
         agent?.Stop();
     }
+
+    // MARK: What the user scheduled
+
+    /// The text of an app's windows, also those behind others, or the names of the files in a folder.
+    private static async Task<string> LookAt(WindowsMachine machine, string place)
+    {
+        if (ConditionCheck.IsFolder(place)) return await Task.Run(() => ConditionCheck.Listing(place, TimeZoneInfo.Local));
+        if (PasswordApps.Has(place)) throw new ToolException(PasswordApps.Refusal);
+        var windows = machine.Windows().Where(w => !PasswordApps.Has(w.App) && (Scheduler.IsApp(w.App, place) || w.Title.EndsWith(place, StringComparison.CurrentCultureIgnoreCase))).Take(4).ToList();
+        if (windows.Count == 0) throw new ToolException($"{place} isn't open.");
+        var texts = new List<string>();
+        foreach (var w in windows) texts.Add($"Window “{w.Title}”:\n{await machine.ReadText(w, TimeSpan.FromSeconds(4), CancellationToken.None)}");
+        var all = string.Join("\n\n", texts);
+        return all.Length - windows.Sum(w => w.Title.Length + 12) >= ConditionCheck.TooLittle ? all : throw new ToolException($"The window of {place} doesn't tell what is in it.");
+    }
+
+    /// Does what was scheduled, like a request, and says how it went.
+    private async Task<(ScheduledTask.States, string?)> Perform(ScheduledTask task, string note)
+    {
+        string? answer = null;
+        var over = new TaskCompletionSource();
+        void Answered(string words) => answer = words;
+        void Finished() => over.TrySetResult();
+        phone?.AskedAtPc();
+        pointer?.Clear();
+        session.Heard = "";
+        takeover.Forget();
+        takeover.IsWorking = true;
+        bar?.Open(toType: false);
+        agent!.Answered += Answered;
+        agent.Finished += Finished;
+        try
+        {
+            await agent.Send(task.Action, note);
+            if (await Task.WhenAny(over.Task, Task.Delay(TimeSpan.FromMinutes(25))) != over.Task) { agent.Stop(); return (ScheduledTask.States.Failed, session.Reply = "It took too long, so I stopped it."); }
+            return session.Phase.Kind == PhaseKind.Error ? (ScheduledTask.States.Failed, answer) : answer is null ? (ScheduledTask.States.Stopped, "You stopped it.") : (ScheduledTask.States.Done, answer);
+        }
+        finally { agent.Answered -= Answered; agent.Finished -= Finished; }
+    }
+
+    /// Only the number of a shortcut was said or typed.
+    private async Task StartShortcut(int number, string? from)
+    {
+        var pass = gate.Pass;
+        session.Reply = "";
+        session.Phase = Phase.Acting($"Shortcut {number}");
+        takeover.IsWorking = true;
+        string told;
+        try { told = await shortcuts!.Start(number, from, pass); }
+        catch (Exception e) when (e is StoppedException or OperationCanceledException) { return; }
+        finally { if (agent?.IsBusy != true) { session.Phase = Phase.Idle; takeover.IsWorking = false; } }
+        if (pass.IsCancellationRequested) return;
+        session.Reply = told;
+        replies?.Answered(told);
+    }
+
+    /// "Keep my PC awake for two hours".
+    private string KeepAwake(StayAwakeRequest wish) => wish.Kind switch
+    {
+        StayAwakeRequest.Kinds.Off => awake!.Stop(),
+        StayAwakeRequest.Kinds.More => awake!.More(wish.Minutes ?? 30),
+        StayAwakeRequest.Kinds.Lid => "On Windows I can't keep a laptop running with its lid closed: that is up to the laptop. I can keep it awake while it is open. Say, for example, keep my PC awake for two hours.",
+        _ => awake!.Start(wish.HasNoLimit ? 0 : wish.Minutes ?? settings.Now.AwakeMinutes),
+    };
 
     // MARK: What ended by itself
 
@@ -296,7 +389,7 @@ internal sealed class Host : IDisposable
     {
         if (window is null)
         {
-            window = new(settings, new() { Models = models!, TryShortcut = TryShortcut, NewPhoneCode = NewPhoneCode, MayStartWithWindows = data is null, Routines = routines, Keys = keys, KeyChanged = () => agent?.StartAfresh(), Reactions = reactions, AskClaude = question => ClaudeRun.Ask(question, isSmall: false, Path.Combine(data ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jarvis"), "ask"), settings.Now, keys, CancellationToken.None) });
+            window = new(settings, new() { Models = models!, TryShortcut = TryShortcut, NewPhoneCode = NewPhoneCode, MayStartWithWindows = data is null, Routines = routines, Keys = keys, KeyChanged = () => agent?.StartAfresh(), Reactions = reactions, Tasks = tasks, Shortcuts = shortcuts, Awake = awake, AskClaude = question => ClaudeRun.Ask(question, isSmall: false, Path.Combine(data ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jarvis"), "ask"), settings.Now, keys, CancellationToken.None) });
             window.Closed += (_, _) => window = null;
             window.Show();
         }
@@ -320,6 +413,12 @@ internal sealed class Host : IDisposable
         replies?.Stop();
         if (session.TakeAnswer(text)) return;
         if (told is not null) { session.Reply = told; replies?.Answered(told); return; }   // "perfect" needs no Claude
+        if (!session.IsWorking && agent?.IsBusy != true)
+        {
+            // A number can also answer what Claude just asked.
+            if (TaskShortcut.NumberIn(text) is { } number && (shortcuts!.With(number) is not null || !session.Reply.TrimEnd().EndsWith('?'))) { _ = StartShortcut(number, phone?.IsPhonesTurn == true ? "phone" : null); return; }
+            if (StayAwakeRequest.Parse(text) is { } wish) { session.Reply = KeepAwake(wish); replies?.Answered(session.Reply); return; }
+        }
         reactions!.Asked(text);
         pointer?.Clear();
         takeover.Forget();
@@ -333,6 +432,9 @@ internal sealed class Host : IDisposable
         if (isOver) return;
         isOver = true;
         announcing.Stop();
+        waiting.Stop();
+        Power.Hold("mode", false);
+        Power.Hold("tasks", false);
         jobs?.Dispose();
         pointer?.Dispose();
         agent?.Dispose();

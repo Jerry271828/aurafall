@@ -53,13 +53,13 @@ public static class ClaudeRun
     }
 
     /// One question to a fresh Claude without tools.
-    public static async Task<string> Ask(string question, bool isSmall, string folder, Settings settings, IKeyStore keys, CancellationToken stop, TimeSpan? patience = null)
+    public static async Task<string> Ask(string question, bool isSmall, string folder, Settings settings, IKeyStore keys, CancellationToken stop, TimeSpan? patience = null, string? instructions = null)
     {
         var path = ClaudeCode.Find(settings.ClaudePath) ?? throw new ToolException(ClaudeCode.Missing);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
         limit.CancelAfter(patience ?? TimeSpan.FromSeconds(120));
         Directory.CreateDirectory(folder);
-        var start = Prepared(path, isSmall ? SmallQuestion : Question, folder, settings, keys);
+        var start = Prepared(path, [.. (isSmall ? SmallQuestion : Question).SkipLast(1), instructions ?? Question[^1]], folder, settings, keys);
         start.Environment["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1";
         Outcome outcome;
         try { outcome = await Run(start, question, limit.Token); }

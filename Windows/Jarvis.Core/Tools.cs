@@ -77,6 +77,10 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 "ask_user" => await Ask(a.NeededText("question"), pass),
                 "screenshot" => await Picture("", pass),
                 SettingsByName.Tool => await ChangeSettings(a, pass),
+                "schedule_task" when Tasks is not null => await Tasks.Schedule(a, pass),
+                "scheduled_tasks" when Tasks is not null => await Tasks.Manage(a, pass),
+                "task_shortcuts" when Shortcuts is not null => await Shortcuts.Handle(a, pass),
+                "stay_awake" when Awake is not null => new(a.NeededNumber("minutes") is var span && span <= 0 ? Awake.Stop() : Awake.Start((int)Math.Clamp(Math.Round(span), 1, TaskShortcut.LongestWait))),
                 "start_agents" when Jobs is not null => await StartAgents(a, pass),
                 "agent_results" when Jobs is not null => new(await Jobs.Results(a.Number("wait_seconds") ?? 0, a["ids"] is JsonArray { Count: > 0 } ids ? ids.OfType<JsonValue>().Select(v => v.TryGetValue(out int n) ? n : 0).ToHashSet() : null, a.Flag("first"), pass)),
                 _ when ToolCatalog.Names.Contains(name) => await Steps(new() { ["steps"] = new JsonArray(new JsonObject { [name] = a.DeepClone() }) }, pass, isApproved: false),
@@ -192,6 +196,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
 
     private async Task<ToolResult> Ask(string question, CancellationToken pass)
     {
+        if (Tasks?.IsActing == true) throw new ToolException("Not asked: the user has agreed to this task and wants no more questions, and may not be there. Do what you can with what you know, or reply that it wasn't done and why.");
         takeover.Disarm();   // now the user needs the mouse
         var answer = await session.Ask(question, pass);
         Gate.Check(pass);
@@ -206,7 +211,13 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
         // The yes is for the window that was there when they were asked.
         var asked = machine.Front()?.App;
         var lines = steps.Select(s => ToolCatalog.Describe(s.Name, s.Arguments, book)).Where(l => l.Length > 0).ToList();
-        if (!await session.Confirm(lines.Count > 0 ? $"{what}\n\nJarvis will {string.Join(", then ", lines)}." : what, pass))
+        if (Tasks?.IsActing == true)
+        {
+            // Agreed to beforehand or not at all: the user may not be there to say yes now.
+            var front = machine.Front();
+            if (await Tasks.Refusal(what, steps, string.Join(", then ", lines), asked, (await machine.Focused(pass)).Value, front is null ? [] : await Names(front, pass)) is { } why) { Gate.Check(pass); return ToolResult.Error(why); }
+        }
+        else if (!await session.Confirm(lines.Count > 0 ? $"{what}\n\nJarvis will {string.Join(", then ", lines)}." : what, pass))
         {
             Gate.Check(pass);
             return ToolResult.Error(session.Objection is { } words
@@ -217,8 +228,21 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
         meantFor = asked;
         session.Phase = Phase.Acting("Continuing");
         var result = await Steps(a, pass, isApproved: true, approvedFor: asked);
-        return result with { Text = "The user said yes. " + result.Text };
+        return result with { Text = (Tasks?.IsActing == true ? "The user agreed to this beforehand. " : "The user said yes. ") + result.Text };
     }
+
+    /// The title of a window and of the page in it, which tell which chat is open. A list of chats beside it has the names of all the others too, so it doesn't count.
+    private async Task<IReadOnlyList<string>> Names(AppWindow window, CancellationToken pass)
+    {
+        if (PasswordApps.Has(window.App)) return [];
+        var list = await machine.Read(window, 60, listing, pass);
+        return [window.Title, .. list?.Items.Where(i => i.Info.Role == "document" && i.Info.Name.Length > 0).Select(i => i.Info.Name).Take(2) ?? []];
+    }
+
+    /// What is to be done later, if the app has that.
+    public Scheduler? Tasks { get; set; }
+    public ShortcutBook? Shortcuts { get; set; }
+    public StayAwake? Awake { get; set; }
 
     /// What the user says about results, if the app keeps it.
     public ReactionLog? Reactions { get; set; }
@@ -240,7 +264,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
         {
             takeover.Disarm();
             var what = "Let Claude Code work in the background, where it can change files and run commands:\n" + string.Join('\n', coding.Select(j => $"• in {j.Folder}: {(j.Task.Length > 300 ? j.Task[..300] + "…" : j.Task)}"));
-            if (!await session.Confirm(what, pass)) { Gate.Check(pass); return ToolResult.Error("The user didn't say yes, so nothing was started. Leave it, and tell them so in one sentence."); }
+            if (Tasks?.IsActing == true ? await Tasks.Refusal(what, [], what, null, null, []) is not null : !await session.Confirm(what, pass)) { Gate.Check(pass); return ToolResult.Error("The user didn't say yes, so nothing was started. Leave it, and tell them so in one sentence."); }
         }
         Gate.Check(pass);
         var started = Jobs.Start(wanted, Phone());
@@ -252,6 +276,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
     private async Task<ToolResult> ChangeSettings(JsonObject a, CancellationToken pass)
     {
         if (a["settings"] is not JsonObject { Count: > 0 } wishes) return new(SettingsByName.List(settings.Now));
+        if (Tasks?.IsActing == true) throw new ToolException("A scheduled task can't change settings.");
         var changes = SettingsByName.Changes(wishes, settings.Now);
         if (changes.Count == 0) return new("Nothing to change: it is set that way already.");
         takeover.Disarm();
@@ -349,6 +374,8 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
     private async Task<ToolResult> Step(string name, JsonObject a, CancellationToken pass, bool isApproved)
     {
         if (acts.Contains(name)) await Ready(pass);
+        if (!isApproved && Tasks?.Refuses(name, a, machine.Front()?.App) is { } agreedOtherwise) throw new ToolException(agreedOtherwise);
+        if (name is "click" or "ui_press" or "open_app") Tasks?.Did(name, a, machine.Front()?.App);
         if (name is "type_text" or "press_keys") StillThere(); else if (acts.Contains(name)) meantFor = null;
         if (name is not ("set_status" or "show_text" or "remember")) session.Phase = Phase.Acting(Label(name));
         if (acts.Contains(name) && name is not ("type_text" or "press_keys")) lastTyped = null;
@@ -409,6 +436,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 if (!isApproved && (keys.Name is "enter" or "return" or "space") && await machine.Focused(pass) is { Button: { } button } && Risk.IsRisky(button)) throw new ToolException(Risk.Refusal($"“{ElementInfo.Tidy(button)}” has the keyboard"));
                 if (!isApproved && front is not null && Risk.MayPressAButton(keys) && await RiskyButton(front, keys, pass) is { } risky) throw new ToolException(Risk.Refusal($"“{ElementInfo.Tidy(risky)}” is in this window, and {keys} may press it"));
                 await machine.Press(keys, pass);
+                Tasks?.Did(name, a, front?.App);
                 if (front is not null && keys.Name is "enter" or "return") lines.Remove(front.Handle);
                 meantFor = null;   // it may have opened something
                 return new("Done.");

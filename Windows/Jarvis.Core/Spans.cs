@@ -3,8 +3,6 @@ namespace Jarvis.Core;
 /// Lengths of time in words.
 public static class Spans
 {
-    /// A day, in minutes.
-    public const int Longest = 1440;
     public static string Say(int minutes)
     {
         static string? Count(int n, string unit) => n == 0 ? null : $"{n} {unit}{(n == 1 ? "" : "s")}";

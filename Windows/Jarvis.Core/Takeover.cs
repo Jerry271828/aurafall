@@ -28,6 +28,8 @@ public sealed class Takeover(Gate gate, TimeProvider? clock = null)
 
     private bool Within(long since, TimeSpan time) => since != long.MinValue && clock.GetElapsedTime(since) < time;
     public bool IsQuiet { get { lock (guard) return !Within(humanAt, Quiet); } }
+    /// Whether the mouse and keyboard have been left alone for so long.
+    public bool IsQuietFor(TimeSpan time) { lock (guard) return !Within(humanAt, time); }
     /// Sending the request with Return isn't taking over.
     public void Forget() { lock (guard) (humanAt, movedFrom) = (long.MinValue, null); }
 

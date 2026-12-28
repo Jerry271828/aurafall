@@ -514,7 +514,7 @@ public sealed class ToolsTests : WithTools
     [Fact] public void EveryActionIsDescribedAndKnown()
     {
         var list = ToolCatalog.List();
-        Assert.Equal(["do_steps", "screenshot", "ask_user", "confirm_action", "change_settings", "start_agents", "agent_results"], list.Select(t => (string)t!["name"]!));
+        Assert.Equal(["do_steps", "screenshot", "ask_user", "confirm_action", "change_settings", "start_agents", "agent_results", "schedule_task", "scheduled_tasks", "task_shortcuts", "stay_awake"], list.Select(t => (string)t!["name"]!));
         var description = (string)list[0]!["description"]!;
         Assert.All(ToolCatalog.Names, n => Assert.Contains("\n" + n + "(", description));
         Assert.Equal(list.ToJsonString(), ToolCatalog.List().ToJsonString());

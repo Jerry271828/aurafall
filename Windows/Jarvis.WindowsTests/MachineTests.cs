@@ -46,9 +46,13 @@ public abstract class WithMachine
         /// The number of an element in the newest list.
         public async Task<int> Number(string role, string name)
         {
-            var list = await Well("""{"ui_tree": {"max": 400}}""");
-            var line = list.Split('\n').LastOrDefault(l => l.StartsWith('#') && l.Contains($" {role} \"{name}\"")) ?? throw new Exception($"No {role} “{name}” in:\n{list}");
-            return int.Parse(line[1..line.IndexOf(' ')]);
+            // A browser tells what is on a page a moment after it shows it, and a slow machine takes longer.
+            for (long end = Environment.TickCount64 + 10_000; ; await Task.Delay(500))
+            {
+                var list = await Well("""{"ui_tree": {"max": 400}}""");
+                if (list.Split('\n').LastOrDefault(l => l.StartsWith('#') && l.Contains($" {role} \"{name}\"")) is { } line) return int.Parse(line[1..line.IndexOf(' ')]);
+                if (Environment.TickCount64 > end) throw new Exception($"No {role} “{name}” in:\n{list}");
+            }
         }
         public async Task<string> Center(string role, string name)
         {

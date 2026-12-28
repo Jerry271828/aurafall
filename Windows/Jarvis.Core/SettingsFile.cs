@@ -84,7 +84,7 @@ public static class SettingsFile
         Choice("model", "model", "Model", Part.Ai, s => s.Thinking == Thinking.Smartest ? "Smartest" : "Default", (s, v) => v.ToLowerInvariant() switch { "default" => s with { Thinking = Thinking.Quick }, "smartest" => s with { Thinking = Thinking.Smartest }, _ => null }),
         Flag("learnFromReactions", null, "Learn from my reactions", Part.Teach, s => s.LearnsFromReactions, (s, v) => s with { LearnsFromReactions = v }, "It then keeps what you say about replies, on this PC."),
         Flag("tryOtherLengths", null, "Try other reply lengths", Part.Teach, s => s.TriesLengths, (s, v) => s with { TriesLengths = v }),
-        new("awakeMinutes", null, "Stay awake for", Part.Awake, s => s.AwakeMinutes, s => s.AwakeMinutes == 0 ? "No limit" : Spans.Say(s.AwakeMinutes), (raw, s) => Whole(raw) is >= 0 and <= Spans.Longest and var n ? s with { AwakeMinutes = n } : null, (to, from) => to with { AwakeMinutes = from.AwakeMinutes }),
+        new("awakeMinutes", null, "Stay awake for", Part.Awake, s => s.AwakeMinutes, s => s.AwakeMinutes == 0 ? "No limit" : Spans.Say(s.AwakeMinutes), (raw, s) => Whole(raw) is >= 0 and <= TaskShortcut.LongestWait and var n ? s with { AwakeMinutes = n } : null, (to, from) => to with { AwakeMinutes = from.AwakeMinutes }),
         new("awakeBattery", null, "On battery, staying awake ends at", Part.Awake, s => s.AwakeBattery, s => $"{s.AwakeBattery} %", (raw, s) => Whole(raw) is { } n && Batteries.Contains(n) ? s with { AwakeBattery = n } : null, (to, from) => to with { AwakeBattery = from.AwakeBattery }),
     ];
 

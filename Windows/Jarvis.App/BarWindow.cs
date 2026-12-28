@@ -30,6 +30,10 @@ internal sealed class BarWindow : Window
     public event Action<string>? Asked;
     public event Action? Stopped, WantsSettings;
     public BarPlace Place { get; set; }
+    /// Something small to show all the time, such as how long the PC stays awake.
+    public Func<string> Aside { get; set; } = () => "";
+    /// Only the words change, so what the bar shows doesn't stay longer for it.
+    public void ShowAside() => label.Text = Aside() is { Length: > 0 } aside ? $"{session.Label} · {aside}" : session.Label;
 
     public BarWindow(Session session)
     {
@@ -214,7 +218,7 @@ internal sealed class BarWindow : Window
     private void Refresh()
     {
         bool isError = session.Phase.Kind == PhaseKind.Error;
-        label.Text = session.Label;
+        ShowAside();
         label.Foreground = isError || session.IsWorking ? Look.Coral : Look.Quiet;
         hint.Text = session.IsListening ? "Talk, then let go of the key" : session.Phase.Kind switch
         {

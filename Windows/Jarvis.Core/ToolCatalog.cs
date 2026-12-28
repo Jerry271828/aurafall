@@ -48,7 +48,8 @@ public static class ToolCatalog
 
     /// `more`: those that are only there while something is switched on.
     public static JsonArray List(JsonArray more) => [.. List().Concat(more).Select(t => t!.DeepClone())];
-    public static JsonArray List()
+    public static JsonArray List() => [.. Own().Concat(TaskWords.Tools()).Select(t => t!.DeepClone())];
+    private static JsonArray Own()
     {
         var all = string.Join('\n', actions.Select(a =>
             $"{a.Name}({string.Join(", ", a.Properties.Select(p => p.IsNeeded ? p.Name : p.Name + "?"))}) {a.Description}"

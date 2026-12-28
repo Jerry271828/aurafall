@@ -21,6 +21,9 @@ internal sealed class SettingsHooks
     public Routines? Routines { get; init; }
     public IKeyStore Keys { get; init; } = new KeysInMemory();
     public ReactionLog? Reactions { get; init; }
+    public Scheduler? Tasks { get; init; }
+    public ShortcutBook? Shortcuts { get; init; }
+    public StayAwake? Awake { get; init; }
     /// One question to a fresh Claude without tools.
     public Func<string, Task<string>> AskClaude { get; init; } = _ => throw new ToolException("Not here.");
     /// A key was saved or removed, so a Claude that is running has the wrong one.
@@ -76,6 +79,15 @@ internal sealed partial class SettingsWindow : Window
 
         Add(Phones(hooks.NewPhoneCode));
 
+        if (hooks is { Tasks: { } tasks, Shortcuts: { } book })
+        {
+            Add(Head("Tasks"), Note("Have something done later: “when the download is there, open it”, “at eleven tonight, run the tests”. Say or type it, or fill it in here. Tasks you use often can have a number."));
+            var open = new Button { Content = "Open Tasks", HorizontalAlignment = HorizontalAlignment.Left };
+            open.Click += (_, _) => new TasksWindow(tasks, book) { Owner = this }.ShowDialog();
+            Add(open);
+        }
+        if (hooks.Awake is { } awake) Add(Awake(awake));
+
         Add(Head("Teach"), Note("Show Jarvis how you like to be told things: pick answers in short situations, or let it learn from what you say about its replies."));
         var teach = new Button { Content = "Open Teach", HorizontalAlignment = HorizontalAlignment.Left };
         teach.Click += (_, _) => { new TeachWindow(store, hooks.Reactions, hooks.AskClaude) { Owner = this }.ShowDialog(); };
@@ -106,6 +118,25 @@ internal sealed partial class SettingsWindow : Window
         SourceInitialized += (_, _) => Look.HideFromCapture(this);
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
         Loaded += (_, _) => _ = Check();
+    }
+
+    private StackPanel Awake(StayAwake awake)
+    {
+        var part = new StackPanel();
+        part.Children.Add(Head("Stay awake"));
+        part.Children.Add(Note("Keeps the PC and its screen on for a while, so it doesn't lock by itself either. Or say “keep my PC awake for two hours”. The time that is left shows in the bar. With the lid closed a laptop does what its own settings say."));
+        part.Children.Add(Choice("For how long", [("30 minutes", 30), ("1 hour", 60), ("2 hours", 120), ("4 hours", 240), ("8 hours", 480), ("No limit", 0), .. store.Now.AwakeMinutes is 0 or 30 or 60 or 120 or 240 or 480 ? Array.Empty<(string, int)>() : [(Spans.Say(store.Now.AwakeMinutes), store.Now.AwakeMinutes)]], store.Now.AwakeMinutes, v => Change(s => s with { AwakeMinutes = v })));
+        part.Children.Add(Choice("On battery, stop at", SettingsFile.Batteries.Select(b => ($"{b} %", b)).ToArray(), store.Now.AwakeBattery, v => Change(s => s with { AwakeBattery = v })));
+        var said = Note("", 6);
+        var toggle = new Button { Margin = new(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+        void Show() => toggle.Content = awake.IsOn ? $"Stop ({awake.Label})" : "Start";
+        toggle.Click += (_, _) => { said.Text = awake.IsOn ? awake.Stop() : awake.Start(store.Now.AwakeMinutes); Show(); };
+        awake.Changed += Show;
+        Closed += (_, _) => awake.Changed -= Show;
+        Show();
+        part.Children.Add(toggle);
+        part.Children.Add(said);
+        return part;
     }
 
     /// Off at first. A paired phone can do everything Jarvis can, so the words say so.
