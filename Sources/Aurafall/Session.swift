@@ -400,14 +400,18 @@ final class Session: ObservableObject {
         return await withCheckedContinuation { askContinuation = $0 }
     }
 
+    /// Whether somebody is in the middle of a conversation with it, at the Mac or on a phone.
+    lazy var isTalkedTo: () -> Bool = { [unowned self] in micOn || PhoneLink.shared.isTalkedTo }
+
     /// Shows a countdown; resolves true when it elapses or the user taps Continue, false on Cancel.
     /// Whoever asked by phone may not be looking, and nobody is once the user has left, so then it takes a yes, and no answer is a no.
-    /// Whether what waits for a yes is a task to schedule, read back as a whole. See `TaskAnswer`. See `TaskAnswer`.
+    /// Whether what waits for a yes is a task to schedule, read back as a whole. See `TaskAnswer`.
     private(set) var confirmsTask = false
 
     /// `takesYes`: true if only a yes will do, false if it may go ahead by itself, whoever asked.
     func confirm(_ description: String, seconds: Double, takesYes: Bool? = nil, asTask: Bool = false) async -> Bool {
         if takesYes == nil, TaskScheduler.shared.isActing, await TaskScheduler.shared.isCovered(description) { return true }   // agreed to when it was scheduled
+        if takesYes == nil, TaskScheduler.shared.isActing, !isTalkedTo() { return false }   // nobody has woken it, so it doesn't start asking
         resolveConfirm(false)   // only one at a time
         confirmsTask = asTask
         let isTask = TaskScheduler.shared.isActing
