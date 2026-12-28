@@ -2,12 +2,12 @@ import AppKit
 import ApplicationServices
 import os
 
-/// Tells the user when any AI chat on this Mac has finished, also those Jarvis has nothing to do with. Every 10 seconds it notes which chats
+/// Tells the user when any AI chat on this Mac has finished, also those Jarvis has nothing to do with. Every 5 seconds it notes which chats
 /// have begun to work, silently, and whether the noted ones are done. Only titles and states are kept, and only in memory.
 @MainActor
 final class ChatScan {
     static let shared = ChatScan()
-    static let every: Duration = .seconds(10)
+    nonisolated static let every: Duration = .seconds(ChatLedger.every)
     /// Without a hand on the Mac for this long, the user may be elsewhere with the phone.
     static let untouched: TimeInterval = 5 * 60
     /// Two records of the same chat end within this time.
@@ -211,7 +211,7 @@ final class ChatReaders {
     }
 
     /// How long another chat may be open before nothing can be said about this one: 10 minutes.
-    nonisolated static let elsewhereLimit = 60
+    nonisolated static let elsewhereLimit = ChatLedger.looks(in: 10 * 60)
 
     private func chatGPT() async -> ChatLedger.Reading {
         guard AXIsProcessTrusted() else { return .unreadable }
