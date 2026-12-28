@@ -67,6 +67,7 @@ struct GeneralSettings: View {
             }
             SpeechSettings()
             LiveGuideSettings()
+            ChatScanSettings()
             Section {
                 TextEditor(text: $settings.customInstructions).font(.system(size: 12)).scrollContentBackground(.hidden).frame(height: 64).accessibilityLabel("Custom instructions")
             } header: { Text("Custom instructions") } footer: { Hint("Like “Use Google Docs instead of Word.” Counts from the next session on.") }
@@ -168,6 +169,28 @@ struct ServiceSettings: View {
             try service.save(key: key)
             keyChanged()
         } catch { showKeyError(error) }
+    }
+}
+
+struct ChatScanSettings: View {
+    @EnvironmentObject var settings: AppSettings
+
+    var body: some View {
+        Section {
+            Toggle("Tell me when any AI chat finishes", isOn: $settings.watchChats)
+                .onChange(of: settings.watchChats) { ChatScan.shared.applySetting() }
+            if settings.watchChats {
+                ForEach(ChatApp.allCases) { app in
+                    Toggle(app.name, isOn: Binding { settings.watchedChatApps.contains(app) } set: { on in
+                        if on { settings.watchedChatApps.insert(app) } else { settings.watchedChatApps.remove(app) }
+                        ChatScan.shared.applySetting()
+                    })
+                }
+            }
+        } header: { Text("Chat alerts") } footer: {
+            Hint("Also for chats you started yourself, not only those \(AppName.current) sent.",
+                 more: "Every 10 seconds it looks which chats are at work and which are done. You hear nothing about a chat you are looking at. If you are away, your phone tells you.\n\nOnly titles and states are read. They stay on this Mac, unless your phone is told. In ChatGPT it can only follow the chat that is open.")
+        }
     }
 }
 
