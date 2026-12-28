@@ -19,13 +19,6 @@ public readonly record struct ScreenRect(int X, int Y, int Width, int Height)
     }
 
     public ScreenRect Inflate(int by) => new(X - by, Y - by, Width + 2 * by, Height + 2 * by);
-
-    /// The smallest that holds both.
-    public ScreenRect Around(ScreenPoint p)
-    {
-        int left = Math.Min(X, p.X), top = Math.Min(Y, p.Y);
-        return new(left, top, Math.Max(Right, p.X + 1) - left, Math.Max(Bottom, p.Y + 1) - top);
-    }
 }
 
 /// Between the picture Claude sees and the screen it shows.
