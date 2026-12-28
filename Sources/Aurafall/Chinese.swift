@@ -141,6 +141,7 @@ enum Chinese {
         "Aurafall isn't allowed to see the screen yet. On your Mac, turn on Screen Recording for it in System Settings.": "Aurafall 还没有查看屏幕的权限。请在 Mac 的系统设置中为它打开“屏幕录制”。",
         "Somebody at your Mac ended this.": "有人在 Mac 上结束了观看。",
         "That reply is gone.": "这条回复已经不在了。",
+        "That request isn't complete.": "请求不完整。",
         ChineseSpeech.mandarin.isOff: "这台 Mac 还没有开启中文识别。请在 Mac 上打开 Aurafall › Settings › Phone，开启“Understand Chinese”，或者打字。",
         ChineseSpeech.mandarin.isDownloading: "Mac 正在下载中文识别模型。请过一分钟再试，或者打字。",
         ChineseSpeech.mandarin.hasFailed: "Mac 没能下载中文识别模型。请在 Mac 上打开 Aurafall › Settings › Phone，点击“Try again”，或者打字。",

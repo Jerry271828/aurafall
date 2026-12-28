@@ -1,5 +1,6 @@
 package local.aurafall.phone
 
+import java.io.DataInputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -85,6 +86,23 @@ class Mac(private val address: String, private val token: String? = null) {
     suspend fun unpair() = call("POST", "/v1/unpair", left = 5_000) { }
     suspend fun speech(id: String): ByteArray = call("GET", "/v1/speech/$id", left = 15_000) { c -> c.inputStream.use { it.readBytes() } }
 
+    /** The reply's sound while the Mac is still making it: 16-bit mono at [SPEECH_RATE], from byte [from] on. Returns what it couldn't say of it, mostly nothing. */
+    suspend fun speechParts(id: String, from: Int, onSound: (ByteArray) -> Unit): String =
+        call("GET", "/v1/speech/$id/parts", left = 15_000, headers = mapOf("X-From" to "$from")) { c ->
+            DataInputStream(c.inputStream.buffered()).use { sound ->
+                var rest: String? = null
+                while (rest == null) {
+                    val isLast = sound.readByte().toInt() == 0
+                    val size = sound.readInt()
+                    if (size !in 0..MAX_PART) throw IOException("Not a part of a reply")
+                    val part = ByteArray(size)
+                    sound.readFully(part)
+                    if (isLast) rest = String(part) else onSound(part)
+                }
+                rest
+            }
+        }
+
     /** The next picture of the screen that isn't the one tagged [after], or null if nothing changes for a while. [view] is the same as long as somebody looks. */
     suspend fun watch(view: String, after: String?): Picture? =
         call("GET", "/v1/screen", headers = listOfNotNull("X-Live" to view, after?.let { "If-None-Match" to it }).toMap(), isKept = true) { c ->
@@ -138,6 +156,7 @@ class Mac(private val address: String, private val token: String? = null) {
                 request?.let {
                     c.setRequestProperty("X-Request-ID", it.id)
                     c.setRequestProperty("X-Language", it.lang)
+                    c.setRequestProperty("X-Parts", "1")   // this app plays a reply as it is made
                 }
                 if (method == "POST") {
                     c.setRequestProperty("X-Aurafall", "1")
@@ -170,6 +189,8 @@ class Mac(private val address: String, private val token: String? = null) {
     companion object {
         private const val CONNECT_MS = 8_000L
         private const val ANSWER_MS = 30_000L
+        private const val MAX_PART = 1 shl 20
+        const val SPEECH_RATE = 24_000
         /** The Mac sends at least a comment every 15 s. */
         const val SILENCE_MS = 40_000L
     }

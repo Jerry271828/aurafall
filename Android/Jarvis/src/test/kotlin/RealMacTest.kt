@@ -6,6 +6,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -49,6 +50,13 @@ class RealMacTest {
         val recording = mac.speech(reply.speech!!)
         assertEquals("RIFF", String(recording, 0, 4))
         assertTrue("${recording.size}", recording.size > 50_000)
+        var parts = ByteArray(0)
+        assertEquals("", mac.speechParts(reply.speech, 0) { parts += it })
+        assertArrayEquals(recording.copyOfRange(44, recording.size), parts)
+        var end = ByteArray(0)
+        mac.speechParts(reply.speech, 40_000) { end += it }
+        assertArrayEquals(parts.copyOfRange(40_000, parts.size), end)
+        assertEquals(404, assertThrows(Refused::class.java) { runBlocking { mac.speechParts("gone", 0) { } } }.status)
         delay(2_000)
         assertNull(said.tryReceive().getOrNull())
 

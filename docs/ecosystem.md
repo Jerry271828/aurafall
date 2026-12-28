@@ -44,6 +44,7 @@ Requests that Tailscale marks as coming from the open internet (Funnel) get 403.
 | `GET /v1/events` | | Server-Sent Events: `event: state`, data as below; a comment line every 15 s |
 | `GET /v1/state` | | the same state once |
 | `GET /v1/speech/<id>` | | the spoken reply, `audio/wav` |
+| `GET /v1/speech/<id>/parts`, perhaps with `X-From: <bytes>` | | the same while it is still being made, so that a phone can begin with the first sentence. Pieces of one byte (1), a length (4 bytes, big-endian) and so much 16-bit mono sound at 24 kHz. The last piece starts with 0 instead; its text, mostly empty, is what the phone has to read itself. After a break, `X-From` leaves out what has arrived. An older Mac answers 404: then use the one above |
 | `POST /v1/confirm` | `{"id", "approve"}` | 204; 409 if it is no longer waiting |
 | `POST /v1/stop` | | 204 |
 | `GET /v1/screen` | | the screen now, `image/jpeg`, password apps hidden |
@@ -72,7 +73,8 @@ Rules
   That holds for everything until the Mac is done with it, also if someone at the Mac asks for something meanwhile. Then the Mac shows the question, and is where to answer it.
   Asking Sentient, pressing return and typing several lines need a yes too when a phone asks for them directly.
   Saying or typing a plain "yes" or "no" answers it too; anything else counts as no and is then done as a new request.
-- Replies to a phone's request are spoken on that phone, not by the Mac. `reply` and `speech` always change together: get `/v1/speech/<id>` at once (it answers when the sound is ready),
+- A phone that sends `X-Parts: 1` with `POST /v1/say` may get `speech` with the first sentences of `reply` while `phase` is still `thinking`. The rest of `reply` follows under the same `speech`, whose parts go on until it is whole.
+- Replies to a phone's request are spoken on that phone, not by the Mac. For other phones `reply` and `speech` always change together: get `/v1/speech/<id>` at once (it answers when the sound is ready),
   or if `speech` is null or that fails, read `reply` aloud on the phone. Long replies are only spoken up to about 600 characters. News from a background agent arrives the same way, later.
 - `lang` is the language the reply, question or confirmation on show is really written in, `zh`, `yue` or `en`, for the phone's own voice to read it. A phone that doesn't find it assumes `en`.
 - A phone that last spoke Chinese gets `label` and the usual errors in Chinese too, and `question`, `reply` and `confirm` as far as Claude keeps to it. Chinese replies are only spoken up to about 200 characters, which takes as long as 600 in English.

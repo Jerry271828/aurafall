@@ -27,6 +27,9 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.SendChannel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -284,6 +287,7 @@ class Phone(private val context: Context) {
             lastReply = it
             if (isExpected || sound.mayInterrupt && SystemClock.elapsedRealtime() > isOverUntil) speak(it)
         }
+        lastReply?.let { if (it.speech != null && it.speech == new.speech && new.reply != null) lastReply = it.copy(text = new.reply) }   // it may begin before it is written
         update { copy(canRepeat = lastReply != null && lastReply?.text == new.reply && new.confirm == null) }
         waitForReply()
         deliverAgentAlerts()
@@ -593,12 +597,39 @@ class Phone(private val context: Context) {
             state.first { !it.isListening }
             update { copy(isSpeaking = true) }
             try {
-                val isSaid = sound.say(line.speech?.let { recording(it) }, line.text, line.lang)
+                val isSaid = line.speech?.let { sayAsItComes(it, line) } ?: sound.say(line.speech?.let { recording(it) }, line.text, line.lang)
                 if (!isSaid) context.getString(if (line.lang.isChinese) R.string.no_voice_zh else R.string.no_voice_en).let { why ->
                     update { if (notice?.contains(why) == true) this else copy(notice = listOfNotNull(notice, why).joinToString("\n")) }
                 }
             } catch (e: SoundBusy) { Log.i(TAG, "Not spoken: ${e.message}") } finally { update { copy(isSpeaking = false) } }
         }
+    }
+
+    /** Plays the Mac's sound from the first sentence on, while the rest is still being made. Null if the Mac can't do that or this phone can't play it. */
+    private suspend fun sayAsItComes(id: String, line: Line): Boolean? = coroutineScope {
+        val parts = Channel<ByteArray>(Channel.UNLIMITED)
+        val rest = async { fetch(id, line.text, parts) }
+        val isPlayed = sound.play(parts, Mac.SPEECH_RATE)
+        val unread = rest.await()
+        when {
+            !unread.isNullOrEmpty() -> sound.say(null, unread, line.lang)
+            isPlayed -> true
+            else -> null
+        }
+    }
+
+    /** Hands on a reply's sound; after a break it goes on where it was. Returns what of [text] the phone has to read itself, or null if the Mac refuses. */
+    private suspend fun fetch(id: String, text: String, parts: SendChannel<ByteArray>): String? {
+        var got = 0
+        try {
+            return untilAnswered(SPEECH_LIMIT_MS, SystemClock::elapsedRealtime, pauser()) {
+                val mac = mac ?: throw IOException("Not paired")
+                mac.speechParts(id, got) { got += it.size; parts.trySend(it) }
+            } ?: if (got == 0) lastReply?.takeIf { it.speech == id }?.text ?: text else ""   // out of reach: what is left is on the screen, and starting over would say things twice
+        } catch (e: Refused) {
+            Log.i(TAG, "No sound that comes in parts: ${e.status}")
+            return null
+        } finally { parts.close() }
     }
 
     private suspend fun recording(id: String): ByteArray? = try {

@@ -30,15 +30,31 @@ final class NaturalVoice: ObservableObject {
         }
     }
 
-    func synthesize(_ text: String, voice: String) -> AsyncThrowingStream<KokoroAneSynthesisResult, Error> {
-        model.synthesizeStreaming(text: text, voice: voice)
+    /// The sound of each sentence as soon as it is ready.
+    func synthesize(_ text: String, voice: String) -> AsyncThrowingStream<[Float], Error> {
+        let parts = model.synthesizeStreaming(text: text, voice: voice)
+        return AsyncThrowingStream { sink in
+            let work = Task {
+                do {
+                    for try await part in parts { sink.yield(Self.withoutLead(part.samples)) }
+                    sink.finish()
+                } catch { sink.finish(throwing: error) }
+            }
+            sink.onTermination = { _ in work.cancel() }
+        }
     }
 
+    /// Kokoro begins every text with up to 0.4 s of silence, for which the user would only wait.
+    nonisolated static func withoutLead(_ samples: [Float]) -> [Float] {
+        Array(samples.dropFirst(max(0, (samples.firstIndex { abs($0) > audible } ?? 0) - KokoroAneConstants.sampleRate / 30)))
+    }
+    private nonisolated static let audible: Float = 0.01
+
     /// Plays each sentence as soon as it is ready and returns once the last has been heard, or at once if cancelled.
-    func play(_ text: String, voice: String, volume: Float = 1) async throws {
+    func play(_ script: Script, voice: String, volume: Float = 1) async throws {
         var heard = 0
         for _ in 0..<Self.maxOutputs {
-            guard let more = try await playOnCurrentOutput(text, voice: voice, volume: volume, skipping: heard) else { return }
+            guard let more = try await playOnCurrentOutput(script, voice: voice, volume: volume, skipping: heard) else { return }
             heard += more
             try await Task.sleep(for: Speaker.deviceSettles)
         }
@@ -47,7 +63,7 @@ final class NaturalVoice: ObservableObject {
     private static let maxOutputs = 4
 
     /// Returns nil when all has been heard. If the output changes meanwhile, such as AirPods connecting, returns how many sentences were heard.
-    private func playOnCurrentOutput(_ text: String, voice: String, volume: Float, skipping: Int) async throws -> Int? {
+    private func playOnCurrentOutput(_ script: Script, voice: String, volume: Float, skipping: Int) async throws -> Int? {
         // A new engine each time always follows the current output.
         let engine = AVAudioEngine(), player = AVAudioPlayerNode()
         let format = AVAudioFormat(standardFormatWithSampleRate: Double(KokoroAneConstants.sampleRate), channels: 1)!
@@ -67,16 +83,20 @@ final class NaturalVoice: ObservableObject {
         }
         player.play()
 
-        var parts = 0, scheduled = 0, heard = 0
-        for try await part in synthesize(text, voice: voice) {
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(part.samples.count)), !part.samples.isEmpty else { continue }
-            parts += 1
-            guard parts > skipping else { continue }
-            buffer.frameLength = buffer.frameCapacity
-            buffer.floatChannelData![0].update(from: part.samples, count: part.samples.count)
-            // Asking the engine anything in here would freeze the app when the reply is stopped: `player.stop()` waits for this, and this for the engine.
-            player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in signal.yield() }
-            scheduled += 1
+        var texts = 0, parts = 0, scheduled = 0, heard = 0
+        while let text = await script.part(texts) {
+            try Task.checkCancellation()
+            texts += 1
+            for try await part in synthesize(text, voice: voice) {
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(part.count)), !part.isEmpty else { continue }
+                parts += 1
+                guard parts > skipping else { continue }
+                buffer.frameLength = buffer.frameCapacity
+                buffer.floatChannelData![0].update(from: part, count: part.count)
+                // Asking the engine anything in here would freeze the app when the reply is stopped: `player.stop()` waits for this, and this for the engine.
+                player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in signal.yield() }
+                scheduled += 1
+            }
         }
         guard scheduled > 0 else { return nil }
         return try await withTaskCancellationHandler {

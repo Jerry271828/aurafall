@@ -28,6 +28,7 @@ import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -99,6 +100,12 @@ class Sound(private val context: Context) {
         if (spoken != null && play(spoken)) return@withFocus true
         play(Tone.PROBLEM, inCall = false)   // nothing on this phone can say it: at least say that something happened
         text.isEmpty()
+    }
+
+    /** Plays 16-bit mono sound as it comes, or returns false if none does. */
+    suspend fun play(parts: ReceiveChannel<ByteArray>, rate: Int): Boolean {
+        val first = parts.receiveCatching().getOrNull() ?: return false
+        return withFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) { play(first, parts, rate) }
     }
 
     fun close() {
@@ -241,6 +248,69 @@ class Sound(private val context: Context) {
         } finally { track.release() }
     }
 
+    private suspend fun play(first: ByteArray, more: ReceiveChannel<ByteArray>, rate: Int): Boolean {
+        val format = AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
+        val least = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val track = try {
+            AudioTrack.Builder().setAudioAttributes(attributes(inCall = false)).setAudioFormat(format).setTransferMode(AudioTrack.MODE_STREAM)
+                .setBufferSizeInBytes(maxOf(least, rate / 4 * 2)).build()
+        } catch (e: UnsupportedOperationException) {
+            Log.w("Aurafall", "Can't play the reply as it comes", e)
+            return false
+        }
+        return whilePluggedIn { isUnplugged ->
+            withContext(Dispatchers.IO) {
+                try {
+                    track.play()
+                    var written = 0
+                    var part: ByteArray? = first
+                    while (part != null) {
+                        var at = 0
+                        while (at < part.size) {
+                            ensureActive()
+                            if (isUnplugged.isCompleted) return@withContext true
+                            // Never waits in there, so that stopping takes effect at once.
+                            val count = track.write(part, at, part.size - at, AudioTrack.WRITE_NON_BLOCKING)
+                            if (count < 0) {
+                                Log.w("Aurafall", "Can't play the reply ($count)")
+                                return@withContext true
+                            }
+                            at += count
+                            if (at < part.size) delay(TICK_MS)
+                        }
+                        written += part.size / 2
+                        part = more.receiveCatching().getOrNull()
+                    }
+                    // A short sound only starts once the buffer is full, and `stop` would forget how far it is: silence pushes the last word out.
+                    val silence = ByteArray(rate / 10 * 2)
+                    withTimeoutOrNull(written * 1_000L / rate + VOICE_MS) {
+                        while (track.playbackHeadPosition < written && !isUnplugged.isCompleted) {
+                            track.write(silence, 0, silence.size, AudioTrack.WRITE_NON_BLOCKING)
+                            delay(TICK_MS)
+                        }
+                    }
+                    true
+                } finally {
+                    try { track.pause(); track.flush() } catch (_: IllegalStateException) { }
+                    track.release()
+                }
+            }
+        }
+    }
+
+    /** Runs [play] and tells it when the headphones go: then not out loud for everyone, as it can still be read in the app. */
+    private suspend fun <T> whilePluggedIn(play: suspend (CompletableDeferred<Unit>) -> T): T {
+        val isUnplugged = CompletableDeferred<Unit>()
+        val unplugged = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                Log.i("Aurafall", "Headphones gone, so the reply stops")
+                isUnplugged.complete(Unit)
+            }
+        }
+        context.registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        try { return play(isUnplugged) } finally { context.unregisterReceiver(unplugged) }
+    }
+
     /** False if Android can't play it. */
     private suspend fun play(recording: ByteArray): Boolean {
         val player = MediaPlayer()
@@ -322,5 +392,6 @@ class Sound(private val context: Context) {
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID)
         const val HEADSET_MS = 3_000L
         const val VOICE_MS = 5_000L
+        const val TICK_MS = 20L
     }
 }

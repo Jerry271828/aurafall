@@ -35,7 +35,7 @@ final class PhoneLink: ObservableObject {
     private var agentAlerts: [UUID: [AgentAlert]] = UserDefaults.app.data(forKey: PhoneLink.agentAlertsKey)
         .flatMap { try? JSONDecoder().decode([UUID: [AgentAlert]].self, from: $0) } ?? [:]
 
-    private var speeches: [(id: String, phone: UUID, sound: Task<Data?, Never>)] = []
+    private var speeches: [PhoneSpeech] = []
     private var answers: [String: (at: Date, work: Task<PhoneAnswer, Never>)] = [:]
     private struct Stream { let connection: PhoneConnection, phone: UUID; var last: NSDictionary?, isStuck = false }
     private var streams: [Stream] = []
@@ -48,10 +48,10 @@ final class PhoneLink: ObservableObject {
     var words: ([Float], @escaping ([Float]) async throws -> String?) async throws -> (text: String?, who: VoiceCheck.Verdict) = { try await OwnWords().words(in: $0, by: $1) }
     var mayUnlock: ([Float]) async -> Bool = { await Session.shared.unlocker.mayUnlock($0) }
     var canHear: () async -> Bool = { await Dictation.shared.isLoaded(within: 15) }
-    var voice: () -> ((String) async throws -> [Float])? = PhoneLink.kokoro
+    var voice: () -> PhoneSpeech.Reader? = PhoneLink.kokoro
     var hearChinese: ([Float]) async throws -> String = { try await ChineseSpeech.transcribe($0) }
     var chineseProblem: () async -> String? = { await ChineseSpeech.shared.problem() }
-    var chineseVoice: () -> ((String) async throws -> [Float])? = { ChineseVoice.phoneReader() }
+    var chineseVoice: () -> PhoneSpeech.Reader? = { ChineseVoice.phoneReader().map { read in { text, part in part(try await read(text)) } } }
     /// For phones that leave the language to the Mac.
     var recognize: ([Float]) async throws -> Heard = { try await ChineseSpeech.recognize($0) }
 
@@ -137,13 +137,14 @@ final class PhoneLink: ObservableObject {
         session = nil
         endItsWork()
         phones.endCode()
-        speeches.forEach { $0.sound.cancel() }
+        speeches.forEach { $0.cancel() }
         speeches = []
     }
 
     /// Forgets a phone, closes what it has open and ends what it had asked for.
     func remove(_ id: UUID) {
         phones.remove(id)
+        followers.remove(id)
         if agentAlerts.removeValue(forKey: id) != nil { agentAlertsChanged() }
         server.drop(id)
         ScreenWatch.shared.end(id)
@@ -236,7 +237,9 @@ final class PhoneLink: ObservableObject {
             connection.phone = nil   // so that this answer still gets through
             remove(phone.id)
             return .done
-        default: return await speech(String(r.path.dropFirst(Self.speechPath.count)), for: phone.id)
+        default:
+            let id = String(r.path.dropFirst(Self.speechPath.count))
+            return if id.hasSuffix(Self.partsPath) { await pour(String(id.dropLast(Self.partsPath.count)), after: r.headers["x-from"], for: phone.id, on: connection) } else { await speech(id, for: phone.id) }
         }
     }
 
@@ -301,6 +304,7 @@ final class PhoneLink: ObservableObject {
         default: return .error(415, "Only speech or text can be sent.")
         }
         let trimmed = said.trimmingCharacters(in: .whitespacesAndNewlines), text = WakeName(AppSettings.shared.wakeName).rest(of: trimmed) ?? trimmed
+        if r.headers["x-parts"] != nil { followers.insert(phone) } else { followers.remove(phone) }
         guard !text.isEmpty else { return .json(["status": "nothing", "heard": ""]) }
         guard phones.contains(phone) else { return .error(401, "This phone isn't paired with this Mac any more.") }   // removed meanwhile
         phones.noteLanguage(language, of: phone)
@@ -380,21 +384,36 @@ final class PhoneLink: ObservableObject {
     /// Tells the phone that asked, instead of saying it aloud at the Mac.
     func say(_ text: String?) {
         guard let phone = origin, let text = (text?.plainText).map(language.own), !text.isEmpty else { return }
-        var speech: String?
-        let written = Language.of(text, expecting: language), isChinese = written.isChinese
-        if let voice = isChinese ? chineseVoice() : voice() {
-            let id = UUID().uuidString, spoken = Self.shortened(text, to: isChinese ? Self.maxSpokenChinese : Self.maxSpoken)
-            speeches.append((id, phone, Task {
-                do { return Wave.encode(try await voice(spoken), rate: Self.speechRate) } catch {
-                    if !Task.isCancelled { NSLog("Aurafall phone: no speech, so the phone reads the reply itself: \(error)") }
-                    return nil
-                }
-            }))
-            speeches.dropLast(Self.speechesKept).forEach { $0.sound.cancel() }
-            speeches = speeches.suffix(Self.speechesKept)
-            speech = id
-        }
-        reply = (text, speech)
+        let speech = read(text, to: phone)
+        speech?.script.end()
+        reply = (text, speech?.id)
+    }
+
+    private func read(_ text: String, to phone: UUID) -> PhoneSpeech? {
+        let isChinese = Language.of(text, expecting: language).isChinese
+        guard let voice = isChinese ? chineseVoice() : voice() else { return nil }
+        let script = Script(limit: isChinese ? Self.maxSpokenChinese : Self.maxSpoken), speech = PhoneSpeech(script, for: phone, reader: voice)
+        script.add(text)
+        speeches.append(speech)
+        speeches.dropLast(Self.speechesKept).forEach { $0.cancel() }
+        speeches = speeches.suffix(Self.speechesKept)
+        return speech
+    }
+
+    /// Phones whose app plays a reply as it is made. For any other, `reply` and `speech` only change together, once all is known.
+    private var followers: Set<UUID> = []
+
+    /// The first sentences of a reply that Claude is still writing. See `Speaker.begin`.
+    func begin(_ text: String) -> Script? {
+        guard let phone = origin, followers.contains(phone), !text.isEmpty, let speech = read(text, to: phone) else { return nil }
+        reply = (text, speech.id)
+        return speech.script
+    }
+
+    /// All of the text that goes with a speech begun earlier, if the phone is still on it.
+    func replyIsWhole(_ text: String, _ script: Script) {
+        guard let id = reply?.speech, speeches.contains(where: { $0.id == id && $0.script === script }) else { return }
+        reply = (text, id)
     }
 
     /// A deliberate handoff from the Mac. Never move a pending confirmation.
@@ -459,28 +478,32 @@ final class PhoneLink: ObservableObject {
         return start.lastIndex { ".!?。！？".contains($0) }.map { String(start[...$0]) } ?? String(start)
     }
 
-    private static let speechRate = 24_000
-    static func kokoro() -> ((String) async throws -> [Float])? {
+    static func kokoro() -> PhoneSpeech.Reader? {
         guard NaturalVoice.shared.state == .ready else { return nil }
         let id = NaturalVoice.id(chosen: AppSettings.shared.voiceID) ?? NaturalVoice.voices[0].id
-        return { text in
-            var samples: [Float] = []
-            for try await part in NaturalVoice.shared.synthesize(text, voice: id) { samples += part.samples }
-            return samples
-        }
+        return { text, part in for try await next in NaturalVoice.shared.synthesize(text, voice: id) { part(next) } }
     }
 
     /// Waits until the reply has been turned into sound, so the phone can ask for it at once.
     private func speech(_ id: String, for phone: UUID) async -> PhoneAnswer {
-        if let queued = speeches.first(where: { $0.id == id && $0.phone == phone }), let wav = await queued.sound.value {
+        if let wav = await speeches.first(where: { $0.id == id && $0.phone == phone })?.whole() {
             return PhoneAnswer(type: "audio/wav", body: wav)
         }
         if let alert = agentAlerts[phone]?.first(where: { $0.id.uuidString == id }),
            let read = alert.language.isChinese ? chineseVoice() : voice(),
-           let samples = try? await read(alert.spoken(AgentJobs.shared.ongoing(for: phone))) {
-            return PhoneAnswer(type: "audio/wav", body: Wave.encode(samples, rate: Self.speechRate))
+           let wav = await PhoneSpeech(Script(alert.spoken(AgentJobs.shared.ongoing(for: phone))), for: phone, reader: read).whole() {
+            return PhoneAnswer(type: "audio/wav", body: wav)
         }
         return .error(404, "That reply is gone.")
+    }
+
+    private static let partsPath = "/parts"
+    /// The reply while it is still being turned into sound, so that the phone can begin with the first sentence. See `PhoneSpeech.pieces`.
+    private func pour(_ id: String, after sent: String?, for phone: UUID, on connection: PhoneConnection) async -> PhoneAnswer? {
+        guard let start = Int(sent ?? "0"), start >= 0, start % 2 == 0 else { return .error(400, "That request isn't complete.") }
+        guard let speech = speeches.first(where: { $0.id == id && $0.phone == phone }) else { return .error(404, "That reply is gone.") }
+        await connection.pour("application/octet-stream", linger: server.deadlines.linger, speech.pieces(from: start))
+        return nil
     }
 
     // MARK: State
