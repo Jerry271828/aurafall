@@ -408,7 +408,7 @@ final class Voice {
 
     /// Said again while it is already listening, its name isn't part of the request.
     private func withoutName(_ text: String) -> String {
-        if AppSettings.shared.wakeByName, let rest = Self.name.rest(of: text) ?? Self.name.rest(ofChinese: text) {
+        if AppSettings.shared.wakeByName, let rest = Self.name.rest(of: text) ?? Self.name.rest(ofChinese: text) ?? (Self.name.isAlone(text) ? "" : nil) {
             heardItsName()
             return rest
         }
@@ -441,7 +441,12 @@ final class Voice {
         if tap.isOnlyNear, follower == nil { farWords = count; return }
         let near = farWords == 0 ? words : words.split(separator: " ").dropFirst(farWords).joined(separator: " ")
         let text = withoutName(HeardNames.correct(near))
-        guard !Self.words(text).isEmpty || words.isEmpty else { return }   // only its name, or a full stop
+        if AppSettings.shared.wakeByName, Self.words(text).isEmpty || Self.name.isBeginning(text) {   // only its name so far. Half of it must not stay behind as a request.
+            if mandarin == nil { forgetLiveText() }   // the live text of Chinese is English nonsense
+            if !Self.words(words).isEmpty { follow() }
+            return
+        }
+        guard !Self.words(text).isEmpty || words.isEmpty else { return }   // a full stop
         guard follower != nil || tap.isAudible else { return }   // it finds a "yeah" in the noise of a silent room too
         let session = Session.shared
         if isOwner, !ear.isCut, mandarin == nil { session.input = text }
@@ -482,6 +487,7 @@ final class Voice {
     private func followRequest() async {
         let session = Session.shared, began = Date()
         ear = OwnWords(isRest: began.timeIntervalSince(othersGoOnAt) < Self.breath)
+        var isNameAlone = false
         var transcript: String?, isInstant = false, looked = 0, hasBegun = false, who = VoiceCheck.Verdict.off, nextEar = began + Self.earEvery, wentOnAt = Date.distantPast
         mandarin = nil
         func startOver() {
@@ -524,6 +530,7 @@ final class Voice {
                 guard !Task.isCancelled else { return }
                 guard tap.lastLoud == voiceEnd else { startOver(); continue }
                 var text = heard.text.map { withoutName($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                isNameAlone = AppSettings.shared.wakeByName && heard.text.map { Self.name.isAlone($0) || Self.name.rest(ofChinese: $0) == "" } == true
                 // Others in the room can turn "bye" or "scroll down" into something else, so a short one is also looked at on its own.
                 var isolated: String?
                 if !ear.isCut, tap.isOnlyNear, said.count < AudioTap.shortRequest, let all = text, !session.isInstant(all) {
@@ -590,9 +597,12 @@ final class Voice {
                 session.input = ""
                 return session.leave(aloud: true)
             }
-            if transcript == "" {   // only its name
+            if transcript == "" {   // only its name, or its own "Hi!"
+                let nameEnded = tap.lastLoud
                 _ = tap.takeSamples()
-                return ignoreNoise()
+                ignoreNoise()
+                if isNameAlone, who.isObeyed, Speaker.shared.answersToItsName { greeting = Task { await greet(after: nameEnded) } }   // it is awake already, but whoever calls it can't know that
+                return
             }
             if isInstant || hasWords {
                 if tap.quietTime >= Self.pause(after: transcript ?? liveText, instant: isInstant) { return await endRequest(transcript, by: who) }
@@ -600,7 +610,15 @@ final class Voice {
         }
     }
 
+    /// Takes back what the live text has put in the bar. What the user typed there stays.
+    private func forgetLiveText() {
+        let session = Session.shared
+        if !session.input.isEmpty, session.input == liveText || session.input == mandarin { session.input = "" }
+        liveText = ""
+    }
+
     private func ignoreNoise() {
+        forgetLiveText()   // or it would count as words the next time there is a noise, and keep replies from being read out
         ear = OwnWords()
         follower = nil
         Agent.shared.opened = []

@@ -47,6 +47,19 @@ struct WakeName {
             .min { distance(words[start...$0]) < distance(words[start...$1]) }
     }
 
+    /// The name and nothing else, with or without a greeting: whoever says that wants to know if anybody is there.
+    func isAlone(_ text: String) -> Bool {
+        let words = Self.words(text).map(\.text)
+        return rest(of: text) == "" || !words.isEmpty && (matches(words.joined()) || words.allSatisfy(matches))
+    }
+
+    /// Live text on its way to being only a greeting and the name: "Hey", "Hey, Jar". `isGreeted`: the greeting was left out already.
+    func isBeginning(_ text: String) -> Bool {
+        let words = Self.words(text).map(\.text)
+        guard let first = words.first, Self.greetings.contains(first), words.count > 1 else { return words.count == 1 && words[0].count > 1 && letters.hasPrefix(words[0]) }
+        return letters.hasPrefix(words.dropFirst().joined())
+    }
+
     /// Said anywhere, whatever came before it: enough where something else has already heard a greeting, which is often taken for another word ("Say Jarvis").
     func isIn(_ text: String) -> Bool {
         rest(of: text) != nil || Self.words(text).contains { matches($0.text) }   // one word: "the jar is" isn't it
