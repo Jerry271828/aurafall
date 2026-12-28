@@ -88,6 +88,9 @@ public sealed class Agent : IDisposable
         server.IsFinished = () => isFinished;
     }
 
+    /// What background jobs have finished since Claude last heard.
+    public Func<string?> News { get; set; } = () => null;
+
     /// Raised once the user has been told how it went, although Claude may still look whether that is right. What they do with the mouse now isn't taking over.
     public event Action? Told;
 
@@ -187,7 +190,8 @@ public sealed class Agent : IDisposable
             var past = hasForgotten && history.Count > 1
                 ? "[Recent conversation, oldest first. It is context; follow-ups like \"do it again\" refer to it.\n" + string.Join('\n', history.SkipLast(1)) + "]\n\n" : "";
             hasForgotten = false;
-            var meanwhile = aside.Count > 0 && past.Length == 0 || aside.Any(a => a.StartsWith("Jarvis ran")) ? "[Meanwhile, without you:\n" + string.Join('\n', aside) + "]\n\n" : "";
+            if (News() is { } news) aside.Add(news);
+            var meanwhile = aside.Count > 0 && past.Length == 0 || aside.Any(a => a.StartsWith("Jarvis ran") || a.StartsWith("Background agents")) ? "[Meanwhile, without you:\n" + string.Join('\n', aside) + "]\n\n" : "";
             aside.Clear();
             await Write(past + meanwhile + text, screen);
         }

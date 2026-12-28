@@ -47,6 +47,7 @@ internal static partial class Native
     [LibraryImport("user32.dll", EntryPoint = "GetWindowTextW", StringMarshalling = StringMarshalling.Utf16)] private static partial int GetWindowText(nint window, [Out] char[] text, int size);
     [LibraryImport("user32.dll", EntryPoint = "GetClassNameW", StringMarshalling = StringMarshalling.Utf16)] private static partial int GetClassName(nint window, [Out] char[] text, int size);
     [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static partial nint GetWindowLong(nint window, int index);
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static partial nint SetWindowLong(nint window, int index, nint value);
     [LibraryImport("user32.dll")] public static partial nint GetAncestor(nint window, uint which);
     [LibraryImport("user32.dll")] public static partial nint WindowFromPoint(Point point);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool ShowWindow(nint window, int how);

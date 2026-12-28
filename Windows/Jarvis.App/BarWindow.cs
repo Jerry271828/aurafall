@@ -25,6 +25,7 @@ internal sealed class BarWindow : Window
     private readonly DispatcherTimer reading = new();
     private nint appBefore;
     private Guid shownQuestion;
+    private readonly WrapPanel jobRow = new() { Visibility = Visibility.Collapsed };
 
     public event Action<string>? Asked;
     public event Action? Stopped, WantsSettings;
@@ -76,6 +77,7 @@ internal sealed class BarWindow : Window
         all.Children.Add(row);
         all.Children.Add(question);
         all.Children.Add(replyArea);
+        all.Children.Add(jobRow);
         Content = new Border { Child = all, Background = Look.Panel, BorderBrush = Look.Edge, BorderThickness = new(1), CornerRadius = new(16), Padding = new(14, 10, 14, 12) };
 
         input.PreviewKeyDown += OnKey;
@@ -94,6 +96,30 @@ internal sealed class BarWindow : Window
         IsVisibleChanged += (_, _) => { if (!IsVisible) taking?.Cancel(); };
         FocusManager.SetFocusedElement(this, input);
         Refresh();
+    }
+
+    /// Background jobs under the bar: a click shows what came of one, the × stops it or clears it away.
+    public void Show(AgentJobs jobs)
+    {
+        jobRow.Children.Clear();
+        foreach (var job in jobs.All)
+        {
+            var name = job.Brief.Length > 26 ? job.Brief[..26] + "…" : job.Brief;
+            var chip = Look.Button((job.State switch { AgentJob.States.Running => "◌ ", AgentJob.States.Done => "✓ ", _ => "! " }) + name, () => session.Reply = job.State switch
+            {
+                AgentJob.States.Running => $"Claude is working on: {job.Task}",
+                AgentJob.States.Done => job.Result.Length > 0 ? job.Result : job.Ending,
+                _ => $"Claude couldn't finish: {job.Result}",
+            });
+            chip.ToolTip = job.Folder ?? "A question";
+            AutomationProperties.SetName(chip, $"Background job {job.Brief}, {job.State}");
+            var close = Look.Button("×", () => jobs.Dismiss(job.Id));
+            AutomationProperties.SetName(close, (job.State == AgentJob.States.Running ? "Stop " : "Clear ") + job.Brief);
+            (chip.Margin, close.Margin) = (new(0, 10, 2, 0), new(0, 10, 10, 0));
+            jobRow.Children.Add(chip);
+            jobRow.Children.Add(close);
+        }
+        jobRow.Visibility = If(jobs.All.Count > 0);
     }
 
     private void OnKey(object sender, KeyEventArgs e)

@@ -35,6 +35,7 @@ public static class ToolCatalog
         new("browser_switch_tab", "Go to a tab by its number from browser_tabs.", Needed("tab", "integer")),
         new("browser_back", "Go back."), new("browser_forward", "Go forward."), new("browser_reload", "Load the page again."),
         new("browser_read", "Read the text of the open page."),
+        new("point_out", "Point at something on the user's screen: draws around it and puts your text in a small box beside it, with an arrow. Follows it when it moves and goes away by itself once read. Give index, or x and y of its middle with width and height.", new("index", "integer"), new("x", "number"), new("y", "number"), new("width", "number"), new("height", "number"), Needed("text", "string", "a few words; \"1. Click here\" shows the number as a badge"), new("shape", "string", "rect (default), circle, underline or dot")),
         new("show_text", "Show text in the bar while you go on.", Needed("text", "string")),
         new("set_status", "Say in 2 to 4 words what you are doing, for a long task.", Needed("label", "string")),
         new("remember", "Save a short note about the user's lasting preferences for later sessions.", Needed("note", "string")),
@@ -61,6 +62,31 @@ public static class ToolCatalog
             Describe("confirm_action", "REQUIRED before anything that sends (messages, mail, posts, forms), buys, pays, deletes, or closes unsaved work. Shows the user what you are about to do and waits for their yes; without one the answer is no. The steps run at once after a yes, and never otherwise.",
                 new() { ["description"] = Property_("string", "exactly what will happen, with names, amounts and what is sent, e.g. 'Send \"See you at 3\" to Alex in Slack'"), ["steps"] = steps.DeepClone() }, "description", "steps"),
             SettingsByName.Definition,
+            Describe("start_agents", "Start Claude Code jobs in the background, all at the same time, and return immediately. With a folder the agent codes there: it can read, edit and run tests (the user is asked first, so don't ask yourself). Without one it just answers a question.",
+                new()
+                {
+                    ["agents"] = new JsonObject
+                    {
+                        ["type"] = "array", ["description"] = "1 to 4 jobs",
+                        ["items"] = new JsonObject
+                        {
+                            ["type"] = "object", ["required"] = new JsonArray("task"),
+                            ["properties"] = new JsonObject
+                            {
+                                ["task"] = Property_("string", "complete, self-contained instructions"),
+                                ["title"] = Property_("string", "a short label in the user's language, up to six words, without paths and private details"),
+                                ["folder"] = Property_("string", "full path of the project folder for coding work; leave it out for a question"),
+                            },
+                        },
+                    },
+                    ["say"] = Property_("string", "your final reply, when starting these finishes the request"),
+                }, "agents"),
+            Describe("agent_results", "Get what the background agents have produced.", new()
+            {
+                ["wait_seconds"] = Property_("number", "wait up to this long for those that run, 0 to 300 (default 0)"),
+                ["ids"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "integer" }, ["description"] = "only these jobs" },
+                ["first"] = Property_("boolean", "return as soon as any of them ends"),
+            }),
         ];
     }
 

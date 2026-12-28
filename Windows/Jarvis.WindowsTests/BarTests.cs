@@ -178,6 +178,45 @@ public sealed class BarTests
         await Desk.Until(() => escaped == 1, "Esc is noticed");
     });
 
+    /// Drawn over everything, but clicks go through, it stays out of Claude's pictures, and it goes once the user did what was shown.
+    [Fact] public void PointsAtThings() => Desk.Run(async () =>
+    {
+        await Desk.CloseMenus();
+        using var window = new TestWindow();
+        await window.Ready();
+        using var pointer = new Pointer();
+        var front = Native.GetForegroundWindow();
+        var frame = Native.FrameOf(front);
+        var target = new ScreenRect(frame.X + 60, frame.Y + 80, 120, 30);
+        pointer.Show(new(target, "1. Click here to save your work"));
+        pointer.Show(new(new(target.X, target.Y + 140, 90, 24), "购物清单在这里") { Shape = PointedOut.Shapes.Circle });
+        await Task.Delay(700);
+        Assert.Equal(front, Native.GetForegroundWindow());
+        Assert.Equal(front, Native.GetAncestor(Native.WindowFromPoint(new() { X = target.Center.X, Y = target.Center.Y }), 2));
+        Desk.Draw(System.Windows.PresentationSource.CurrentSources.OfType<System.Windows.Interop.HwndSource>().Select(s => s.RootVisual).OfType<Pointer.Layer>().Single(), "pointing");
+        pointer.Clicked(target.Center);
+        Assert.Equal(1, pointer.Count);
+        pointer.Scrolled();
+        Assert.Equal(0, pointer.Count);
+    });
+
+    [Fact] public void ShowsBackgroundJobs() => Desk.Run(async () =>
+    {
+        var folder = Directory.CreateTempSubdirectory("jarvis-jobs-").FullName;
+        var store = new SettingsStore(folder);
+        store.Change(s => s with { ClaudePath = Desk.Fake });
+        var session = new Session();
+        var bar = new BarWindow(session);
+        using var jobs = new AgentJobs(store, new KeysInMemory(), folder);
+        jobs.Changed += () => bar.Show(jobs);
+        bar.Open(toType: false);
+        jobs.Start([new(0, "sleep 30000", null, "Fix the login bug"), new(0, "answer The answer is 42", null, "A question")], null);
+        await Desk.Until(() => jobs.All.Count(j => j.State == AgentJob.States.Done) == 1, "the question is answered");
+        await Task.Delay(300);
+        Desk.Draw(bar, "bar-jobs");
+        bar.Close();
+    });
+
     [Fact] public void KeysAreKeptByWindows()
     {
         var keys = new Credentials("Jarvis test: ");

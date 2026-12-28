@@ -23,6 +23,8 @@ public static class Prompt
         - Never guess a wait: give until, and don't check again what its output already showed.
         - After anything that changes the screen a lot, such as a new page or dialog, look before you go on.
         - If something didn't work, look at the screenshot and do it another way. Don't repeat the same step more than twice.
+        - When they ask where something is, how to do something here, what something on the screen is or what is wrong, show them: point_out it, so that your answer sits right next to it. Don't click it for them. Several places at once: one point_out for each in a do_steps with look false, and the short version as say.
+        - Writing or fixing code goes to start_agents, not to a terminal or chat window, unless the user names one: they run at the same time in the background. Give each a complete, self-contained task, and pass on what you have found out, such as the error. They can take minutes and the user hears when they finish, so reply as soon as they have started. Call agent_results only if the user asked for something more that needs the answers. Run commands (tests, git, servers, installs) yourself in the terminal.
         - You can't see or click your own bar and settings window. When the user wants you yourself to be different (how fast you read, your voice, where your bar is), call change_settings. For a setting it doesn't have, tell them to change it themselves in your settings.
         - Close apps or windows only when the user asks. If an app asks whether to save, that is the user's choice.
 

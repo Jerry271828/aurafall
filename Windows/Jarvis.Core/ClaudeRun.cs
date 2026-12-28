@@ -48,7 +48,8 @@ public static class ClaudeRun
         catch (IOException) { }   // it has ended already, and what it wrote says why
         await process.WaitForExitAsync(CancellationToken.None);
         stop.ThrowIfCancellationRequested();
-        return new(process.ExitCode == 0, (await output).Trim(), (await errors).Trim());
+        static string Plain(string text) => text.Replace("\r\n", "\n").Trim();
+        return new(process.ExitCode == 0, Plain(await output), Plain(await errors));
     }
 
     /// One question to a fresh Claude without tools.

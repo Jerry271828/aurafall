@@ -29,6 +29,9 @@ internal sealed class Watch : IDisposable
     private const long TypingTime = 1500;
     private long typedAt = long.MinValue / 2;
     private bool isTabTaken;
+    /// The user pressed a mouse button, or scrolled. Raised on the watching thread.
+    public event Action<ScreenPoint>? Clicked;
+    public event Action? Scrolled;
     /// Esc, anywhere. Raised on the watching thread.
     public event Action? Escaped;
 
@@ -90,6 +93,7 @@ internal sealed class Watch : IDisposable
             {
                 bool isOnJarvis = IsJarvis(Native.WindowFromPoint(e.At));
                 if (message == 0x0200) takeover.Moved(new(e.At.X, e.At.Y), isOnJarvis); else takeover.Used(isOnJarvis);
+                if (message is 0x0201 or 0x0204) Clicked?.Invoke(new(e.At.X, e.At.Y)); else if (message is 0x020A or 0x020E) Scrolled?.Invoke();
             }
         }
         return Native.CallNextHookEx(0, code, message, data);

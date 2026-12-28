@@ -30,6 +30,8 @@ internal sealed class Host : IDisposable
     private SpokenReplies? replies;
     private PhoneServer? phone;
     private Routines? routines;
+    private AgentJobs? jobs;
+    private Pointer? pointer;
     private readonly Sounds sounds = new();
     private readonly IKeyStore keys;
     private bool isOver;
@@ -64,6 +66,16 @@ internal sealed class Host : IDisposable
         routines = new(settings.Folder);
         agent.Use(tools, routines, () => machine.Front()?.App, () => phone?.IsPhonesTurn == true);
         agent.Told += takeover.Disarm;
+        jobs = new(settings, keys, Path.Combine(local, "jobs"));
+        jobs.Changed += () => bar.Show(jobs);
+        jobs.Ended += job => Announce(job.Ending);
+        tools.Jobs = jobs;
+        agent.News = jobs.News;
+        pointer = new() { IsBusy = () => session.IsWorking || session.IsSpeaking, Now = async e => await machine.Now(e, CancellationToken.None) };
+        tools.Point = pointer.Show;
+        watch.Clicked += at => app.Dispatcher.BeginInvoke(() => pointer.Clicked(at));
+        watch.Scrolled += () => app.Dispatcher.BeginInvoke(pointer.Scrolled);
+        announcing.Tick += (_, _) => AnnounceNext();
         server.List = ToolCatalog.List;
         // The tools belong to the thread of the bar, and each call to the request that is under way when it comes in.
         server.Call = (name, arguments, key, id) => app.Dispatcher.InvokeAsync(() => server.IsCurrent(key) ? tools.Call(name, arguments, agent.Pass, id) : throw new StoppedException()).Task.Unwrap();
@@ -142,9 +154,33 @@ internal sealed class Host : IDisposable
     /// Stop, from the bar or the icon: also what is being said or understood.
     private void Stop()
     {
+        if (session.IsWorking) jobs?.CancelAll();   // stopping in the middle of something means everything
+        pointer?.Clear();
         talk?.Cancel();
         replies?.Stop();
         agent?.Stop();
+    }
+
+    // MARK: What ended by itself
+
+    private readonly Queue<string> announcements = new();
+    private readonly DispatcherTimer announcing = new() { Interval = TimeSpan.FromSeconds(1) };
+
+    /// Told as soon as nothing else is going on: never into a request, a question or an answer.
+    private void Announce(string words)
+    {
+        announcements.Enqueue(words);
+        announcing.Start();
+    }
+
+    private void AnnounceNext()
+    {
+        if (announcements.Count == 0) { announcing.Stop(); return; }
+        if (session.IsWorking || session.IsSpeaking || session.IsListening || agent?.IsBusy == true) return;
+        var words = announcements.Dequeue();
+        session.Reply = words;
+        bar?.Open(toType: false);
+        replies?.Answered(words);
     }
 
     /// Phones may connect only while the user has switched it on, and only on 127.0.0.1.
@@ -266,6 +302,7 @@ internal sealed class Host : IDisposable
         if (Words.IsStop(text)) { Stop(); return; }   // also when something waits for an answer
         replies?.Stop();
         if (session.TakeAnswer(text)) return;
+        pointer?.Clear();
         takeover.Forget();
         if (agent!.IsBusy) agent.Stop();
         takeover.IsWorking = true;
@@ -276,6 +313,9 @@ internal sealed class Host : IDisposable
     {
         if (isOver) return;
         isOver = true;
+        announcing.Stop();
+        jobs?.Dispose();
+        pointer?.Dispose();
         agent?.Dispose();
         talk?.Cancel();
         microphone?.Dispose();
