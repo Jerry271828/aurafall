@@ -44,6 +44,27 @@ jobs:
           path: pictures
           if-no-files-found: ignore
           retention-days: 7
+  speech:
+    name: Speech (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      JARVIS_SPEECH_MODELS: ${{ github.workspace }}\models
+      JARVIS_SPEECH_SAMPLES: ${{ github.workspace }}\samples
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: models
+          key: moonshine-base-en-052b0798
+      - name: Computer-made speech and the model
+        shell: powershell
+        run: ./Windows/Jarvis.Tests/speech-samples.ps1 -Samples "$env:JARVIS_SPEECH_SAMPLES" -Models "$env:JARVIS_SPEECH_MODELS"
+      - run: dotnet test Windows/Jarvis.Tests --filter "FullyQualifiedName~SpeechTests" --logger "console;verbosity=normal"
   app:
     name: App (${{ matrix.arch }})
     strategy:
