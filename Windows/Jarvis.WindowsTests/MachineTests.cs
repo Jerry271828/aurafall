@@ -242,8 +242,15 @@ public sealed class AppsTests : WithMachine
         Assert.Contains("Opened", await s.Well("""{"open_app": "Notepad"}"""));
         try
         {
-            await s.Well("""{"wait": {"seconds": 2}}, {"type_text": "Shopping list\nMilk and bread\n你好"}, {"wait": {"until": "Milk and bread", "seconds": 5}}""");
+            await s.Well("""{"wait": {"seconds": 2}}, {"type_text": "Shopping list\nMilk and bread\n你好"}""");
             Desk.Shoot("notepad");
+            var written = await s.Machine.ReadText(s.Machine.Front()!, TimeSpan.FromSeconds(3), default);
+            Assert.Contains("Shopping list\nMilk and bread\n你好", written);
+            // Long, and with everything a keyboard may or may not have.
+            var text = string.Concat(Enumerable.Range(1, 12).Select(i => $"Line {i}: The Quick brown fox, “jumps” over 30% of {{lazy}} dogs @ café; 今天天气很好 🎉 "));
+            var typed = await s.Tools.Call("do_steps", new() { ["steps"] = new JsonArray(new JsonObject { ["press_keys"] = "ctrl+a" }, new JsonObject { ["type_text"] = text }) }, s.Gate.Pass);
+            Assert.False(typed.IsError || typed.Text.Contains(Typist.Doubt), typed.Text[..Math.Min(500, typed.Text.Length)]);
+            Assert.Contains(text.Trim(), await s.Machine.ReadText(s.Machine.Front()!, TimeSpan.FromSeconds(3), default));
             Assert.Equal("Notepad", s.Machine.Front()!.App, ignoreCase: true);
             await s.Well("""{"quit_app": "Notepad"}""");
             await Task.Delay(1000);

@@ -18,6 +18,8 @@ internal static partial class Native
     [LibraryImport("user32.dll")] public static partial short GetAsyncKeyState(int code);
     [LibraryImport("user32.dll", EntryPoint = "VkKeyScanExW")] public static partial short VkKeyScanEx(ushort character, nint layout);
     [LibraryImport("user32.dll")] public static partial nint GetKeyboardLayout(uint thread);
+    [LibraryImport("user32.dll")] public static partial short GetKeyState(int code);
+    [LibraryImport("user32.dll", EntryPoint = "MapVirtualKeyExW")] public static partial uint MapVirtualKeyEx(uint code, uint type, nint layout);
     [LibraryImport("user32.dll", EntryPoint = "MapVirtualKeyW")] public static partial uint MapVirtualKey(uint code, uint type);
 
     public const uint MouseMove = 0x0001, LeftDown = 0x0002, LeftUp = 0x0004, RightDown = 0x0008, RightUp = 0x0010, Wheel = 0x0800, SidewaysWheel = 0x1000, WholeDesk = 0x4000, Absolute = 0x8000;

@@ -11,6 +11,7 @@ public abstract class WithJarvis
 
     private protected static void Run(Func<RunningJarvis, AutomationElement, TestWindow, Task> test) => Desk.Run(async () =>
     {
+        await Desk.CloseMenus();
         using var window = new TestWindow();
         await window.Ready();
         using var jarvis = new RunningJarvis();

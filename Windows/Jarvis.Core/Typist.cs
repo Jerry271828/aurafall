@@ -10,7 +10,7 @@ public sealed class Typist(IMachine machine, TimeProvider? clock = null)
     /// How long the text may take to show up, and how long nothing may change before that counts as the end of it.
     public static readonly TimeSpan ArrivalPatience = TimeSpan.FromSeconds(1.5), StillFor = TimeSpan.FromSeconds(0.5);
     private static readonly TimeSpan pause = TimeSpan.FromMilliseconds(50), refusalLasts = TimeSpan.FromMinutes(1);
-    public const string Doubt = "Typed, but the text box doesn't show it, so look whether it is really there. If it isn't, click into the box and type it again.";
+    public const string Doubt = "Typed, but the text box doesn't show exactly this text. Look at what is in it. If it is wrong or missing, put it right, for example with ctrl+a and typing it again.";
 
     private readonly TimeProvider clock = clock ?? TimeProvider.System;
     /// Where typing was refused last. A page that never tells of its boxes mustn't keep the user from typing there, so it is refused only once.
@@ -25,8 +25,8 @@ public sealed class Typist(IMachine machine, TimeProvider? clock = null)
         var (after, state) = await Arrival(text, old, pass);
         if (state.Kind == TypedText.States.Arrived) return Outcome.Arrived;
 
-        // Several lines can mean anything, such as a list that numbers itself. Those are only looked at, never put right.
-        if (text.Contains('\n')) return Outcome.Unchecked;
+        // Several lines can mean anything, such as a list that numbers itself. Those are never put right here: Claude has to look.
+        if (text.Contains('\n')) return Outcome.Doubtful;
         switch (state.Kind)
         {
             case TypedText.States.Missing: await machine.Type(state.Rest, softBreaks, pass); break;
@@ -36,7 +36,7 @@ public sealed class Typist(IMachine machine, TimeProvider? clock = null)
                 break;
             case TypedText.States.Nothing:   // not typed again: with an app that doesn't tell, it would be there twice
                 return after.IsWeb ? throw new ToolException("The text box is unchanged, so the text probably went nowhere. Look at the screenshot: if it isn't there, click into the box and type it again.") : Outcome.Doubtful;
-            default: return Outcome.Unchecked;   // changed, but in the app's own way, such as a phone number
+            default: return Outcome.Doubtful;   // changed, but not as expected: the app's own way, such as with a phone number, or garbled
         }
         (after, state) = await Arrival(text, old, pass);
         if (state.Kind == TypedText.States.Arrived) return Outcome.Arrived;

@@ -8,6 +8,7 @@ public sealed class BarTests
 {
     [Fact] public void AsksAndAnswers() => Desk.Run(async () =>
     {
+        await Desk.CloseMenus();
         using var jarvis = new RunningJarvis();
         var bar = await jarvis.Bar();
         await jarvis.Ask("say Hello from the other side");

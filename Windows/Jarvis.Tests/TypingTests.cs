@@ -36,8 +36,23 @@ public sealed class TypingTests : WithTypist
         Assert.Equal("Hello Sam", pc.Box.Value);
         pc.Box = pc.Box with { Value = "Dear all, " };
         isFirst = true;
-        Assert.Equal(Typist.Outcome.Unchecked, await Type("Hello Sam"));
+        Assert.Equal(Typist.Outcome.Doubtful, await Type("Hello Sam"));
         Assert.Equal("Dear all, Hlo Sam", pc.Box.Value);
+    }
+
+    [Theory] [InlineData("Shopping list\nMilk")] [InlineData("Shopping list")]
+    public async Task GarbledTextIsntCalledDone(string text)
+    {
+        // What the Notepad of Windows 11 made of text that came too quickly.
+        pc.Taking = t => t[..8] + new string(t[^1], t.Length - 8);
+        Assert.Equal(Typist.Outcome.Doubtful, await Type(text));
+        Assert.Single(pc.Done);
+    }
+
+    [Fact] public async Task SeveralLinesThatArrivedAreDone()
+    {
+        pc.Taking = t => t.Replace("\n", "\r\n");
+        Assert.Equal(Typist.Outcome.Arrived, await Type("Shopping list\nMilk\n你好"));
     }
 }
 

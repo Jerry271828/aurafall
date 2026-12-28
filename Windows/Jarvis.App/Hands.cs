@@ -126,12 +126,19 @@ internal static class Hands
 
     private static readonly KeyCombo enter = KeyCombo.Parse("enter"), softEnter = KeyCombo.Parse("shift+enter"), tab = KeyCombo.Parse("tab");
 
-    /// As characters, so that neither the keyboard layout nor an input method changes them.
+    /// How long an app gets for a character that isn't on the keyboard. Some, such as the Notepad of Windows 11, only look which one it was when they get to it:
+    /// sent too quickly, all of them turn into the last one.
+    internal static int CharacterPause = 25;
+
+    /// As the keys of a keyboard where it has them, as every app understands those; everything else as characters.
     public static async Task Type(string text, bool softBreaks, CancellationToken pass)
     {
         await FreeKeys(pass);
         nint window = Native.GetForegroundWindow();
         void StillThere() { if (Native.GetForegroundWindow() != window) throw new ToolException("Another window came to the front while typing, so the rest wasn't typed. Look at the screenshot."); }
+        nint layout = Native.GetKeyboardLayout(Native.GetWindowThreadProcessId(window, out _));
+        // An input method for Chinese, Japanese or Korean would take letters as the beginning of a word.
+        bool hasKeys = (layout & 0x3FF) is not (0x04 or 0x11 or 0x12) && (Native.GetKeyState(0x14) & 1) == 0;
         var batch = new List<Native.Input>();
         async Task Flush()
         {
@@ -149,14 +156,34 @@ internal static class Hands
                 StillThere();
                 Press(rune.Value == '\t' ? tab : softBreaks ? softEnter : enter, pass);
                 await Task.Delay(12, pass);
-                continue;
             }
-            var units = rune.ToString();
-            foreach (var unit in units) batch.Add(Key(0, unit, Native.KeyUnicode));
-            foreach (var unit in units) batch.Add(Key(0, unit, Native.KeyUnicode | Native.KeyUp));
-            if (batch.Count >= 24) await Flush();
+            else if (hasKeys && rune.IsBmp && KeyFor((char)rune.Value, layout) is { } key)
+            {
+                if (key.IsShifted) batch.Add(Key(0x10, true));
+                batch.Add(Key(key.Code, true));
+                batch.Add(Key(key.Code, false));
+                if (key.IsShifted) batch.Add(Key(0x10, false));
+                if (batch.Count >= 24) await Flush();
+            }
+            else
+            {
+                await Flush();
+                StillThere();
+                var units = rune.ToString();
+                Send(pass, [.. units.Select(u => Key(0, u, Native.KeyUnicode)), .. units.Select(u => Key(0, u, Native.KeyUnicode | Native.KeyUp))]);
+                await Task.Delay(CharacterPause, pass);
+            }
         }
         await Flush();
+    }
+
+    /// The key that types this character alone or with Shift. Not one that waits for the next letter, as ^ does on some keyboards.
+    private static (ushort Code, bool IsShifted)? KeyFor(char character, nint layout)
+    {
+        short found = Native.VkKeyScanEx(character, layout);
+        if (found == -1 || (found >> 8 & ~1) != 0) return null;
+        var code = (ushort)(found & 0xFF);
+        return (Native.MapVirtualKeyEx(code, 2, layout) & 0x80000000) != 0 ? null : (code, (found >> 8 & 1) != 0);
     }
 
     /// With Ctrl or the Windows key held, letters would be shortcuts.
