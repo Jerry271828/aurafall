@@ -168,7 +168,7 @@ Aurafall tells you when an answer it asked for is there. With **Settings › Gen
 | Orca | Every chat and agent |
 | Terminal | Claude Code and Codex |
 
-- **Every 10 seconds** it notes which chats are at work and whether the noted ones are done. A chat that begins and ends in between is missed, and so is one that was done before you switched this on.
+- **Every 5 seconds** it notes which chats are at work and whether the noted ones are done. A chat that begins and ends in between is missed, and so is one that was done before you switched this on.
 - **You hear nothing** about a chat you are looking at. If you have left the Mac, your phone is told instead.
 - **If it can't tell how a chat ended,** it says that it couldn't confirm it. Stopped or failed isn't called finished where the app shows the difference. A chat that waits for your OK isn't over, so you hear nothing yet.
 - **It only reads titles and states,** keeps them in memory and sends them nowhere but to your phone. Websites aren't read.

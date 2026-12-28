@@ -193,7 +193,7 @@ struct ChatScanSettings: View {
             }
         } header: { Text("Chat alerts") } footer: {
             Hint("Also for chats you started yourself, not only those \(AppName.current) sent.",
-                 more: "Every 10 seconds it looks which chats are at work and which are done. You hear nothing about a chat you are looking at. If you are away, your phone tells you.\n\nOnly titles and states are read. They stay on this Mac, unless your phone is told. In ChatGPT it can only follow the chat that is open.")
+                 more: "Every 5 seconds it looks which chats are at work and which are done. You hear nothing about a chat you are looking at. If you are away, your phone tells you.\n\nOnly titles and states are read. They stay on this Mac, unless your phone is told. In ChatGPT it can only follow the chat that is open.")
         }
     }
 }

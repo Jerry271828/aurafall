@@ -58,6 +58,11 @@ private func chat(_ title: String, _ state: SeenChat.State, key: String? = nil, 
     #expect(ledger.take(.closed).isEmpty)
 }
 
+@Test func itLooksEveryFiveSecondsAndGivesUpAfterTheSameTimeAsEver() {
+    #expect(ChatScan.every == .seconds(5))
+    #expect([ChatLedger.doubtLimit, ChatLedger.blindLimit, ChatReaders.elsewhereLimit, ChatLedger.lookLimit].map { $0 * ChatLedger.every } == [30, 600, 600, 12 * 3600])
+}
+
 @Test func nothingIsFollowedForEver() {
     var ledger = ChatLedger(), endings: [ChatLedger.Ending] = []
     for _ in 0..<(ChatLedger.lookLimit + 50) { endings += ledger.take(.chats([chat("Stuck", .running)])) }

@@ -47,12 +47,16 @@ struct ChatLedger {
     struct Ending: Equatable { let chat: SeenChat, outcome: AgentAlert.Outcome }
     private struct Entry { var chat: SeenChat, doubts = 0, looks = 0 }
 
-    /// Looks in a row. Lists are redrawn while they are being read, and a chat may be between two states.
-    static let doubtLimit = 3
+    /// Looks in a row, for 30 seconds. Lists are redrawn while they are being read, and a chat may be between two states.
+    static let doubtLimit = looks(in: 30)
     /// A minimised window or a locked Mac hides a chat for longer without anything being wrong: 10 minutes.
-    static let blindLimit = 60
+    static let blindLimit = looks(in: 10 * 60)
     /// Nothing is followed for ever: 12 hours.
-    static let lookLimit = 12 * 360
+    static let lookLimit = looks(in: 12 * 3600)
+
+    /// Seconds from one look to the next.
+    static let every = 5
+    static func looks(in seconds: Int) -> Int { seconds / every }
 
     private var entries: [String: Entry] = [:]
     private var blind = 0
