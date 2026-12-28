@@ -71,6 +71,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 "confirm_action" => await Confirm(a, pass),
                 "ask_user" => await Ask(a.NeededText("question"), pass),
                 "screenshot" => await Picture("", pass),
+                SettingsByName.Tool => await ChangeSettings(a, pass),
                 _ when ToolCatalog.Names.Contains(name) => await Steps(new() { ["steps"] = new JsonArray(new JsonObject { [name] = a.DeepClone() }) }, pass, isApproved: false),
                 _ => ToolResult.Error($"There is no tool '{name}'."),
             };
@@ -210,6 +211,22 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
         session.Phase = Phase.Acting("Continuing");
         var result = await Steps(a, pass, isApproved: true, approvedFor: asked);
         return result with { Text = "The user said yes. " + result.Text };
+    }
+
+    private async Task<ToolResult> ChangeSettings(JsonObject a, CancellationToken pass)
+    {
+        if (a["settings"] is not JsonObject { Count: > 0 } wishes) return new(SettingsByName.List(settings.Now));
+        var changes = SettingsByName.Changes(wishes, settings.Now);
+        if (changes.Count == 0) return new("Nothing to change: it is set that way already.");
+        takeover.Disarm();
+        if (!await session.Confirm(SettingsByName.Question(changes), pass))
+        {
+            Gate.Check(pass);
+            return ToolResult.Error("Nothing changed: the user didn't say yes. Only if their next message says what they want instead, call this again; otherwise leave it.");
+        }
+        Gate.Check(pass);
+        settings.Change(s => changes.Aggregate(s, (to, c) => c.Copy(to, c.After)));
+        return new("Changed. " + string.Join(' ', changes.Select(c => $"{c.Title}: {c.New} (before: {c.Old}).")));
     }
 
     // MARK: Steps

@@ -19,6 +19,32 @@ if (args is ["auth", "status"])
 string? After(string name) => Array.IndexOf(args, name) is >= 0 and var i && i + 1 < args.Length ? args[i + 1] : null;
 void Write(JsonObject line) { Console.WriteLine(line.ToJsonString()); Console.Out.Flush(); }
 
+// One task and out, as for questions without tools and jobs in the background. The task is a script too:
+//   answer <text> · sleep <ms> · where (its folder) · args · names (of the variables about other services) · fail <text> · write <file> · spawn (starts a program that goes on)
+if (After("--mcp-config") is null)
+{
+    var task = Console.In.ReadToEnd();
+    foreach (var command in task.Split('\n').Select(l => l.Trim()))
+    {
+        var (word, rest) = command.IndexOf(' ') is > 0 and var at ? (command[..at], command[(at + 1)..]) : (command, "");
+        switch (word)
+        {
+            case "answer": Console.WriteLine(rest); break;
+            case "sleep": Thread.Sleep(int.Parse(rest)); break;
+            case "where": Console.WriteLine(Environment.CurrentDirectory); break;
+            case "args": Console.WriteLine(string.Join(" ", args)); break;
+            case "names": Console.WriteLine(Names()); break;
+            case "write": File.WriteAllText(rest, "written"); break;
+            case "fail": Console.Error.WriteLine(rest); return 1;
+        }
+    }
+    return 0;
+}
+
+// The names, and of the key only whether it is the one a test uses.
+static string Names() => string.Join(" ", Environment.GetEnvironmentVariables().Keys.Cast<string>().Where(k => k.StartsWith("ANTHROPIC_") || k.StartsWith("CLAUDE_CODE_USE") || k == "CLAUDE_CODE_OAUTH_TOKEN").Order()
+    .Select(k => k.EndsWith("TOKEN") ? k + "=" + (Environment.GetEnvironmentVariable(k) is "test-key" or "none" ? Environment.GetEnvironmentVariable(k) : "?") : k + "=" + Environment.GetEnvironmentVariable(k)));
+
 var server = JsonNode.Parse(File.ReadAllText(After("--mcp-config")!))!["mcpServers"]!["jarvis"]!;
 if (After("--tools") != "") { Console.Error.WriteLine("The built-in tools weren't switched off."); return 2; }
 using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
@@ -61,6 +87,7 @@ while (Console.In.ReadLine() is { } line)
             case "recall": Say(sent.Replace("\n", " / ")); break;
             case "pictures": Say(pictures + " pictures"); break;
             case "prompt": Say(File.ReadAllText(After("--system-prompt-file")!)); break;
+            case "names": Say(Names()); break;
             case "tools": Say(string.Join(" ", tools.Select(t => t!["name"]))); break;
             case "wait": await Task.Delay(int.Parse(rest)); break;
             case "call":

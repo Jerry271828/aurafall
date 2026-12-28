@@ -178,6 +178,32 @@ public sealed class BarTests
         await Desk.Until(() => escaped == 1, "Esc is noticed");
     });
 
+    [Fact] public void KeysAreKeptByWindows()
+    {
+        var keys = new Credentials("Jarvis test: ");
+        var account = "ai-service https://example.com/" + Guid.NewGuid();
+        Assert.Null(keys.Read(account));
+        try
+        {
+            keys.Save(account, "a key with ünusual 字");
+            Assert.Equal("a key with ünusual 字", keys.Read(account));
+            keys.Save(account, "another");
+            Assert.Equal("another", new Credentials("Jarvis test: ").Read(account));
+        }
+        finally { keys.Save(account, null); }
+        Assert.Null(keys.Read(account));
+    }
+
+    [Fact] public void AnImportIsShownFirst() => Desk.Run(async () =>
+    {
+        var file = SettingsFile.Export(new Settings { BarPlace = BarPlace.Left, Provider = Provider.DeepSeek, Instructions = "Call me Sam." }, SettingsFile.Parts.Select(p => p.Part).ToHashSet(), DateTimeOffset.Now);
+        var window = new ImportWindow("test.json", SettingsFile.Read(System.Text.Encoding.UTF8.GetBytes(file), new()));
+        window.Show();
+        await Task.Delay(500);
+        Desk.Draw(window, "settings-import");
+        window.Close();
+    });
+
     [Fact] public void SaysWhatIsMissing() => Desk.Run(async () =>
     {
         using var jarvis = new RunningJarvis(claude: @"C:\nowhere\claude.exe");
@@ -198,14 +224,17 @@ public sealed class BarTests
     {
         var folder = Directory.CreateTempSubdirectory("jarvis-settings-").FullName;
         var store = new SettingsStore(folder);
-        store.Change(s => s with { ClaudePath = Desk.Fake, Instructions = "Call me Sam.", Memory = "- Uses Edge" });
+        store.Change(s => s with { ClaudePath = Desk.Fake, Provider = Provider.Other, Instructions = "Call me Sam.", Memory = "- Uses Edge" });
         var window = new SettingsWindow(store, new() { Models = new(folder) });
         window.Show();
         await Task.Delay(2500);
-        Desk.Draw(window, "settings");
-        ((System.Windows.Controls.ScrollViewer)window.Content).ScrollToEnd();
-        await Task.Delay(300);
-        Desk.Draw(window, "settings-end");
+        var pages = (System.Windows.Controls.ScrollViewer)window.Content;
+        for (int page = 0; page <= (int)(pages.ScrollableHeight / pages.ViewportHeight) + 1; page++)
+        {
+            pages.ScrollToVerticalOffset(page * pages.ViewportHeight);
+            await Task.Delay(200);
+            Desk.Draw(window, "settings-" + page);
+        }
         window.Close();
         Assert.Equal("Call me Sam.", store.Now.Instructions);
         Directory.Delete(folder, true);

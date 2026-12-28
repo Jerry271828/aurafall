@@ -60,6 +60,7 @@ public static class ToolCatalog
             Describe("ask_user", "Ask the user something only they know, and wait for the answer.", new() { ["question"] = Property_("string", "") }, "question"),
             Describe("confirm_action", "REQUIRED before anything that sends (messages, mail, posts, forms), buys, pays, deletes, or closes unsaved work. Shows the user what you are about to do and waits for their yes; without one the answer is no. The steps run at once after a yes, and never otherwise.",
                 new() { ["description"] = Property_("string", "exactly what will happen, with names, amounts and what is sent, e.g. 'Send \"See you at 3\" to Alex in Slack'"), ["steps"] = steps.DeepClone() }, "description", "steps"),
+            SettingsByName.Definition,
         ];
     }
 

@@ -19,10 +19,13 @@ internal sealed class SettingsHooks
     public Func<string?> NewPhoneCode { get; init; } = () => null;
     public bool MayStartWithWindows { get; init; } = true;
     public Routines? Routines { get; init; }
+    public IKeyStore Keys { get; init; } = new KeysInMemory();
+    /// A key was saved or removed, so a Claude that is running has the wrong one.
+    public Action KeyChanged { get; init; } = () => { };
 }
 
 /// Every change counts at once.
-internal sealed class SettingsWindow : Window
+internal sealed partial class SettingsWindow : Window
 {
     private readonly SettingsStore store;
     private readonly Func<string, string?> tryShortcut;
@@ -46,6 +49,8 @@ internal sealed class SettingsWindow : Window
         again.Click += (_, _) => _ = Check();
         install.Click += (_, _) => { using var _ = Process.Start(new ProcessStartInfo(ClaudeCode.InstallPage) { UseShellExecute = true }); };
         choose.Click += (_, _) => Choose();
+
+        Add(Ai(hooks.Keys, hooks.KeyChanged));
 
         Add(Head("Shortcut"), Note("Opens the bar from any app. Click into the field and press the keys you want."), Shortcut(now.Shortcut), problem);
 
@@ -81,10 +86,12 @@ internal sealed class SettingsWindow : Window
             Add(count, forget);
         }
 
+        Add(Backup());
+
         Add(Head("Good to know"), Note(
             "• Press Esc twice, move the mouse or type, and Jarvis stops at once.\n" +
             "• Before it sends, buys or deletes something it asks you. No answer means no.\n" +
-            "• When you ask something, a picture of your screen goes to Claude. Password apps are blacked out; close anything else that is private first.\n" +
+            "• When you ask something, a picture of your screen goes to Claude, or to the other AI you chose. Password apps are blacked out; close anything else that is private first.\n" +
             "• Your settings stay on this PC, in " + store.Folder + "."));
 
         Content = new ScrollViewer { Content = all, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };

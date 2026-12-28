@@ -31,11 +31,13 @@ internal sealed class Host : IDisposable
     private PhoneServer? phone;
     private Routines? routines;
     private readonly Sounds sounds = new();
+    private readonly IKeyStore keys;
     private bool isOver;
 
     public Host(Application app, string? data)
     {
         (this.app, this.data) = (app, data);
+        keys = data is null ? new Credentials() : new KeysInMemory();   // tests leave the user's keys alone
         settings = new(data);
         takeover = new(gate);
     }
@@ -58,7 +60,7 @@ internal sealed class Host : IDisposable
         watch = new(takeover);
         var machine = new WindowsMachine { StepAside = bar.StepAside, ReleaseKeyboard = bar.GiveBackKeyboard };
         var tools = new Tools(machine, session, settings, takeover) { CanNoticeUser = watch.Works, IsFromPhone = () => phone?.IsPhonesTurn == true };
-        agent = new(session, settings, server, gate, work) { Prompt = () => Core.Prompt.Text, Look = tools.Look };
+        agent = new(session, settings, server, gate, work) { Prompt = () => Core.Prompt.Text, Look = tools.Look, Keys = keys };
         routines = new(settings.Folder);
         agent.Use(tools, routines, () => machine.Front()?.App, () => phone?.IsPhonesTurn == true);
         agent.Told += takeover.Disarm;
@@ -102,6 +104,7 @@ internal sealed class Host : IDisposable
         bar.Stopped += Stop;
         bar.WantsSettings += OpenSettings;
         tray = new(OpenBar, OpenSettings, Stop, app.Shutdown);
+        SettingsFile.Voices = Voices;
         hotkey = new();
         hotkey.Pressed += () => { bar.Toggle(); agent.WarmUp(); };
         if (hotkey.Set(settings.Now.Shortcut) is { } problem) tray.Tell("The shortcut doesn't work", problem);
@@ -109,6 +112,7 @@ internal sealed class Host : IDisposable
         {
             bar.Place = now.BarPlace;
             if (before.StartsWithWindows != now.StartsWithWindows && data is null) Startup.Set(now.StartsWithWindows);
+            if (before.Shortcut != now.Shortcut && hotkey.Set(now.Shortcut) is { } taken) tray?.Tell("The shortcut doesn't work", taken);
             if (before.HoldToTalk != now.HoldToTalk || before.TalkKey != now.TalkKey) ApplyTalk(now);
             if (!now.SpeaksReplies) replies?.Stop();
             if (before.Voice != now.Voice) voice?.Choose(now.Voice);
@@ -123,6 +127,7 @@ internal sealed class Host : IDisposable
     private async Task Greet()
     {
         var state = await Task.Run(() => ClaudeCode.Check(ClaudeCode.Find(settings.Now.ClaudePath)));
+        if (state is ClaudeCode.State.SignedOut && settings.Now.Provider != Provider.Claude) state = ClaudeCode.State.Ready;   // another service has a key of its own
         if (session.IsWorking || session.Reply.Length > 0) return;
         session.Reply = state switch
         {
@@ -221,6 +226,16 @@ internal sealed class Host : IDisposable
         }
     }
 
+    /// Those that come with Windows. Asked for once: it takes a moment.
+    private IReadOnlyList<(string, string)>? voices;
+    private IReadOnlyList<(string Id, string Name)> Voices()
+    {
+        if (voices is not null) return voices;
+        IReadOnlyList<string> own;
+        try { own = WindowsVoice.Names(); } catch (Exception e) when (e is InvalidOperationException or PlatformNotSupportedException) { own = []; }
+        return voices = [("", "Windows' default"), .. own.Select(v => (v, v))];
+    }
+
     public void OpenBar()
     {
         bar?.Open(toType: true);
@@ -231,7 +246,7 @@ internal sealed class Host : IDisposable
     {
         if (window is null)
         {
-            window = new(settings, new() { Models = models!, TryShortcut = TryShortcut, NewPhoneCode = NewPhoneCode, MayStartWithWindows = data is null, Routines = routines });
+            window = new(settings, new() { Models = models!, TryShortcut = TryShortcut, NewPhoneCode = NewPhoneCode, MayStartWithWindows = data is null, Routines = routines, Keys = keys, KeyChanged = () => agent?.StartAfresh() });
             window.Closed += (_, _) => window = null;
             window.Show();
         }

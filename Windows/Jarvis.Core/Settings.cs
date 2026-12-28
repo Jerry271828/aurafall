@@ -33,6 +33,27 @@ public sealed record Settings
     public bool PhoneLink { get; init; }
     public PhoneList Phones { get; init; } = PhoneList.None;
 
+    // Who answers. The key is never in here: see IKeyStore.
+    public Provider Provider { get; init; } = Provider.Claude;
+    public string ServiceAddress { get; init; } = "";
+    public string ServiceModel { get; init; } = "";
+
+    /// How fast answers are read, 0.5 to 2; 1 is normal.
+    public double SpeechSpeed { get; init; } = 1;
+
+    /// What Teach has learned about how the user wants to be told things.
+    public Taught Taught { get; init; } = Taught.Nothing;
+    /// Keeps what the user says about results, on this PC and encrypted. Off until they switch it on.
+    public bool LearnsFromReactions { get; init; }
+    /// Now and then a shorter or longer reply, to find out what they like. Only together with the one above.
+    public bool TriesLengths { get; init; }
+
+    public int AwakeMinutes { get; init; } = 120;
+    /// On battery, staying awake ends at this many percent.
+    public int AwakeBattery { get; init; } = 20;
+    /// Tasks saved under a number from 10 to 99.
+    public Items<TaskShortcut> TaskShortcuts { get; init; } = Items<TaskShortcut>.None;
+
     public const string DefaultShortcut = "ctrl+space";
     public const int MemoryLimit = 4000, InstructionsLimit = 4000;
 
@@ -47,6 +68,14 @@ public sealed record Settings
         while (lines.Count > 1 && lines.Sum(l => l.Length + 1) > MemoryLimit) lines.RemoveAt(0);
         return this with { Memory = string.Join('\n', lines) };
     }
+}
+
+/// A list that is compared by what is in it, so that settings read back from the file equal those written.
+public sealed record Items<T>(IReadOnlyList<T> All)
+{
+    public static readonly Items<T> None = new([]);
+    public bool Equals(Items<T>? other) => other is not null && All.SequenceEqual(other.All);
+    public override int GetHashCode() => All.Count;
 }
 
 /// The paired phones, compared by what is in the list, so that settings read back from the file equal those written.
