@@ -33,7 +33,8 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 
 | To do this | Do this |
 |---|---|
-| Show or hide the bar | <kbd>⌃</kbd> <kbd>Space</kbd> |
+| Show or hide the bar | <kbd>⌃</kbd> <kbd>Space</kbd>. While nothing is going on, the bar is only a small pill. Rest the mouse on it, click it or use the shortcut to open it. It grows with what you say or type |
+| Move the bar | Open it and drag it to the left, middle or right. In the middle, the pill sits in the menu bar beside the camera, so it covers no window |
 | Talk | <kbd>⌘</kbd> <kbd>D</kbd> with the bar focused, or click the mic. While it listens, the bar glows orange. A soft sound tells you when it starts and stops, unless it says hi instead; **Settings › General › Voice** turns that off |
 | Talk without touching it | Say "Hi Jarvis" to bring it up and "bye Jarvis" to put it away. It says hi and bye back, so you know it heard you. Off at first; switch it on and pick a name in **Settings › General › Voice**. It can also [hear you from further away](#hearing-you-from-further-away) |
 | Keep the Mac awake | Say "keep my Mac awake for two hours", or pick a time in **Settings › Stay awake** and click **Start**. The time that is left counts down in the bar. The screen stays on, so it doesn't lock by itself either |
@@ -41,6 +42,7 @@ To update, run `git pull && ./scripts/install.sh`. Every new build resets these 
 | Hear shorter or fuller answers | Say "too long" or "next time just say done" after a reply, or pick what you'd like to hear in 30 examples in **Settings › Teach** |
 | Hear when any AI chat is done | Switch on **Settings › General › Chat alerts** and the apps you want. [More](#chat-alerts) |
 | Have something done later | Say "when my GPT usage has reset, send Continue in my ChatGPT chat" or "at eleven tonight, run the tests", or use **Settings › Tasks**. [More](#scheduled-tasks) |
+| Change its settings by asking | "Talk a bit faster", "move your bar to the left" or "stop reading replies aloud". It asks once and changes nothing without your yes. Safety settings, permissions and phones stay in **Settings**, for you alone |
 | Move to another Mac, or keep a backup | **Settings › Backup** saves your settings and Teach answers in a file, and reads one back. You see every change first and can undo it |
 | Stop everything | Say or type "stop", or press <kbd>Esc</kbd> <kbd>Esc</kbd> |
 | Approve a pending action now | <kbd>Tab</kbd> |

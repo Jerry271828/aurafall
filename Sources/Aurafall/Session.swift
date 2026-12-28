@@ -83,6 +83,12 @@ final class Session: ObservableObject {
         switch phase { case .thinking, .acting, .confirming, .paused: true; default: false }
     }
 
+    /// The bar has to be there in full. Otherwise it is only a pill.
+    var hasSomethingToShow: Bool {
+        if case .error = phase { return visibleReply != nil }   // said once it has been read
+        return phase != .idle || micOn || startedEarly || notice != nil || !input.isEmpty || visibleReply != nil
+    }
+
     // MARK: User actions
 
     func submit() {

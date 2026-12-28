@@ -175,7 +175,7 @@ struct LoginItem: View {
 /// The small sign in the bar: it stays awake for so long, or that ended while nobody was looking.
 struct AwaySign: View {
     @ObservedObject var away = Away.shared
-    @State private var seen: Away.Ended?
+    @Binding var seen: Away.Ended?
 
     var body: some View {
         if away.isOn {
