@@ -86,6 +86,7 @@ internal sealed class BarWindow : Window
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(PutInPlace);
         reading.Tick += (_, _) => { reading.Stop(); if (!session.IsWorking && !HasKeyboard && !IsMouseOver) Hide(); else if (!session.IsWorking) reading.Start(); };
         SourceInitialized += (_, _) => Look.HideFromCapture(this);
+        FocusManager.SetFocusedElement(this, input);
         Refresh();
     }
 
@@ -115,7 +116,7 @@ internal sealed class BarWindow : Window
     /// The shortcut: opens the bar to type in, and closes it again.
     public void Toggle()
     {
-        if (IsVisible && HasKeyboard) { GiveBackKeyboard(); Hide(); return; }
+        if (IsVisible && HasKeyboard && input.IsKeyboardFocused) { GiveBackKeyboard(); Hide(); return; }
         Open(toType: true);
     }
 
@@ -136,7 +137,10 @@ internal sealed class BarWindow : Window
         void Focus() { input.Focus(); Keyboard.Focus(input); }
         Activate();
         Focus();
-        try { if (await Jarvis.App.Foreground.Take(new WindowInteropHelper(this).Handle, default)) Focus(); } catch (ToolException) { }   // then the user has to click into it
+        try { await Jarvis.App.Foreground.Take(new WindowInteropHelper(this).Handle, default); } catch (ToolException) { }   // then the user has to click into it
+        // A window that has just been made only takes the cursor once it has been laid out.
+        await Dispatcher.Yield(DispatcherPriority.Input);
+        if (IsVisible && HasKeyboard) Focus();
     }
 
     /// What follows must reach the user's app, so the bar lets go of the keyboard first.

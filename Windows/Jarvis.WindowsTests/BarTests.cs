@@ -17,6 +17,20 @@ public sealed class BarTests
         await Desk.Until(() => jarvis.Reply(bar) == "And again", "the second answer is shown");
     });
 
+    [Fact] public void TheCursorIsInTheFieldAtOnce() => Desk.Run(async () =>
+    {
+        var bar = new BarWindow(new Session());
+        for (int i = 0; i < 2; i++)
+        {
+            bar.Toggle();
+            await Desk.Until(() => System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.TextBox { IsReadOnly: false }, "the cursor is in the field");
+            await Task.Delay(300);
+            bar.Toggle();
+            Assert.False(bar.IsVisible);
+        }
+        bar.Close();
+    });
+
     [Fact] public void SaysWhatIsMissing() => Desk.Run(async () =>
     {
         using var jarvis = new RunningJarvis(claude: @"C:\nowhere\claude.exe");

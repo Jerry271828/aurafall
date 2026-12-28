@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-11-arm]
-        part: [Shared, BarTests, MachineTests, WholeTests]
+        part: [Shared, BarTests, MachineTests, AppsTests, WholeTests, StopTests]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -32,7 +32,7 @@ jobs:
           Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
           Get-Process WWAHost, CloudExperienceHost*, UserOOBEBroker, FirstLogonAnim, SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction Continue
           Start-Sleep 3
-      - run: dotnet test ${{ matrix.part == 'Shared' && 'Windows/Jarvis.Tests' || format('Windows/Jarvis.WindowsTests --filter FullyQualifiedName~{0}', matrix.part) }} --logger "console;verbosity=normal" --blame-hang-timeout 4m
+      - run: dotnet test ${{ matrix.part == 'Shared' && 'Windows/Jarvis.Tests' || format('Windows/Jarvis.WindowsTests --filter FullyQualifiedName~.{0}', matrix.part) }} --logger "console;verbosity=normal" --blame-hang-timeout 4m
       - uses: actions/upload-artifact@v4
         if: always() && matrix.part != 'Shared'
         with:

@@ -66,6 +66,8 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
         var what = a.NeededText("description");
         var steps = Parse(a);
         takeover.Disarm();
+        // The yes is for the window that was there when they were asked.
+        var asked = machine.Front()?.App;
         var lines = steps.Select(s => ToolCatalog.Describe(s.Name, s.Arguments, book)).Where(l => l.Length > 0).ToList();
         if (!await session.Confirm(lines.Count > 0 ? $"{what}\n\nJarvis will {string.Join(", then ", lines)}." : what, pass))
         {
@@ -75,6 +77,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 : "The user didn't say yes, so nothing was done. Don't do it, and don't ask for the same thing again. Tell them in one sentence that you left it.");
         }
         Gate.Check(pass);
+        meantFor = asked;
         session.Phase = Phase.Acting("Continuing");
         var result = await Steps(a, pass, isApproved: true);
         return result with { Text = "The user said yes. " + result.Text };

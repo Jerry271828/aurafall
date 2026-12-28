@@ -138,7 +138,7 @@ internal sealed class RunningJarvis : IDisposable
             for (int wait = 0; wait < 30 && !HasKeyboard(); wait++) await Task.Delay(100);
             field = await Field();
         }
-        Assert.True(HasKeyboard(), "The bar has the keyboard");
+        Assert.True(HasKeyboard(), $"The bar has the keyboard. It is with {AutomationElement.FocusedElement?.Current.Name} of {Jarvis.App.OpenWindows.Front()?.App}");
         ((ValuePattern)field.GetCurrentPattern(ValuePattern.Pattern)).SetValue(text);
         Desk.Tap(0x0D);
     }

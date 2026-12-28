@@ -19,9 +19,9 @@ internal sealed class TestWindow : IDisposable
 }
 
 /// The real mouse, keyboard, screen and windows, with everything between them and Claude, but no Claude.
-public sealed class MachineTests
+public abstract class WithMachine
 {
-    private sealed class Setup : IDisposable
+    private protected sealed class Setup : IDisposable
     {
         private readonly string folder = Directory.CreateTempSubdirectory("jarvis-tools-").FullName;
         public readonly Session Session = new();
@@ -60,7 +60,7 @@ public sealed class MachineTests
         public void Dispose() { Watch.Dispose(); Directory.Delete(folder, true); }
     }
 
-    private static void Run(Func<Setup, TestWindow, Task> test) => Desk.Run(async () =>
+    private protected static void Run(Func<Setup, TestWindow, Task> test) => Desk.Run(async () =>
     {
         await Desk.CloseMenus();
         using var s = new Setup();
@@ -69,7 +69,10 @@ public sealed class MachineTests
         await s.Well("""{"window_action": {"action": "focus", "app": "TestApp"}}""");
         await test(s, window);
     });
+}
 
+public sealed class MachineTests : WithMachine
+{
     [Fact] public void TypesAndLooksWhetherItArrived() => Run(async (s, w) =>
     {
         await s.Well($$$"""{"click": { {{{await s.Center("edit", "Line")}}} }}, {"type_text": "Héllo wörld, 你好 👋🏽 “ok”"}""");
@@ -159,6 +162,22 @@ public sealed class MachineTests
         Assert.Equal(typed, w.Notes.Last(n => n.StartsWith("line")).Length);
     });
 
+    [Fact] public void TypingStopsWhenAnotherWindowPopsUp() => Run(async (s, w) =>
+    {
+        await s.Well($$$"""{"click": { {{{await s.Center("edit", "Line")}}} }}""");
+        var typing = s.Do($$$"""{"type_text": "{{{new string('b', 4000)}}}"}""");
+        await Desk.Until(() => w.Notes.Any(n => n.StartsWith("line bbb")), "it types");
+        using var other = new TestWindow(title: "Another window");
+        await other.Ready();
+        // Windows may leave a new window behind; then a user would have clicked it, which this pretends without touching the mouse.
+        var popup = s.Machine.Windows().First(x => x.Title == "Another window");
+        if (s.Machine.Front()!.Handle != popup.Handle && !typing.IsCompleted) await Jarvis.App.Foreground.Take(popup.Handle, default);
+        var result = await typing;
+        Assert.True(result.IsError, result.Text[..Math.Min(300, result.Text.Length)]);
+        Assert.Contains("came to the front while typing", result.Text);
+        Assert.DoesNotContain(other.Notes, n => n.StartsWith("line b"));
+    });
+
     [Fact] public void WindowsAreArranged() => Run(async (s, w) =>
     {
         var work = Native.ScreenAt(s.Machine.Front()!.Frame.Center).Work;
@@ -206,7 +225,11 @@ public sealed class MachineTests
         Assert.Contains("password apps", (await s.Do($$$"""{"click": {"x": {{{x}}}, "y": {{{y}}}}}""")).Text);
         Assert.Contains("password apps", (await s.Do("""{"ui_tree": {"title": "My passwords"}}""")).Text);
     });
+}
 
+/// Apps that come with Windows.
+public sealed class AppsTests : WithMachine
+{
     [Fact] public void UsesNotepad() => Desk.Run(async () =>
     {
         using var s = new Setup();

@@ -52,6 +52,18 @@ public sealed class RiskTests : WithTools
         Assert.Empty(pc.Done);
     }
 
+    [Fact] public async Task AYesCountsOnlyForTheWindowItWasAskedAbout()
+    {
+        pc.Open = [new(1, 1, "slack", "Sam", new(0, 0, 800, 600))];
+        var asked = Call("confirm_action", Send);
+        await OneThread.Until(() => session.Confirmation is not null);
+        pc.Open.Insert(0, new(2, 2, "WhatsApp", "Family", new(0, 0, 800, 600)));
+        var result = await Answering(asked, true);
+        Assert.True(result.IsError);
+        Assert.Contains("WhatsApp is in front now instead of slack", result.Text);
+        Assert.Empty(pc.Done);
+    }
+
     [Fact] public async Task StopWhileAskingIsNoYes()
     {
         var asked = Call("confirm_action", Send);

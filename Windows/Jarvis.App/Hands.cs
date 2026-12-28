@@ -130,10 +130,13 @@ internal static class Hands
     public static async Task Type(string text, bool softBreaks, CancellationToken pass)
     {
         await FreeKeys(pass);
+        nint window = Native.GetForegroundWindow();
+        void StillThere() { if (Native.GetForegroundWindow() != window) throw new ToolException("Another window came to the front while typing, so the rest wasn't typed. Look at the screenshot."); }
         var batch = new List<Native.Input>();
         async Task Flush()
         {
             if (batch.Count == 0) return;
+            StillThere();
             Send(pass, [.. batch]);
             batch.Clear();
             await Task.Delay(8, pass);
@@ -143,6 +146,7 @@ internal static class Hands
             if (rune.Value is '\n' or '\t')
             {
                 await Flush();
+                StillThere();
                 Press(rune.Value == '\t' ? tab : softBreaks ? softEnter : enter, pass);
                 await Task.Delay(12, pass);
                 continue;
