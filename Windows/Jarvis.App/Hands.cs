@@ -29,6 +29,9 @@ internal static class Hands
         SendAlways(MoveTo(new(at.X > Native.GetSystemMetrics(76) ? at.X - 1 : at.X + 1, at.Y)), MoveTo(at), Key(0xE8, 0, 0), Key(0xE8, 0, Native.KeyUp));
     }
 
+    /// With a key in between that no keyboard has, so that no app takes it for a call of its menu.
+    public static void TapAlt() => SendAlways(Key(0x12, true), Key(0xE8, 0, 0), Key(0xE8, 0, Native.KeyUp), Key(0x12, false));
+
     // MARK: Mouse
 
     private static Native.Input MoveTo(ScreenPoint p)

@@ -50,6 +50,14 @@ public sealed class PretendMachine : IMachine
         await Do($"type {text.Replace("\n", softBreaks ? "⇧⏎" : "⏎")}", pass);
         if (Box.Kind == FocusedBox.Kinds.Text) Box = Box with { Value = Box.Value + Taking(text) };
     }
+    public bool CanPaste = true;
+    public async Task<bool> Paste(string text, CancellationToken pass)
+    {
+        if (!CanPaste) return false;
+        await Do("paste " + text.Replace("\n", "⏎"), pass);
+        Box = Box with { Value = Box.Value + text };
+        return true;
+    }
     public async Task Press(KeyCombo keys, CancellationToken pass)
     {
         await Do("press " + keys, pass);

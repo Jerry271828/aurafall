@@ -18,14 +18,14 @@ internal static class Foreground
             Gate.Check(pass);
             nint front = Native.GetForegroundWindow();
             // An open Start menu keeps the keyboard until it is closed.
-            if (attempt > 0 && front != 0 && menus.Contains(Native.ProgramOf(Native.ProcessOf(front))))
+            if (attempt > 0 && front != 0 && !Native.IsCloaked(front) && menus.Contains(Native.ProgramOf(Native.ProcessOf(front))))
             {
                 await Hands.FreeKeys(pass);   // the user may still hold the shortcut, and Ctrl+Esc opens the Start menu
                 Hands.Press(escape, pass);
                 await Task.Delay(250, pass);
             }
-            // Only the program that got the last key or click may change what is in front.
-            else if (attempt > 0) Hands.Knock();
+            // Windows only lets a window forward now and then, but always while Alt goes down and up.
+            else if (attempt > 0) { await Hands.FreeKeys(pass); Hands.TapAlt(); }
             if (attempt >= 3 && front != 0)
             {
                 uint other = Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out _), own = Native.GetCurrentThreadId();

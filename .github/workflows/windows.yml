@@ -31,6 +31,8 @@ jobs:
         run: |
           Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
           Get-Process WWAHost, CloudExperienceHost*, UserOOBEBroker, FirstLogonAnim, SystemSettings, wsl -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction Continue
+          # It comes back, so it is watched for as long as the machine runs.
+          Start-Process pwsh -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', 'while ($true) { Get-Process wsl -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 500 }'
           Start-Sleep 3
           Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
       - run: dotnet test ${{ matrix.part == 'Shared' && 'Windows/Jarvis.Tests' || format('Windows/Jarvis.WindowsTests --filter FullyQualifiedName~.{0}', matrix.part) }} --logger "console;verbosity=normal" --blame-hang-timeout 4m

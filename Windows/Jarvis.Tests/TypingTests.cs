@@ -21,31 +21,49 @@ public sealed class TypingTests : WithTypist
 
     [Fact] public async Task AMissingEndIsAdded()
     {
+        pc.Box = pc.Box with { Value = "Dear all, " };
         bool isFirst = true;
         pc.Taking = t => { var got = isFirst ? t[..5] : t; isFirst = false; return got; };
         Assert.Equal(Typist.Outcome.Arrived, await Type("Hello, Sam!"));
         Assert.Equal(["type Hello, Sam!", "type , Sam!"], pc.Done);
-        Assert.Equal("Hello, Sam!", pc.Box.Value);
+        Assert.Equal("Dear all, Hello, Sam!", pc.Box.Value);
     }
 
     [Fact] public async Task GapsMeanAFreshStartButOnlyInAnEmptyBox()
     {
-        bool isFirst = true;
-        pc.Taking = t => { var got = isFirst ? "Hlo Sam" : t; isFirst = false; return got; };
+        pc.Taking = _ => "Hlo Sam";
         Assert.Equal(Typist.Outcome.Arrived, await Type("Hello Sam"));
+        Assert.Equal(["type Hello Sam", "press Ctrl+A", "paste Hello Sam"], pc.Done);
         Assert.Equal("Hello Sam", pc.Box.Value);
         pc.Box = pc.Box with { Value = "Dear all, " };
-        isFirst = true;
         Assert.Equal(Typist.Outcome.Doubtful, await Type("Hello Sam"));
         Assert.Equal("Dear all, Hlo Sam", pc.Box.Value);
     }
 
-    [Theory] [InlineData("Shopping list\nMilk")] [InlineData("Shopping list")]
-    public async Task GarbledTextIsntCalledDone(string text)
+    [Theory] [InlineData("+49 30 1234567 is garbled into this", "Call us")] [InlineData("Hi", "Welcome! You wrote: Hi")]
+    public async Task WhatTheAppWroteItselfIsLeftAlone(string typed, string there)
     {
-        // What the Notepad of Windows 11 made of text that came too quickly.
+        pc.Taking = _ => there;
+        await Type(typed);
+        Assert.Single(pc.Done);
+    }
+
+    [Theory] [InlineData("Shopping list\nMilk")] [InlineData("Shopping list")]
+    public async Task GarbledTextIsReplacedOrToldNeverCalledDone(string text)
+    {
+        // What the Notepad of Windows 11 made of text when the PC was busy.
         pc.Taking = t => t[..8] + new string(t[^1], t.Length - 8);
+        Assert.Equal(Typist.Outcome.Arrived, await Type(text));
+        Assert.Equal(text, pc.Box.Value);
+        pc.Box = pc.Box with { Value = "" };
+        pc.CanPaste = false;   // the user has a picture in the clipboard
         Assert.Equal(Typist.Outcome.Doubtful, await Type(text));
+    }
+
+    [Fact] public async Task AMessageThatWasSentIsntWrittenAgain()
+    {
+        pc.Taking = _ => "";
+        Assert.Equal(Typist.Outcome.Doubtful, await Type("Hello\nSam"));
         Assert.Single(pc.Done);
     }
 

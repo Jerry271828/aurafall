@@ -62,6 +62,7 @@ internal sealed class WindowsMachine : IMachine
     public Task Drag(ScreenPoint from, ScreenPoint to, CancellationToken pass) => Task.Run(() => Hands.Drag(from, to, pass), pass);
     public Task Scroll(ScreenPoint at, int right, int down, CancellationToken pass) => Task.Run(() => Hands.Scroll(at, right, down, pass), pass);
     public Task Type(string text, bool softBreaks, CancellationToken pass) => Task.Run(() => Hands.Type(text, softBreaks, pass), pass);
+    public Task<bool> Paste(string text, CancellationToken pass) => Jarvis.App.Paste.Text(text, pass);
     public Task Press(KeyCombo keys, CancellationToken pass) => Task.Run(() => Hands.Press(keys, pass), pass);
     public Task<bool> Press(ListedElement element, CancellationToken pass) => WindowReader.Press(element, pass);
     public Task SetValue(ListedElement element, string text, CancellationToken pass) => WindowReader.SetValue(element, text, pass);

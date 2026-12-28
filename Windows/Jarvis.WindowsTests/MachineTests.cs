@@ -84,6 +84,19 @@ public sealed class MachineTests : WithMachine
         Desk.Shoot("test-window-typed");
     });
 
+    [Fact] public void PastesAndPutsTheClipboardBack() => Run(async (s, w) =>
+    {
+        await s.Well($$$"""{"click": { {{{await s.Center("edit", "Page")}}} }}""");
+        System.Windows.Clipboard.SetText("the user's own");
+        Assert.True(await s.Machine.Paste("one\ntwo 你好", s.Gate.Pass));
+        Assert.Contains("one two 你好", await s.Well("""{"ui_tree": {"max": 400}}"""));
+        Assert.Equal("the user's own", System.Windows.Clipboard.GetText());
+        System.Windows.Clipboard.SetImage(System.Windows.Media.Imaging.BitmapSource.Create(1, 1, 96, 96, System.Windows.Media.PixelFormats.Bgr32, null, new byte[4], 4));
+        Assert.False(await s.Machine.Paste("three", s.Gate.Pass));
+        Assert.True(System.Windows.Clipboard.ContainsImage());
+        System.Windows.Clipboard.Clear();
+    });
+
     [Fact] public void PressesWhatItIsShown() => Run(async (s, w) =>
     {
         await s.Well($$$"""{"ui_press": {{{await s.Number("button", "Next")}}}}""");
@@ -237,6 +250,7 @@ public sealed class AppsTests : WithMachine
         using var s = new Setup();
         // An open Start menu keeps the keyboard, and what is typed must not land in it.
         await Desk.CloseMenus();
+        System.Windows.Clipboard.Clear();
         Desk.Tap(0x5B);
         await Task.Delay(2000);
         Assert.Contains("Opened", await s.Well("""{"open_app": "Notepad"}"""));
@@ -244,6 +258,7 @@ public sealed class AppsTests : WithMachine
         {
             var first = await s.Well("""{"wait": {"seconds": 2}}, {"type_text": "Shopping list\nMilk and bread\n你好"}""");
             Desk.Shoot("notepad");
+            Assert.False(System.Windows.Clipboard.ContainsText(), "The clipboard was empty and is again");
             var written = await s.Machine.ReadText(s.Machine.Front()!, TimeSpan.FromSeconds(3), default);
             Assert.True(written.Contains("Shopping list\nMilk and bread\n你好"), $"It has “{written}”, and Claude was told: {first[..Math.Min(400, first.Length)]}");
             // Long, and with everything a keyboard may or may not have.

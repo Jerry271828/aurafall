@@ -32,6 +32,8 @@ public interface IMachine
     Task Drag(ScreenPoint from, ScreenPoint to, CancellationToken pass);
     Task Scroll(ScreenPoint at, int right, int down, CancellationToken pass);
     Task Type(string text, bool softBreaks, CancellationToken pass);
+    /// Puts it in all at once, without typing. False if that can't be done now.
+    Task<bool> Paste(string text, CancellationToken pass);
     Task Press(KeyCombo keys, CancellationToken pass);
     /// False: it has to be clicked instead.
     Task<bool> Press(ListedElement element, CancellationToken pass);

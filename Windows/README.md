@@ -18,7 +18,7 @@ If <kbd>Ctrl</kbd> <kbd>Space</kbd> switches your input method, choose another s
 
 - Answers questions about what is on your screen.
 - Clicks, types, scrolls, opens and arranges apps, uses the terminal and the browser.
-- Reads the text it typed back, and puts it right if something is missing.
+- Reads the text it typed back, and puts it right if something is missing. If typing doesn't work, it pastes the text once and gives you your clipboard back.
 
 ## You stay in control
 
