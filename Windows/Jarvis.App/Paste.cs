@@ -13,6 +13,8 @@ internal static class Paste
     public static async Task<bool> Text(string text, CancellationToken pass)
     {
         string? before;
+        // The text is meant for the window in front now, and for no other.
+        nint window = Native.GetForegroundWindow();
         try
         {
             var there = Clipboard.GetDataObject();
@@ -28,6 +30,7 @@ internal static class Paste
         catch (COMException) { return false; }   // another app is using it
         try
         {
+            if (Native.GetForegroundWindow() != window) return false;
             Hands.Press(keys, pass);
             // The app fetches it when it gets to the keys, not before.
             await Task.Delay(700, pass);

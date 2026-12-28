@@ -20,6 +20,10 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
     private bool isBusy;
     /// The app that was just opened or brought to the front. Until something else is clicked or pressed, what is typed is meant for it.
     private string? meantFor;
+    /// What has been typed into a command window since its last Return, so that a command can't get past the check in pieces.
+    private readonly Dictionary<nint, string> lines = [];
+    /// Steps that choose their window themselves. In a batch the user said yes to, every other step has to stay with the app the yes was for.
+    private static readonly HashSet<string> choosesWindow = ["open_app", "open_url", "browser_navigate", "window_action", "quit_app"];
 
     /// Whether the watch for the user's mouse and keyboard really works. Without it nothing is done with them.
     public Func<CancellationToken, Task<bool>> CanNoticeUser { get; set; } = _ => Task.FromResult(true);
@@ -79,7 +83,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
         Gate.Check(pass);
         meantFor = asked;
         session.Phase = Phase.Acting("Continuing");
-        var result = await Steps(a, pass, isApproved: true);
+        var result = await Steps(a, pass, isApproved: true, approvedFor: asked);
         return result with { Text = "The user said yes. " + result.Text };
     }
 
@@ -95,7 +99,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
         return steps;
     }
 
-    private async Task<ToolResult> Steps(JsonObject a, CancellationToken pass, bool isApproved)
+    private async Task<ToolResult> Steps(JsonObject a, CancellationToken pass, bool isApproved, string? approvedFor = null)
     {
         var steps = Parse(a);
         var log = new List<string>();
@@ -106,7 +110,10 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
             Gate.Check(pass);
             try
             {
+                if (isApproved && acts.Contains(name) && !choosesWindow.Contains(name) && machine.Front()?.App is var now && !string.Equals(now, approvedFor, StringComparison.OrdinalIgnoreCase))
+                    throw new ToolException($"Not done: {now ?? "nothing"} is in front now instead of {approvedFor ?? "nothing"}, where the user said yes. Look at the screenshot; ask again if it still has to be done.");
                 var result = await Step(name, arguments, pass, isApproved);
+                if (isApproved && choosesWindow.Contains(name)) approvedFor = machine.Front()?.App;
                 isDoubtful |= result.IsDoubtful;
                 log.Add($"{i + 1}. {name}: {result.Text}");
                 if (i < steps.Count - 1 && acts.Contains(name)) await Task.Delay(betweenSteps, clock, pass);
@@ -178,6 +185,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 var at = Point(a, "x", "y");
                 Reach(at);
                 bool isRight = a.Text("button") == "right";
+                if (!isApproved && isRight && machine.Front() is { } front && KnownApps.IsTerminal(front.App)) throw new ToolException(Risk.Refusal("a right click in a terminal pastes and may run whatever is on the clipboard"));
                 if (!isApproved && !isRight && await machine.NameAt(at, pass) is { } label && Risk.IsRisky(label)) throw new ToolException(Risk.Refusal($"this is “{ElementInfo.Tidy(label)}”"));
                 await machine.Click(at, isRight, Math.Clamp(a.Whole("clicks") ?? 1, 1, 3), pass);
                 return new("Done.");
@@ -194,6 +202,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 var (from, to) = (Point(a, "from_x", "from_y"), Point(a, "to_x", "to_y"));
                 Reach(from);
                 Reach(to);
+                if (!isApproved && await machine.NameAt(to, pass) is { } target && Risk.IsDropToDelete(target)) throw new ToolException(Risk.Refusal($"dropping it on “{ElementInfo.Tidy(target)}” deletes it"));
                 await machine.Drag(from, to, pass);
                 return new("Done.");
             }
@@ -205,17 +214,26 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 return new("Done.");
             }
             case "type_text":
-                if (!isApproved && Risk.OfCommand(a.NeededText("text"), machine.Front()) is { } danger) throw new ToolException(Risk.Refusal(danger));
-                return await Type(a.NeededText("text"), pass);
+            {
+                var text = a.NeededText("text");
+                var front = machine.Front();
+                string line = front is not null && Risk.RunsCommands(front) ? lines.GetValueOrDefault(front.Handle, "") + text.Replace("\r", "") : "";
+                if (!isApproved && Risk.OfCommand(line.Length > 0 ? line : text, front) is { } danger) throw new ToolException(Risk.Refusal(danger));
+                if (front is not null && line.Length > 0) lines[front.Handle] = line[(line.LastIndexOf('\n') + 1)..] is var rest && rest.Length > 2000 ? rest[^2000..] : rest;
+                return await Type(text, pass);
+            }
             case "press_keys":
             {
                 var keys = KeyCombo.Parse(a.NeededText("keys"));
                 if (keys is { Name: "delete" or "del" } && keys.Modifiers == (Modifiers.Ctrl | Modifiers.Alt)) throw new ToolException("Only the user can press Ctrl+Alt+Delete.");
                 Reach(null);
-                if (!isApproved && Risk.OfKeys(keys, machine.Front()) is { } why) throw new ToolException(Risk.Refusal(why));
+                var front = machine.Front();
+                if (!isApproved && Risk.OfKeys(keys, front) is { } why) throw new ToolException(Risk.Refusal(why));
                 // With Tab one gets to a button too, and Return or Space presses it.
                 if (!isApproved && (keys.Name is "enter" or "return" or "space") && await machine.Focused(pass) is { Button: { } button } && Risk.IsRisky(button)) throw new ToolException(Risk.Refusal($"“{ElementInfo.Tidy(button)}” has the keyboard"));
+                if (!isApproved && front is not null && Risk.MayPressAButton(keys) && await RiskyButton(front, keys, pass) is { } risky) throw new ToolException(Risk.Refusal($"“{ElementInfo.Tidy(risky)}” is in this window, and {keys} may press it"));
                 await machine.Press(keys, pass);
+                if (front is not null && keys.Name is "enter" or "return") lines.Remove(front.Handle);
                 meantFor = null;   // it may have opened something
                 return new("Done.");
             }
@@ -275,6 +293,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
             {
                 var element = await Same(a, pass);
                 if (element.Info.IsPassword) throw new ToolException("This is a password field. Jarvis never types passwords: ask the user to do it.");
+                if (!isApproved && Risk.OfCommand(a.Text("text") ?? "", element.Window) is { } danger) throw new ToolException(Risk.Refusal(danger));
                 Reach(element.Info.Frame.Center);
                 await machine.SetValue(element, a.Text("text") ?? "", pass);
                 return new("Done, and it shows the text.");
@@ -428,6 +447,16 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
         }
         if (PasswordApps.Has(found.App)) throw new ToolException(PasswordApps.Refusal);
         return found;
+    }
+
+    /// A button that sends, buys or throws work away, if this window shows one that a letter could press.
+    /// Alt with a letter works also from a text box; a letter alone only where no text box has the keyboard.
+    private async Task<string?> RiskyButton(AppWindow front, KeyCombo keys, CancellationToken pass)
+    {
+        if (!keys.Modifiers.HasFlag(Modifiers.Alt) && (await machine.Focused(pass)).Kind is FocusedBox.Kinds.Text or FocusedBox.Kinds.Silent or FocusedBox.Kinds.Password) return null;
+        if (PasswordApps.Has(front.App)) return null;
+        var list = await machine.Read(front, 150, listing, pass);
+        return list?.Items.FirstOrDefault(i => i.Info is { Role: "button" or "splitbutton" or "menuitem", IsEnabled: true } && Risk.IsRisky(i.Info.Name, i.Info.Role))?.Info.Name;
     }
 
     private AppWindow Browser() => machine.Front() is { } front && KnownApps.IsBrowser(front.App) ? front : throw new ToolException("No browser is in front. Bring one there with window_action focus.");

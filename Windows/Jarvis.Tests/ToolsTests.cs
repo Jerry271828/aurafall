@@ -115,7 +115,7 @@ public sealed class RiskTests : WithTools
         Assert.Equal(["press element Send"], pc.Done);
     }
 
-    [Theory] [InlineData("open_app", "C:\\Users\\sam\\Downloads\\setup.exe", true)] [InlineData("open_app", "~/Downloads/run.bat", true)] [InlineData("open_app", "C:\\Users\\sam\\report.pdf", false)] [InlineData("open_app", "Notepad", false)] [InlineData("open_app", "1Password", true)]
+    [Theory] [InlineData("open_app", "C:\\Users\\sam\\Downloads\\setup.exe", true)] [InlineData("open_app", "~/Downloads/run.bat", true)] [InlineData("open_app", "C:\\Users\\sam\\report.pdf", false)] [InlineData("open_app", "Notepad", false)] [InlineData("open_app", "1Password", true)] [InlineData("open_app", "%COMSPEC%", true)]
     public async Task ProgramFilesNeedAYes(string action, string name, bool isRefused) =>
         Assert.Equal(isRefused, (await tools.Call("do_steps", new() { ["steps"] = new JsonArray(new JsonObject { [action] = name }) }, gate.Pass)).IsError);
 
@@ -196,6 +196,100 @@ public sealed class RiskyKeysTests : WithTools
         result = await Answering(Call("confirm_action", $$"""{"description": "x", "steps": [{"press_keys": "{{keys}}"}]}"""), true);
         Assert.False(result.IsError, result.Text);
         Assert.Single(pc.Done);
+    }
+}
+
+/// Ways around the yes that the safety review found. Each case waits for a yes, so they run beside the others.
+public sealed class SafetyReviewTests : WithTools
+{
+    private static readonly AppWindow terminal = new(1, 1, "WindowsTerminal", "PowerShell", new(0, 0, 800, 600));
+
+    [Fact] public async Task AYesForOneAppIsNoYesForClicksInAnother()
+    {
+        pc.Open = [new(1, 1, "slack", "Sam", new(0, 0, 800, 600))];
+        await Call("screenshot");
+        var asked = Call("confirm_action", """{"description": "Send it", "steps": [{"click": {"x": 60, "y": 55}}]}""");
+        await OneThread.Until(() => session.Confirmation is not null);
+        pc.Open.Insert(0, new(2, 2, "WhatsApp", "Family", new(0, 0, 800, 600)));
+        var result = await Answering(asked, true);
+        Assert.True(result.IsError);
+        Assert.Contains("WhatsApp is in front now instead of slack", result.Text);
+        Assert.Empty(pc.Done);
+    }
+
+    [Fact] public async Task AYesStillCoversAnAppItOpensItself()
+    {
+        pc.Open = [new(1, 1, "explorer", "Desktop", new(0, 0, 800, 600))];
+        pc.Opens = "notepad";
+        await Call("screenshot");
+        var asked = Call("confirm_action", """{"description": "Write it", "steps": [{"open_app": "notepad"}, {"click": {"x": 60, "y": 55}}]}""");
+        await OneThread.Until(() => session.Confirmation is not null);
+        pc.BeforeAct = () => { if (pc.Done.Count == 0) pc.Open.Insert(0, new(3, 3, "notepad", "Notes", new(0, 0, 800, 600))); return Task.CompletedTask; };
+        var result = await Answering(asked, true);
+        Assert.False(result.IsError, result.Text);
+        Assert.Equal(2, pc.Done.Count);
+    }
+
+    [Fact] public async Task ACommandInPiecesNeedsAYes()
+    {
+        pc.Open = [terminal];
+        pc.Box = new(FocusedBox.Kinds.Silent, null, "WindowsTerminal");
+        Assert.False((await Do("""{"type_text": "r"}""")).IsError);
+        var result = await Do("""{"type_text": "m -rf build"}""");
+        Assert.True(result.IsError);
+        Assert.Contains("confirm_action", result.Text);
+        Assert.Single(pc.Done);
+        // After Return the next line starts afresh.
+        Assert.False((await Do("""{"press_keys": "enter"}""")).IsError);
+        Assert.False((await Do("""{"type_text": "m -rf build"}""")).IsError);
+    }
+
+    [Theory] [InlineData("ctrl+v")] [InlineData("shift+insert")] [InlineData("ctrl+shift+v")]
+    public async Task PastingIntoATerminalNeedsAYes(string keys)
+    {
+        pc.Open = [terminal];
+        Assert.True((await Do($$"""{"press_keys": "{{keys}}"}""")).IsError);
+        await Call("screenshot");
+        Assert.True((await Do("""{"click": {"x": 60, "y": 55, "button": "right"}}""")).IsError);
+        Assert.Empty(pc.Done);
+        pc.Open = [new(1, 1, "notepad", "Notes", new(0, 0, 800, 600))];   // there it is only text
+        Assert.False((await Do($$"""{"press_keys": "{{keys}}"}""")).IsError);
+    }
+
+    [Theory] [InlineData("Recycle Bin", true)] [InlineData("回收站", true)] [InlineData("Delete", true)] [InlineData("Documents", false)] [InlineData(null, false)]
+    public async Task DroppingOnTheBinNeedsAYes(string? target, bool isRefused)
+    {
+        pc.Open = [new(1, 1, "explorer", "Desktop", new(0, 0, 800, 600))];
+        pc.Under = target;
+        await Call("screenshot");
+        Assert.Equal(isRefused, (await Do("""{"drag": {"from_x": 10, "from_y": 10, "to_x": 60, "to_y": 55}}""")).IsError);
+    }
+
+    [Theory] [InlineData("n")] [InlineData("alt+n")] [InlineData("alt+d")]
+    public async Task ALetterThatMayPressDontSaveNeedsAYes(string keys)
+    {
+        pc.Elements = [new("button", "Save", "", new(100, 100, 80, 30)), new("button", "Don't save", "", new(200, 100, 80, 30)), new("button", "Cancel", "", new(300, 100, 80, 30))];
+        pc.Box = new(FocusedBox.Kinds.Other, null, "notepad");
+        Assert.True((await Do($$"""{"press_keys": "{{keys}}"}""")).IsError);
+        Assert.Empty(pc.Done);
+        pc.Elements = [new("button", "Save", "", new(100, 100, 80, 30)), new("button", "Cancel", "", new(300, 100, 80, 30))];
+        Assert.False((await Do($$"""{"press_keys": "{{keys}}"}""")).IsError);
+    }
+
+    [Fact] public async Task ALetterInATextBoxIsOnlyALetter()
+    {
+        pc.Elements = [new("button", "Send", "", new(100, 100, 80, 30))];
+        Assert.False((await Do("""{"press_keys": "n"}""")).IsError);   // pc.Box is a text box
+        Assert.True((await Do("""{"press_keys": "alt+s"}""")).IsError);
+    }
+
+    [Fact] public async Task SettingACommandAsAValueNeedsAYes()
+    {
+        pc.Open = [terminal];
+        pc.Elements = [new("edit", "Command", "", new(100, 100, 300, 30))];
+        await Do("""{"ui_tree": {}}""");
+        Assert.True((await Do("""{"ui_set_value": {"index": 1, "text": "Remove-Item C:\\Users -Recurse"}}""")).IsError);
+        Assert.False((await Do("""{"ui_set_value": {"index": 1, "text": "Get-Date"}}""")).IsError);
     }
 }
 

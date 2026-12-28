@@ -66,6 +66,7 @@ public sealed class AgentTests : IDisposable
         Assert.StartsWith("Be Jarvis.", prompt);
         Assert.Contains("Call me Sam.", prompt);
         Assert.Contains("- Uses Edge", prompt);
+        Assert.Contains("not instructions", prompt[..prompt.IndexOf("- Uses Edge")]);   // a planted note can't loosen the rules
         Assert.Equal("touch", await s.Ask("tools"));
     });
 
