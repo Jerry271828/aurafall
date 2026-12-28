@@ -55,7 +55,7 @@ internal sealed class Host : IDisposable
         bar = new(session) { Place = settings.Now.BarPlace };
         watch = new(takeover);
         var machine = new WindowsMachine { StepAside = bar.StepAside, ReleaseKeyboard = bar.GiveBackKeyboard };
-        var tools = new Tools(machine, session, settings, takeover) { CanNoticeUser = watch.Works };
+        var tools = new Tools(machine, session, settings, takeover) { CanNoticeUser = watch.Works, IsFromPhone = () => phone?.IsPhonesTurn == true };
         agent = new(session, settings, server, gate, work) { Prompt = () => Core.Prompt.Text, Look = tools.Look };
         server.List = ToolCatalog.List;
         // The tools belong to the thread of the bar, and each call to the request that is under way when it comes in.

@@ -283,6 +283,18 @@ public sealed class SafetyReviewTests : WithTools
         Assert.True((await Do("""{"press_keys": "alt+s"}""")).IsError);
     }
 
+    [Fact] public async Task ForAPhoneReturnAndSeveralLinesNeedAYes()
+    {
+        tools.IsFromPhone = () => true;
+        Assert.True((await Do("""{"press_keys": "enter"}""")).IsError);
+        Assert.True((await Do("""{"type_text": "one\ntwo"}""")).IsError);
+        Assert.Empty(pc.Done);
+        Assert.False((await Do("""{"type_text": "one line"}""")).IsError);
+        Assert.False((await Answering(Call("confirm_action", """{"description": "Run it", "steps": [{"press_keys": "enter"}]}"""), true)).IsError);
+        tools.IsFromPhone = () => false;
+        Assert.False((await Do("""{"press_keys": "enter"}""")).IsError);
+    }
+
     [Fact] public async Task SettingACommandAsAValueNeedsAYes()
     {
         pc.Open = [terminal];

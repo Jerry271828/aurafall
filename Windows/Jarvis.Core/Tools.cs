@@ -27,6 +27,8 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
 
     /// Whether the watch for the user's mouse and keyboard really works. Without it nothing is done with them.
     public Func<CancellationToken, Task<bool>> CanNoticeUser { get; set; } = _ => Task.FromResult(true);
+    /// The request comes from a phone: nobody may be at the PC to see what Return sends.
+    public Func<bool> IsFromPhone { get; set; } = () => false;
 
     /// What uses the mouse, the keyboard or the user's windows.
     private static readonly HashSet<string> acts = ["click", "move_mouse", "drag", "scroll", "type_text", "press_keys", "open_app", "open_url", "window_action", "quit_app", "ui_press", "ui_set_value",
@@ -216,6 +218,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
             case "type_text":
             {
                 var text = a.NeededText("text");
+                if (!isApproved && IsFromPhone() && text.TrimEnd().Contains('\n')) throw new ToolException(Risk.Refusal("several lines are typed for a phone, and a line break may send them"));
                 var front = machine.Front();
                 string line = front is not null && Risk.RunsCommands(front) ? lines.GetValueOrDefault(front.Handle, "") + text.Replace("\r", "") : "";
                 if (!isApproved && Risk.OfCommand(line.Length > 0 ? line : text, front) is { } danger) throw new ToolException(Risk.Refusal(danger));
@@ -229,6 +232,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 Reach(null);
                 var front = machine.Front();
                 if (!isApproved && Risk.OfKeys(keys, front) is { } why) throw new ToolException(Risk.Refusal(why));
+                if (!isApproved && IsFromPhone() && keys.Name is "enter" or "return") throw new ToolException(Risk.Refusal("Return is pressed for a phone, and nobody may be at the PC to see what it sends"));
                 // With Tab one gets to a button too, and Return or Space presses it.
                 if (!isApproved && (keys.Name is "enter" or "return" or "space") && await machine.Focused(pass) is { Button: { } button } && Risk.IsRisky(button)) throw new ToolException(Risk.Refusal($"“{ElementInfo.Tidy(button)}” has the keyboard"));
                 if (!isApproved && front is not null && Risk.MayPressAButton(keys) && await RiskyButton(front, keys, pass) is { } risky) throw new ToolException(Risk.Refusal($"“{ElementInfo.Tidy(risky)}” is in this window, and {keys} may press it"));
