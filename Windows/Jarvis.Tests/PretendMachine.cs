@@ -58,8 +58,9 @@ public sealed class PretendMachine : IMachine
     public async Task<bool> Press(ListedElement element, CancellationToken pass) { await Do("press element " + element.Info.Name, pass); return true; }
     public Task SetValue(ListedElement element, string text, CancellationToken pass) => Do($"set {element.Info.Name} {text}", pass);
     public Task<ElementInfo?> Now(ListedElement element, CancellationToken pass) => Task.FromResult(Elements.FirstOrDefault(e => e.Name == (string)element.Handle));
-    public async Task<string> Open_(string name, CancellationToken pass) { await Do("open " + name, pass); return $"Opened {name}."; }
-    Task<string> IMachine.Open(string name, CancellationToken pass) => Open_(name, pass);
+    /// The app that is in front after opening something, if it isn't the one that was.
+    public string? Opens;
+    async Task<(string Text, string App)> IMachine.Open(string name, CancellationToken pass) { await Do("open " + name, pass); return ($"Opened {name}.", Opens ?? Front()?.App ?? ""); }
     public Task OpenPage(Uri page, CancellationToken pass) => Do("page " + page, pass);
     public Task Bring(AppWindow window, CancellationToken pass) => Do("bring " + window.App, pass);
     public Task Arrange(AppWindow window, string action, ScreenRect? frame, CancellationToken pass) => Do($"{action} {window.App}{(frame is { } f ? $" {f.X},{f.Y} {f.Width}x{f.Height}" : "")}", pass);

@@ -78,7 +78,7 @@ internal sealed class WindowsMachine : IMachine
         return true;
     }
 
-    public async Task<string> Open(string name, CancellationToken pass)
+    public async Task<(string Text, string App)> Open(string name, CancellationToken pass)
     {
         name = Environment.ExpandEnvironmentVariables(name.Trim().Trim('"'));
         if (name.StartsWith('~')) name = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + name[1..];
@@ -88,7 +88,7 @@ internal sealed class WindowsMachine : IMachine
         if (!isPath && Windows().FirstOrDefault(w => w.App.Equals(name, StringComparison.OrdinalIgnoreCase) || w.Title.EndsWith(name, StringComparison.CurrentCultureIgnoreCase)) is { } open)
         {
             await Bring(open, pass);
-            return $"{open.App} was open already and is in front now.";
+            return ($"{open.App} was open already and is in front now.", open.App);
         }
         var before = Windows().Select(w => w.Handle).ToHashSet();
         nint front = Native.GetForegroundWindow();
@@ -119,7 +119,7 @@ internal sealed class WindowsMachine : IMachine
             // What is typed next has to land there, so this fails rather than going on with something else in front.
             if (Native.IsWindow(fresh.Handle)) await Bring(fresh, pass);
         }
-        return $"Opened {shown}.";
+        return ($"Opened {shown}.", fresh?.App ?? Front()?.App ?? "");
     }
 
     public async Task OpenPage(Uri page, CancellationToken pass)

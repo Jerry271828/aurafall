@@ -23,7 +23,8 @@ public sealed class BarTests
         for (int i = 0; i < 2; i++)
         {
             bar.Toggle();
-            await Desk.Until(() => System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.TextBox { IsReadOnly: false }, "the cursor is in the field");
+            await Desk.Until(() => System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.TextBox { IsReadOnly: false } && Native.ProcessOf(Native.GetForegroundWindow()) == Environment.ProcessId,
+                () => $"the cursor is in the field. In front is {OpenWindows.Front()?.App}");
             await Task.Delay(300);
             bar.Toggle();
             Assert.False(bar.IsVisible);

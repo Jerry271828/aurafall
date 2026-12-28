@@ -224,8 +224,8 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 var app = a.NeededText("name");
                 if (PasswordApps.Has(app)) throw new ToolException(PasswordApps.Refusal);
                 if (!isApproved && Risk.IsProgramFile(app)) throw new ToolException(Risk.Refusal("opening this file runs a program"));
-                var opened = await machine.Open(app, pass);
-                meantFor = machine.Front()?.App;
+                (var opened, meantFor) = await machine.Open(app, pass);
+                StillThere();
                 return new(opened);
             }
             case "open_url":

@@ -13,7 +13,7 @@ internal static class Foreground
     /// Called on a thread with windows. False if Windows refused.
     public static async Task<bool> Take(nint window, CancellationToken pass)
     {
-        for (int attempt = 0; attempt < 4; attempt++)
+        for (int attempt = 0; attempt < 5; attempt++)
         {
             Gate.Check(pass);
             nint front = Native.GetForegroundWindow();
@@ -25,7 +25,7 @@ internal static class Foreground
             }
             // Only the program that got the last key or click may change what is in front.
             else if (attempt > 0) Hands.Knock();
-            if (attempt == 3 && front != 0)
+            if (attempt >= 3 && front != 0)
             {
                 uint other = Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out _), own = Native.GetCurrentThreadId();
                 bool isTied = other != own && Native.AttachThreadInput(own, other, true);
@@ -33,11 +33,11 @@ internal static class Foreground
                 if (isTied) Native.AttachThreadInput(own, other, false);
             }
             else Native.SetForegroundWindow(window);
-            for (int i = 0; i < 8; i++)
-            {
-                if (Is(window)) return true;
-                await Task.Delay(40, pass);
-            }
+            for (int i = 0; i < 8 && !Is(window); i++) await Task.Delay(40, pass);
+            if (!Is(window)) continue;
+            // A menu that closes gives the keyboard back to the app before it, a moment later. Then this one has to be brought forward again.
+            for (int i = 0; attempt > 0 && i < 8 && Is(window); i++) await Task.Delay(50, pass);
+            if (Is(window)) return true;
         }
         return false;
     }

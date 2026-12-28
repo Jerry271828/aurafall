@@ -40,7 +40,8 @@ public interface IMachine
     Task<ElementInfo?> Now(ListedElement element, CancellationToken pass);
 
     // Apps
-    Task<string> Open(string name, CancellationToken pass);
+    /// What happened, in words for Claude, and the app that is in front now because of it.
+    Task<(string Text, string App)> Open(string name, CancellationToken pass);
     Task OpenPage(Uri page, CancellationToken pass);
     Task Bring(AppWindow window, CancellationToken pass);
     Task Arrange(AppWindow window, string action, ScreenRect? frame, CancellationToken pass);

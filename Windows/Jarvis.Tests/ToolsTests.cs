@@ -195,6 +195,44 @@ public sealed class RiskTests : WithTools
     }
 }
 
+/// These wait on the clock, so they run beside the others.
+public sealed class PatientToolsTests : WithTools
+{
+    [Fact] public async Task WaitsForTheCommandAndReturnsItsOutput()
+    {
+        pc.Open = [new(1, 1, "WindowsTerminal", "PowerShell", new(0, 0, 800, 600))];
+        pc.Box = new(FocusedBox.Kinds.Silent, null, "WindowsTerminal");
+        pc.Text = "PS C:\\Users\\sam> old\nPS C:\\Users\\sam> ";
+        var call = Do("""{"type_text": "npm test"}, {"press_keys": "enter"}, {"wait": {"until": "prompt", "seconds": 10}}""");
+        await Task.Delay(700);
+        pc.Text = "PS C:\\Users\\sam> old\nPS C:\\Users\\sam> npm test\n12 passed\n";
+        await Task.Delay(400);
+        Assert.False(call.IsCompleted);
+        pc.Text += "PS C:\\Users\\sam\\app> ";
+        var result = await call;
+        Assert.False(result.IsError, result.Text);
+        Assert.Contains("12 passed", result.Text);
+        Assert.DoesNotContain("old", result.Text);
+    }
+
+    [Fact] public async Task AWaitThatFailsStopsTheBatch()
+    {
+        pc.Text = "Loading";
+        var result = await Do("""{"wait": {"until": "Ready|Done", "seconds": 0.5}}, {"press_keys": "a"}""");
+        Assert.True(result.IsError);
+        Assert.Empty(pc.Done);
+    }
+
+    [Fact] public async Task NoActionIsForgotten()
+    {
+        foreach (var name in ToolCatalog.Names)
+        {
+            var result = await Do($$$"""{"{{{name}}}": {}}""");
+            Assert.DoesNotContain("There is no action", result.Text);
+        }
+    }
+}
+
 public sealed class ToolsTests : WithTools
 {
     [Fact] public async Task StepsRunInOrderAndEndWithOnePicture()
@@ -303,6 +341,15 @@ public sealed class ToolsTests : WithTools
         Assert.False((await Do("""{"type_text": "Shopping list"}""")).IsError);
     }
 
+    [Fact] public async Task AnAppThatIsntReallyInFrontStopsTheBatch()
+    {
+        pc.Opens = "calc";   // it was opened, but notepad is in front again
+        var result = await Do("""{"open_app": "Calculator"}, {"type_text": "12*30="}""");
+        Assert.True(result.IsError);
+        Assert.Contains("notepad is in front now instead of calc", result.Text);
+        Assert.Equal(["open Calculator"], pc.Done);
+    }
+
     [Fact] public async Task ElementsMustBeWhatTheyWere()
     {
         pc.Elements = [new("button", "Next", "", new(100, 100, 80, 30))];
@@ -325,31 +372,6 @@ public sealed class ToolsTests : WithTools
         pc.Box = new(FocusedBox.Kinds.Silent, null, app);
         Assert.False((await Do("""{"type_text": "a\r\nb\n"}""")).IsError);
         Assert.Equal([typed], pc.Done);
-    }
-
-    [Fact] public async Task WaitsForTheCommandAndReturnsItsOutput()
-    {
-        pc.Open = [new(1, 1, "WindowsTerminal", "PowerShell", new(0, 0, 800, 600))];
-        pc.Box = new(FocusedBox.Kinds.Silent, null, "WindowsTerminal");
-        pc.Text = "PS C:\\Users\\sam> old\nPS C:\\Users\\sam> ";
-        var call = Do("""{"type_text": "npm test"}, {"press_keys": "enter"}, {"wait": {"until": "prompt", "seconds": 10}}""");
-        await Task.Delay(700);
-        pc.Text = "PS C:\\Users\\sam> old\nPS C:\\Users\\sam> npm test\n12 passed\n";
-        await Task.Delay(400);
-        Assert.False(call.IsCompleted);
-        pc.Text += "PS C:\\Users\\sam\\app> ";
-        var result = await call;
-        Assert.False(result.IsError, result.Text);
-        Assert.Contains("12 passed", result.Text);
-        Assert.DoesNotContain("old", result.Text);
-    }
-
-    [Fact] public async Task AWaitThatFailsStopsTheBatch()
-    {
-        pc.Text = "Loading";
-        var result = await Do("""{"wait": {"until": "Ready|Done", "seconds": 0.5}}, {"press_keys": "a"}""");
-        Assert.True(result.IsError);
-        Assert.Empty(pc.Done);
     }
 
     [Fact] public async Task OnlyWebAddressesAreOpened()
@@ -388,14 +410,6 @@ public sealed class ToolsTests : WithTools
         Assert.Equal(list.ToJsonString(), ToolCatalog.List().ToJsonString());
     }
 
-    [Fact] public async Task NoActionIsForgotten()
-    {
-        foreach (var name in ToolCatalog.Names)
-        {
-            var result = await Do($$$"""{"{{{name}}}": {}}""");
-            Assert.DoesNotContain("There is no action", result.Text);
-        }
-    }
 }
 
 public sealed class TakeoverTests

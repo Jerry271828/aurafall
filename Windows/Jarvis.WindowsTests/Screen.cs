@@ -131,7 +131,8 @@ internal sealed class RunningJarvis : IDisposable
     public async Task Ask(string text)
     {
         var field = await Field();
-        bool HasKeyboard() { try { return field.Current.HasKeyboardFocus; } catch (ElementNotAvailableException) { return false; } }
+        // A window can hold the cursor while another one, such as an open Start menu, still gets the keys.
+        bool HasKeyboard() { try { return field.Current.HasKeyboardFocus && Jarvis.App.Native.ProcessOf(Jarvis.App.Native.GetForegroundWindow()) == Process.Id; } catch (ElementNotAvailableException) { return false; } }
         for (int i = 0; i < 3 && !HasKeyboard(); i++)
         {
             Desk.Tap(0x11, 0x12, 0x4A);
