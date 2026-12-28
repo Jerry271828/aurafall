@@ -448,6 +448,9 @@ extension SharedAgentTests {
         #expect(heard(try await parts(id, phone.token, from: "39990")) == (Data(all[39990...]), ""))   // after a break in the network
         #expect(heard(try await parts(id, phone.token, from: "999998")) == (Data(), ""))
         for wrong in ["-2", "1", "x"] { #expect(try await parts(id, phone.token, from: wrong).status == 400) }
+        let small = try await scene.ask("GET", "/v1/speech/\(id)/parts", phone.token, ["X-Sound": "adpcm", "X-From": "36000"]).body   // in a quarter of the space
+        let size = small[1..<5].reduce(0) { $0 << 8 | Int($1) }
+        #expect(small[0] == 2 && size < 1100 && Wave.unpack(small[5..<5 + size]).count == all.count - 36_000)
         #expect(try await parts(id, other.token).status == 404)
         #expect(try await parts("x", phone.token).status == 404)
 

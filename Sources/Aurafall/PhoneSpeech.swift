@@ -55,16 +55,17 @@ final class PhoneSpeech {
         return hasFailed ? nil : Wave.file(sound, rate: Self.rate)
     }
 
-    /// The next piece for a phone that has so many bytes already. The last one says what it has to read itself, mostly nothing; after that it is nil.
-    func pieces(from start: Int) -> () async -> Data? {
-        var at = start, isLast = false
+    /// The next piece for a phone that has so many bytes of sound already; `packed`, they come in a quarter of the space. The last one says what it has to read itself, mostly nothing; after that it is nil.
+    func pieces(from start: Int, packed: Bool = false) -> () async -> Data? {
+        var at = start, isLast = false, step = 0
         return { [self] in
             while at >= sound.count, !isOver { await withCheckedContinuation { waiting.append($0) } }
             guard !isLast else { return nil }
             isLast = at >= sound.count
-            let next = isLast ? Data(unread.utf8) : Data(sound[at..<min(sound.count, at + Self.piece)])
+            var next = isLast ? Data(unread.utf8) : Data(sound[at..<min(sound.count, at + Self.piece)])
             at += next.count
-            return Data([isLast ? 0 : 1]) + withUnsafeBytes(of: UInt32(next.count).bigEndian) { Data($0) } + next
+            if packed, !isLast { next = Wave.pack(next, step: &step) }
+            return Data([isLast ? 0 : packed ? 2 : 1]) + withUnsafeBytes(of: UInt32(next.count).bigEndian) { Data($0) } + next
         }
     }
 }

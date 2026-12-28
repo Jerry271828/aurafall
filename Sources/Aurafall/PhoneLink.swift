@@ -12,7 +12,7 @@ final class PhoneLink: ObservableObject {
     private nonisolated static let maxSpoken = 600, maxSpokenChinese = 200   // about equally long when read out
     private static let maxText = 4000, maxStreamsEach = 4, speechesKept = 4
 
-    let server = PhoneServer(), tailscale = Tailscale()
+    let server = PhoneServer(), tailscale = Tailscale(), direct = DirectLink()
     let phones = PairedPhones()
     @Published private(set) var connection = Tailscale.State.checking
     @Published private(set) var problem: String?
@@ -35,6 +35,7 @@ final class PhoneLink: ObservableObject {
     private var agentAlerts: [UUID: [AgentAlert]] = UserDefaults.app.data(forKey: PhoneLink.agentAlertsKey)
         .flatMap { try? JSONDecoder().decode([UUID: [AgentAlert]].self, from: $0) } ?? [:]
 
+    private var ways: AnyCancellable?
     private var speeches: [PhoneSpeech] = []
     private var answers: [String: (at: Date, work: Task<PhoneAnswer, Never>)] = [:]
     private struct Stream { let connection: PhoneConnection, phone: UUID; var last: NSDictionary?, isStuck = false }
@@ -57,6 +58,9 @@ final class PhoneLink: ObservableObject {
 
     init() {
         phonesChange = phones.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+        direct.knows = { [unowned self] device in phones.all.contains { $0.device == device } }
+        direct.serve = { [unowned self] wire, device in await server.serve(wire, from: device) }
+        ways = direct.objectWillChange.sink { [unowned self] in objectWillChange.send() }
         server.admit = { [unowned self] r, connection in admit(r, connection).mapError { PhoneRefusal(answer: translated($0.answer, for: r)) } }
         server.answer = { [unowned self] r, connection in await answer(r, on: connection).map { translated($0, for: r) } }
     }
@@ -64,9 +68,13 @@ final class PhoneLink: ObservableObject {
     var macName: String { Host.current().localizedName ?? "your Mac" }
     /// What a phone opens to pair, once this Mac can be reached.
     var pairingLink: String? {
-        guard connection == .ready, let host = tailscale.host, let code = phones.code else { return nil }
+        guard let code = phones.code else { return nil }
+        if let ticket = direct.ticket { return "\(AppName.scheme)://pair?link=\(ticket)&code=\(code.text)" }
+        guard connection == .ready, let host = tailscale.host else { return nil }
         return "https://\(host)/#pair=\(code.text)"
     }
+    /// Whether a phone could get here now.
+    var isReachable: Bool { connection == .ready || direct.state == .ready }
 
     // MARK: On and off
 
@@ -93,6 +101,7 @@ final class PhoneLink: ObservableObject {
         Task { await Dictation.shared.load() }
         Task { await NaturalVoice.shared.load() }
         ChineseSpeech.shared.applySetting()
+        Task { await applyDirect() }
         watching = Task {
             while !Task.isCancelled {
                 await look().value
@@ -105,8 +114,14 @@ final class PhoneLink: ObservableObject {
         watching?.cancel()
         close()
         problem = nil
+        await direct.stop()
         await tailscale.disconnect()   // even if this server never ran: the address may be left from an earlier time
         connection = .checking
+    }
+
+    /// Whether phones may come without Tailscale, as the setting says. That works beside it, so either can stand in for the other.
+    func applyDirect() async {
+        if server.isRunning, AppSettings.shared.directLink { await direct.start() } else { await direct.stop() }
     }
 
     /// Sees how the connection is doing, and brings it up if it can.
@@ -143,6 +158,7 @@ final class PhoneLink: ObservableObject {
 
     /// Forgets a phone, closes what it has open and ends what it had asked for.
     func remove(_ id: UUID) {
+        if let device = phones.all.first(where: { $0.id == id })?.device { direct.drop(device) }
         phones.remove(id)
         followers.remove(id)
         if agentAlerts.removeValue(forKey: id) != nil { agentAlertsChanged() }
@@ -171,18 +187,20 @@ final class PhoneLink: ObservableObject {
         func refuse(_ status: Int, _ why: String) -> Result<Int, PhoneRefusal> { .failure(PhoneRefusal(answer: .error(status, why))) }
         let here = "127.0.0.1:\(server.port)", name = tailscale.host
         // Another site's page can make its own name lead here, but not change the name it asks for.
-        guard let host = r.headers["host"]?.lowercased(), host == here || name.map({ host == $0 || host == $0 + ":443" }) == true else {
-            return refuse(403, "This address doesn't belong to this Mac.")
+        if connection.device == nil {
+            guard let host = r.headers["host"]?.lowercased(), host == here || name.map({ host == $0 || host == $0 + ":443" }) == true else {
+                return refuse(403, "This address doesn't belong to this Mac.")
+            }
         }
         if let origin = r.headers["origin"], origin != "http://" + here, name.map({ origin == "https://" + $0 }) != true { return refuse(403, "Another site can't use this Mac.") }
         // Tailscale marks what comes from the open internet. Aurafall is only for the user's own network.
         guard r.headers["tailscale-funnel-request"] == nil else { return refuse(403, "This Mac can't be used from the open internet.") }
         let isAPI = r.path.hasPrefix("/v1/")
         if isAPI, r.path != "/v1/pair" {
-            guard let phone = phone(for: r) else { return refuse(401, "This phone isn't paired with this Mac any more.") }
+            guard let phone = phone(for: r), connection.device == nil || phone.device == connection.device else { return refuse(401, "This phone isn't paired with this Mac any more.") }
             connection.phone = phone.id
         }
-        guard let route = Self.routes[r.path] ?? (r.path.hasPrefix(Self.speechPath) || PhoneApp.has(r.path) ? ("GET", 0) : nil) else { return refuse(404, "There is nothing here.") }
+        guard let route = Self.routes[r.path] ?? (r.path.hasPrefix(Self.speechPath) || connection.device == nil && PhoneApp.has(r.path) ? ("GET", 0) : nil) else { return refuse(404, "There is nothing here.") }
         guard r.method == route.method else { return refuse(405, "That can't be done here.") }
         if r.method == "POST", r.headers["x-aurafall"] != "1" { return refuse(403, "Only Aurafall's own app can do this.") }
         return .success(route.limit)
@@ -216,7 +234,7 @@ final class PhoneLink: ObservableObject {
     }
 
     private func answer(_ r: HTTPRequest, on connection: PhoneConnection) async -> PhoneAnswer? {
-        if r.path == "/v1/pair" { return pair(r.body) }
+        if r.path == "/v1/pair" { return pair(r.body, device: connection.device) }
         guard r.path.hasPrefix("/v1/") else { return PhoneApp.file(r.path) }
         guard let phone = phone(for: r) else { return .error(401, "This phone isn't paired with this Mac any more.") }   // removed while its request was arriving
         phones.noteUse(of: phone.id)
@@ -239,14 +257,16 @@ final class PhoneLink: ObservableObject {
             return .done
         default:
             let id = String(r.path.dropFirst(Self.speechPath.count))
-            return if id.hasSuffix(Self.partsPath) { await pour(String(id.dropLast(Self.partsPath.count)), after: r.headers["x-from"], for: phone.id, on: connection) } else { await speech(id, for: phone.id) }
+            return if id.hasSuffix(Self.partsPath) { await pour(String(id.dropLast(Self.partsPath.count)), after: r.headers["x-from"], packed: r.headers["x-sound"] == "adpcm", for: phone.id, on: connection) } else { await speech(id, for: phone.id) }
         }
     }
 
-    private func pair(_ body: Data) -> PhoneAnswer {
+    private func pair(_ body: Data, device: String?) -> PhoneAnswer {
         guard let json = Self.object(body), let code = json["code"] as? String else { return .error(400, "The code is missing.") }
-        switch phones.pair(code: code.lowercased(), name: json["name"] as? String ?? "", platform: json["platform"] as? String ?? "") {
-        case .paired(let token, _): return .json(["token": token, "mac": macName])
+        switch phones.pair(code: code.lowercased(), name: json["name"] as? String ?? "", platform: json["platform"] as? String ?? "", device: device) {
+        case .paired(let token, _):
+            // A phone that is connected directly may also come through Tailscale, should that ever not work.
+            return .json(["token": token, "mac": macName].merging(device != nil && connection == .ready ? tailscale.host.map { ["host": $0] } ?? [:] : [:]) { $1 })
         case .wrongCode: return .error(403, "That code is wrong or too old. Make a new one on your Mac: Aurafall › Settings › Phone.")
         case .tooManyTries: return .error(429, "Too many wrong codes. Make a new one on your Mac: Aurafall › Settings › Phone.")
         }
@@ -274,8 +294,8 @@ final class PhoneLink: ObservableObject {
         let stopsBefore = Session.shared.stops
         var note: String?, byOwner = false   // typed words never unlock the Mac: anyone can type on a phone that isn't locked
         switch r.headers["content-type"]?.prefix(while: { $0 != ";" }).lowercased() {
-        case "audio/wav":
-            guard let samples = Wave.decode(r.body) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
+        case "audio/wav", "audio/aac":
+            guard let samples = r.headers["content-type"] == "audio/aac" ? await Wave.decodeAAC(r.body) : Wave.decode(r.body) else { return .error(415, "That recording can't be used. It has to be a WAV file: 16 kHz, mono, 16-bit, up to a minute.") }
             let named = isAuto(r) ? nil : language
             if named?.isChinese == true, let problem = await chineseProblem() { return .error(503, problem) }
             let who: VoiceCheck.Verdict
@@ -497,20 +517,21 @@ final class PhoneLink: ObservableObject {
         if let wav = await speeches.first(where: { $0.id == id && $0.phone == phone })?.whole() {
             return PhoneAnswer(type: "audio/wav", body: wav)
         }
-        if let alert = agentAlerts[phone]?.first(where: { $0.id.uuidString == id }),
-           let read = alert.language.isChinese ? chineseVoice() : voice(),
-           let wav = await PhoneSpeech(Script(alert.spoken(AgentJobs.shared.ongoing(for: phone))), for: phone, reader: read).whole() {
-            return PhoneAnswer(type: "audio/wav", body: wav)
-        }
+        if let wav = await alertSpeech(id, for: phone)?.whole() { return PhoneAnswer(type: "audio/wav", body: wav) }
         return .error(404, "That reply is gone.")
+    }
+
+    private func alertSpeech(_ id: String, for phone: UUID) -> PhoneSpeech? {
+        guard let alert = agentAlerts[phone]?.first(where: { $0.id.uuidString == id }), let read = alert.language.isChinese ? chineseVoice() : voice() else { return nil }
+        return PhoneSpeech(Script(alert.spoken(AgentJobs.shared.ongoing(for: phone))), for: phone, reader: read)
     }
 
     private static let partsPath = "/parts"
     /// The reply while it is still being turned into sound, so that the phone can begin with the first sentence. See `PhoneSpeech.pieces`.
-    private func pour(_ id: String, after sent: String?, for phone: UUID, on connection: PhoneConnection) async -> PhoneAnswer? {
+    private func pour(_ id: String, after sent: String?, packed: Bool, for phone: UUID, on connection: PhoneConnection) async -> PhoneAnswer? {
         guard let start = Int(sent ?? "0"), start >= 0, start % 2 == 0 else { return .error(400, "That request isn't complete.") }
-        guard let speech = speeches.first(where: { $0.id == id && $0.phone == phone }) else { return .error(404, "That reply is gone.") }
-        await connection.pour("application/octet-stream", linger: server.deadlines.linger, speech.pieces(from: start))
+        guard let speech = speeches.first(where: { $0.id == id && $0.phone == phone }) ?? alertSpeech(id, for: phone) else { return .error(404, "That reply is gone.") }
+        await connection.pour("application/octet-stream", linger: server.deadlines.linger, speech.pieces(from: start, packed: packed))
         return nil
     }
 

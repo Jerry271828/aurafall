@@ -2,6 +2,7 @@ package local.aurafall.phone
 
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
@@ -35,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -84,16 +86,20 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.launch
 
 @Composable
 fun Aurafall(
-    ui: Ui, phone: Phone, link: String, onLink: (String) -> Unit, onPaired: () -> Unit, onTalk: () -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit,
+    ui: Ui, phone: Phone, link: String, onLink: (String) -> Unit, onPaired: () -> Unit, onStay: (Boolean) -> Unit, onTalk: () -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit,
 ) {
     var showsHelp by rememberSaveable { mutableStateOf(false) }
     var isWatching by rememberSaveable { mutableStateOf(false) }
@@ -105,7 +111,7 @@ fun Aurafall(
                 when {
                     showsHelp -> Help { showsHelp = false }
                     ui.macName == null || link.isNotEmpty() -> Pair(ui, phone, link, onLink, onPaired) { showsHelp = true }
-                    else -> Talk(ui, phone, onTalk, onHelp = { showsHelp = true }, onHeadset, onTurnOff, onWatch = { isWatching = true })
+                    else -> Talk(ui, phone, onTalk, onHelp = { showsHelp = true }, onStay, onHeadset, onTurnOff, onWatch = { isWatching = true })
                 }
             }
         }
@@ -116,10 +122,10 @@ fun Aurafall(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onHelp: () -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) = BoxWithConstraints {
+private fun Talk(ui: Ui, phone: Phone, onTalk: () -> Unit, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) = BoxWithConstraints {
     val isLow = maxHeight < 480.dp
     Column(Modifier.fillMaxSize()) {
-        Header(ui, phone, onHelp, onHeadset, onTurnOff, onWatch)
+        Header(ui, phone, onHelp, onStay, onHeadset, onTurnOff, onWatch)
         Conversation(ui, phone, Modifier.weight(1f))
         Text(LocalResources.current.let { texts -> ui.status { texts.getString(it, BuildConfig.NAME) } }, Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { if (!ui.isListening) liveRegion = LiveRegionMode.Polite },   // or TalkBack talks into the recording
             color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium, maxLines = 2)
@@ -192,7 +198,7 @@ private fun StopButton(ui: Ui, onStop: () -> Unit) = Box(Modifier.size(56.dp)) {
 }
 
 @Composable
-private fun Header(ui: Ui, phone: Phone, onHelp: () -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) {
+private fun Header(ui: Ui, phone: Phone, onHelp: () -> Unit, onStay: (Boolean) -> Unit, onHeadset: () -> Unit, onTurnOff: () -> Unit, onWatch: () -> Unit) {
     var showsMenu by remember { mutableStateOf(false) }
     var asksHeadset by remember { mutableStateOf(false) }
     var asksToRemove by remember { mutableStateOf(false) }
@@ -213,6 +219,9 @@ private fun Header(ui: Ui, phone: Phone, onHelp: () -> Unit, onHeadset: () -> Un
             DropdownMenu(showsMenu, { showsMenu = false }) {
                 if (ui.state?.isClever == true) DropdownMenuItem({ Text(stringResource(R.string.language)) }, { showsMenu = false; asksForLanguage = true })
                 DropdownMenuItem({ Text(stringResource(R.string.help)) }, { showsMenu = false; onHelp() })
+                val stays = phone.staysConnected
+                DropdownMenuItem({ Text(stringResource(R.string.stay_connected)) }, { showsMenu = false; onStay(!stays) }, Modifier.semantics { toggleableState = ToggleableState(stays) },
+                    trailingIcon = { Checkbox(stays, null) })
                 if (!phone.headsetSession) DropdownMenuItem({ Text(stringResource(R.string.headset)) }, { showsMenu = false; asksHeadset = true })
                 DropdownMenuItem({ Text(stringResource(R.string.turn_off)) }, { showsMenu = false; onTurnOff() })
                 DropdownMenuItem({ Text(stringResource(R.string.remove_mac)) }, { showsMenu = false; asksToRemove = true })
@@ -364,6 +373,7 @@ private fun Pair(ui: Ui, phone: Phone, link: String, onLink: (String) -> Unit, o
     var isConnecting by remember { mutableStateOf(false) }
     var practicing by remember { mutableStateOf(false) }
     if (practicing) Practice { practicing = false }
+    val scan = rememberLauncherForActivityResult(ScanContract()) { result -> result.contents?.let { onLink(it); problem = null } }
     val found = PairingLink.find(link)
     val clipboard = LocalContext.current.getSystemService(android.content.ClipboardManager::class.java)
     BackHandler(link.isNotEmpty() && ui.macName != null) { onLink("") }
@@ -373,8 +383,8 @@ private fun Pair(ui: Ui, phone: Phone, link: String, onLink: (String) -> Unit, o
         if (ui.macName == null) TextButton({ practicing = true }) { Text(stringResource(R.string.practice_title)) }
         ui.notice?.let { Notice(it, null) }
         listOf(
-            stringResource(R.string.pair_step_1),
-            stringResource(R.string.pair_step_2, BuildConfig.NAME),
+            stringResource(R.string.pair_step_1, BuildConfig.NAME),
+            stringResource(R.string.pair_step_2),
             stringResource(R.string.pair_step_3),
         ).forEachIndexed { i, step ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -384,6 +394,8 @@ private fun Pair(ui: Ui, phone: Phone, link: String, onLink: (String) -> Unit, o
                 Text(step, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyLarge)
             }
         }
+        Button({ scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false).setPrompt("")) },
+            Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = !isConnecting) { Text(stringResource(R.string.scan), style = MaterialTheme.typography.titleMedium) }
         OutlinedTextField(
             link, { onLink(it); problem = null }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.pair_link)) }, singleLine = true, shape = RoundedCornerShape(16.dp),
             isError = problem != null || (link.isNotEmpty() && found == null),
@@ -391,11 +403,12 @@ private fun Pair(ui: Ui, phone: Phone, link: String, onLink: (String) -> Unit, o
                 Text(problem ?: when {
                     link.isEmpty() -> stringResource(R.string.pair_once)
                     found == null -> stringResource(R.string.pair_wrong_link, BuildConfig.NAME)
-                    ui.macName != null -> stringResource(R.string.pair_instead, found.host, ui.macName)
-                    else -> stringResource(R.string.pair_to, found.host)
+                    ui.macName != null -> stringResource(R.string.pair_instead, found.host.ifEmpty { stringResource(R.string.pair_this_mac) }, ui.macName)
+                    else -> stringResource(R.string.pair_to, found.host.ifEmpty { stringResource(R.string.pair_this_mac) })
                 }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             },
         )
+        Text(stringResource(R.string.pair_tailscale), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
         Text(stringResource(R.string.disclosure))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             FilledTonalButton({ clipboard.primaryClip?.getItemAt(0)?.text?.let { onLink(it.toString().trim()); problem = null } },

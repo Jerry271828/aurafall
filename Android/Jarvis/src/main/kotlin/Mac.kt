@@ -1,21 +1,12 @@
 package local.aurafall.phone
 
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.trySendBlocking
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -34,6 +25,8 @@ class Picture(val tag: String?, val file: ByteArray)
 class Request(val type: String, val body: ByteArray, val confirm: Confirm? = null, val lang: String = Lang.EN.code) {
     val id = UUID.randomUUID().toString()
     val isSpoken get() = type == WAV
+    /** A recording in less space, made once however often it is tried. */
+    val smaller: Pair<String, ByteArray>? by lazy { if (isSpoken) compress(body.copyOfRange(44, body.size))?.let { AAC to it } else null }
     private val born = System.currentTimeMillis()
 
     /** How long to try, at most 2 minutes. The Mac only knows for 10 what it has already done, so half a minute before that it's over. */
@@ -41,6 +34,7 @@ class Request(val type: String, val body: ByteArray, val confirm: Confirm? = nul
 
     companion object {
         const val AUTO = "auto"
+        var compress: (ByteArray) -> ByteArray? = { aac(it) }   // tests on a computer have no Android to do it
         fun spoken(pcm: ByteArray, confirm: Confirm?, lang: String = Lang.EN.code) = Request(WAV, wav(pcm), confirm, lang)
         fun typed(text: String, lang: String = Lang.EN.code) = Request(JSON, JSONObject().put("text", text).toString().toByteArray(), lang = lang)
     }
@@ -61,14 +55,19 @@ suspend fun <T : Any> untilAnswered(
     }
 }
 
-/** "Phone protocol, version 1" from docs/ecosystem.md. No answer is an [IOException], a refusal is [Refused]. */
-class Mac(private val address: String, private val token: String? = null) {
-    private val open: MutableSet<HttpURLConnection> = ConcurrentHashMap.newKeySet()
+/** What the Mac says when it takes a new phone. [host] is where it is on Tailscale, if it is there as well. */
+class Welcome(val token: String, val name: String?, val host: String?)
 
-    /** Returns the token and the Mac's name. */
-    suspend fun pair(code: String, name: String): Pair<String, String?> {
+/** "Phone protocol, version 1" from docs/ecosystem.md. No answer is an [IOException], a refusal is [Refused]. */
+class Mac(private val route: Route, private val token: String? = null) {
+    constructor(address: String, token: String? = null) : this(HttpRoute(address), token)
+
+    /** Without Tailscale: then sound is compressed. */
+    val isDirect get() = route.isDirect
+
+    suspend fun pair(code: String, name: String): Welcome {
         val body = JSONObject().put("code", code).put("name", name).put("platform", "android")
-        return call("POST", "/v1/pair", JSON, body.toString().toByteArray()) { answer(it) { json -> json.getString("token") to json.text("mac") } }
+        return call("POST", "/v1/pair", JSON, body.toString().toByteArray()) { answer(it) { json -> Welcome(json.getString("token"), json.text("mac"), json.text("host")) } }
     }
 
     suspend fun say(request: Request, left: Long): Answer =
@@ -84,20 +83,25 @@ class Mac(private val address: String, private val token: String? = null) {
 
     suspend fun stop(left: Long) = call("POST", "/v1/stop", left = left) { }
     suspend fun unpair() = call("POST", "/v1/unpair", left = 5_000) { }
-    suspend fun speech(id: String): ByteArray = call("GET", "/v1/speech/$id", left = 15_000) { c -> c.inputStream.use { it.readBytes() } }
+    suspend fun speech(id: String): ByteArray {
+        if (!isDirect) return call("GET", "/v1/speech/$id", left = 15_000) { it.body.readBytes() }
+        val sound = ByteArrayOutputStream()   // in parts it is smaller
+        if (speechParts(id, 0) { sound.write(it) }.isNotEmpty()) throw Refused(404, "No sound")
+        return wav(sound.toByteArray(), SPEECH_RATE)
+    }
 
     /** The reply's sound while the Mac is still making it: 16-bit mono at [SPEECH_RATE], from byte [from] on. Returns what it couldn't say of it, mostly nothing. */
     suspend fun speechParts(id: String, from: Int, onSound: (ByteArray) -> Unit): String =
         call("GET", "/v1/speech/$id/parts", left = 15_000, headers = mapOf("X-From" to "$from")) { c ->
-            DataInputStream(c.inputStream.buffered()).use { sound ->
+            DataInputStream(c.body.buffered()).use { sound ->
                 var rest: String? = null
                 while (rest == null) {
-                    val isLast = sound.readByte().toInt() == 0
+                    val kind = sound.readByte().toInt()
                     val size = sound.readInt()
                     if (size !in 0..MAX_PART) throw IOException("Not a part of a reply")
                     val part = ByteArray(size)
                     sound.readFully(part)
-                    if (isLast) rest = String(part) else onSound(part)
+                    when (kind) { 0 -> rest = String(part); 2 -> onSound(unpack(part)); else -> onSound(part) }
                 }
                 rest
             }
@@ -106,13 +110,13 @@ class Mac(private val address: String, private val token: String? = null) {
     /** The next picture of the screen that isn't the one tagged [after], or null if nothing changes for a while. [view] is the same as long as somebody looks. */
     suspend fun watch(view: String, after: String?): Picture? =
         call("GET", "/v1/screen", headers = listOfNotNull("X-Live" to view, after?.let { "If-None-Match" to it }).toMap(), isKept = true) { c ->
-            if (c.responseCode == 204) null else Picture(c.getHeaderField("ETag"), c.inputStream.use { it.readBytes() })
+            if (c.status == 204) null else Picture(c.header("ETag"), c.body.readBytes())
         }
 
     /** The Mac's state, now and after every change, until the connection ends. [onSign] is called for every sign of life. */
     fun events(onSign: () -> Unit): Flow<MacState> = channelFlow {
         call("GET", "/v1/events", left = SILENCE_MS) { c ->
-            c.inputStream.bufferedReader().useLines { lines ->
+            c.body.bufferedReader().useLines { lines ->
                 val data = StringBuilder()
                 for (line in lines) {
                     onSign()
@@ -130,64 +134,35 @@ class Mac(private val address: String, private val token: String? = null) {
     }
 
     /** Ends every connection, because the network they were made on is gone. */
-    fun hangUp() = open.forEach { it.disconnect() }
+    fun hangUp() = route.hangUp()
+    /** Nobody uses the app now. */
+    suspend fun rest() = route.rest()
 
     private suspend fun <T> call(
         method: String, path: String, type: String? = null, body: ByteArray = ByteArray(0), left: Long = ANSWER_MS, request: Request? = null,
-        headers: Map<String, String> = emptyMap(), isKept: Boolean = false, read: (HttpURLConnection) -> T,
-    ): T = coroutineScope {
-        val c = URL(address + path).openConnection() as HttpURLConnection
-        open += c
-        // Always a new connection: a kept one may have died with the last network, and finding that out takes longer than a handshake. Pictures of the
-        // screen are the exception, as they follow each other closely.
-        var mayStay = false
-        val hangUp = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { if (!mayStay) c.disconnect() } }
-        try {
-            withContext(Dispatchers.IO) {
-                c.requestMethod = method
-                c.instanceFollowRedirects = false   // a redirect could carry the token elsewhere
-                c.useCaches = false
-                c.connectTimeout = left.coerceIn(1, CONNECT_MS).toInt()
-                c.readTimeout = left.coerceIn(1, maxOf(ANSWER_MS, SILENCE_MS)).toInt()
-                c.setRequestProperty("Accept-Encoding", "identity")
-                token?.let { c.setRequestProperty("Authorization", "Bearer $it") }
-                type?.let { c.setRequestProperty("Content-Type", it) }
-                headers.forEach(c::setRequestProperty)
-                request?.let {
-                    c.setRequestProperty("X-Request-ID", it.id)
-                    c.setRequestProperty("X-Language", it.lang)
-                    c.setRequestProperty("X-Parts", "1")   // this app plays a reply as it is made
-                }
-                if (method == "POST") {
-                    c.setRequestProperty("X-Aurafall", "1")
-                    c.doOutput = true
-                    c.setFixedLengthStreamingMode(body.size)
-                    c.outputStream.use { it.write(body) }
-                }
-                val status = c.responseCode
-                if (status in 200..299) return@withContext read(c).also { mayStay = isKept }
-                val why = sentence(c) ?: throw NotReady(null)   // only the Mac gives a reason; without one this is Tailscale's answer
-                throw if (status >= 500 || status == 408) NotReady(why) else Refused(status, why)
-            }
-        } catch (e: IOException) {
-            ensureActive()   // hanging up because of a cancellation isn't a network problem
-            throw e
-        } finally {
-            hangUp.cancel()
-            open -= c
+        headers: Map<String, String> = emptyMap(), isKept: Boolean = false, read: (Reply) -> T,
+    ): T {
+        val all = headers + listOfNotNull(
+            token?.let { "Authorization" to "Bearer $it" }, type?.let { "Content-Type" to it },
+            request?.let { "X-Request-ID" to it.id }, request?.let { "X-Language" to it.lang },
+            request?.let { "X-Parts" to "1" },   // this app plays a reply as it is made
+            if (method == "POST") "X-Aurafall" to "1" else null)
+        return route.send(Outgoing(method, path, all, body, left, isKept) { request?.smaller }) { reply ->
+            if (reply.status in 200..299) return@send read(reply)
+            val why = sentence(reply) ?: throw NotReady(null)   // only the Mac gives a reason; without one this is Tailscale's answer
+            throw if (reply.status >= 500 || reply.status == 408) NotReady(why) else Refused(reply.status, why)
         }
     }
 
-    private fun <T> answer(c: HttpURLConnection, read: (JSONObject) -> T): T = try {
-        read(JSONObject(c.inputStream.bufferedReader().use { it.readText() }))
+    private fun <T> answer(reply: Reply, read: (JSONObject) -> T): T = try {
+        read(JSONObject(reply.body.bufferedReader().readText()))
     } catch (e: JSONException) { throw IOException(e) }
 
-    private fun sentence(c: HttpURLConnection): String? = try {
-        c.errorStream?.bufferedReader()?.use { JSONObject(it.readText()).text("error") }
+    private fun sentence(reply: Reply): String? = try {
+        JSONObject(reply.body.bufferedReader().readText()).text("error")
     } catch (_: JSONException) { null } catch (_: IOException) { null }
 
     companion object {
-        private const val CONNECT_MS = 8_000L
         private const val ANSWER_MS = 30_000L
         private const val MAX_PART = 1 shl 20
         const val SPEECH_RATE = 24_000
@@ -198,3 +173,4 @@ class Mac(private val address: String, private val token: String? = null) {
 
 private const val JSON = "application/json"
 private const val WAV = "audio/wav"
+private const val AAC = "audio/aac"

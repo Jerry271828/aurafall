@@ -32,6 +32,32 @@ private func pieces(_ text: String) -> [String] {
     for text in ["A heat pump moves heat.", "The capital is Canberra.", "Press command N.", "You can let me know.", "黑洞是引力极强的区域。", "Illness can last a week."] { #expect(!SentenceReader.isAnnouncement(text), "\(text)") }
 }
 
+@Test func soundFitsThroughASlowRelay() async throws {
+    let voice = try spoken("The last build passed without any errors.", by: "Samantha"), plain = Wave.bytes(voice)
+    var step = 0, small = Data(), back = Data()
+    for start in stride(from: 0, to: plain.count, by: 6000) {
+        let piece = Wave.pack(plain[start..<min(plain.count, start + 6000)], step: &step)
+        small += piece
+        back += Wave.unpack(piece)   // each by itself
+    }
+    #expect(back.count == plain.count && small.count < plain.count / 4 + 5 * (plain.count / 6000 + 1))
+    func numbers(_ d: Data) -> [Double] { stride(from: 0, to: d.count, by: 2).map { Double(Int16(truncatingIfNeeded: Int(d[$0]) | Int(d[$0 + 1]) << 8)) } }
+    let was = numbers(plain), noise = zip(was, numbers(back)).map { $0 - $1 }.reduce(0) { $0 + $1 * $1 }
+    #expect(10 * log10(was.reduce(0) { $0 + $1 * $1 } / noise) > 20)
+    for count in 0..<5 { var step = 0; let few = Wave.bytes([Float](repeating: 0.3, count: count)); #expect(Wave.unpack(Wave.pack(few, step: &step)).count == few.count) }
+    #expect(Wave.unpack(Data([1, 2])) == Data() && Wave.unpack(Data([0, 0, 200, 0, 1])) == Data())
+
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), wav = folder.appendingPathComponent("a.wav"), aac = folder.appendingPathComponent("a.aac")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try Wave.encode(voice, rate: 16_000).write(to: wav)
+    let convert = try Process.run(URL(filePath: "/usr/bin/afconvert"), arguments: ["-f", "adts", "-d", "aac", "-b", "32000", wav.path, aac.path])
+    convert.waitUntilExit()
+    let sent = try Data(contentsOf: aac), heard = try #require(await Wave.decodeAAC(sent))
+    #expect(sent.count < plain.count / 5 && abs(heard.count - voice.count) < 6000)
+    for broken in [Data(), Data([0xFF, 0xF1]), Data([0xFF, 0xF1] + [UInt8](repeating: 7, count: 500)), Data("RIFF....".utf8)] { #expect(await Wave.decodeAAC(broken)?.isEmpty != false) }
+}
+
 @Test func aReplyBeginsWithoutSilence() {
     let quiet = [Float](repeating: 0.001, count: 9000), voice: [Float] = [0.5, -0.5, 0, 0.2]
     #expect(NaturalVoice.withoutLead(quiet + voice + quiet) == quiet.prefix(800) + voice + quiet)
