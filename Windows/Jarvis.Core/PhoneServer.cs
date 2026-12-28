@@ -155,7 +155,12 @@ public sealed class PhoneServer : IDisposable
         {
             patience.CancelAfter(TimeSpan.FromSeconds(30));
             try { request = await HttpRequest.Read(stream, MaxHead, MaxBody, patience.Token); }
-            catch (TooLongException) { await Send(stream, "413 Payload Too Large", Error("That is too long.")); return; }
+            catch (TooLongException)
+            {
+                await Send(stream, "413 Payload Too Large", Error("That is too long."));
+                await Drain(stream);
+                return;
+            }
         }
         if (request is null) { await Send(stream, "400 Bad Request", Error("That request wasn't understood.")); return; }
         if (request is { Method: "GET", Path: "/v1/events" } && Refusal(request) is null && PhoneOf(request) is { } phone)
@@ -174,6 +179,21 @@ public sealed class PhoneServer : IDisposable
         await stream.WriteAsync(Encoding.ASCII.GetBytes(head), closing.Token);
         await stream.WriteAsync(bytes, closing.Token);
         await stream.FlushAsync(closing.Token);
+    }
+
+    /// Reads what is left of a request that is refused for its length. Closed with it unread, Windows resets the connection, and the phone never sees the answer.
+    private async Task Drain(NetworkStream stream)
+    {
+        stream.Socket.Shutdown(SocketShutdown.Send);
+        using var patience = CancellationTokenSource.CreateLinkedTokenSource(closing.Token);
+        patience.CancelAfter(TimeSpan.FromSeconds(2));
+        var buffer = new byte[16 * 1024];
+        for (long left = 2 * 1024 * 1024; left > 0;)
+        {
+            int read = await stream.ReadAsync(buffer, patience.Token);
+            if (read == 0) return;
+            left -= read;
+        }
     }
 
     private static JsonObject Error(string sentence) => new() { ["error"] = sentence };

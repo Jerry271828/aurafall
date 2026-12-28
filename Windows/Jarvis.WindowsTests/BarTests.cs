@@ -104,7 +104,8 @@ public sealed class BarTests
             isOn = true;
             new Thread(() =>
             {
-                var buffer = new byte[source!.WaveFormat.AverageBytesPerSecond / 20];
+                var format = source!.WaveFormat;
+                var buffer = new byte[format.AverageBytesPerSecond / 20 / format.BlockAlign * format.BlockAlign];   // whole samples, as speakers take them
                 while (isOn && source.Read(buffer, 0, buffer.Length) is > 0 and var n) { Interlocked.Add(ref Played, n); Thread.Sleep(50); }
                 isOn = false;
                 PlaybackStopped?.Invoke(this, new(null));
