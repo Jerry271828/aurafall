@@ -23,7 +23,7 @@ enum SettingsFile {
 
     // MARK: What may be in it
 
-    private struct Item {
+    struct Item {
         let key, title: String
         var effect: Effect?
         let get: @MainActor (AppSettings) -> Any
@@ -50,7 +50,7 @@ enum SettingsFile {
         item(key, title, path, effect, show: show) { ($0 as? String).flatMap { isValid($0) ? $0 : nil } }
     }
 
-    private static let items: [Item] = [
+    static let items: [Item] = [
         choice("shortcut", "Shortcut", \.shortcutRaw, .shortcut, show: { $0 }) { ShortcutPreset(rawValue: $0) != nil },
         choice("model", "Model", \.speedTierRaw, .claude) { SpeedTier(rawValue: $0) != nil },
         choice("actionSpeed", "Action speed", \.actionSpeedRaw) { ActionSpeed(rawValue: $0) != nil },
@@ -280,7 +280,7 @@ final class SettingsImport: ObservableObject {
         if Teaching.shared.isLearning { throw ToolError.failed("\(AppName.current) is learning from your Teach answers right now. Try again when it's done.") }
     }
 
-    private static func apply(_ effects: Set<SettingsFile.Effect>) {
+    static func apply(_ effects: Set<SettingsFile.Effect>) {
         let settings = AppSettings.shared
         if effects.contains(.shortcut) { Hotkey.shared.register(settings.shortcut) }
         if effects.contains(.voice) { Speaker.shared.warmUp() }
