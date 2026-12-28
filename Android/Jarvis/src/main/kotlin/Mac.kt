@@ -3,6 +3,7 @@ package local.aurafall.phone
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.util.UUID
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
@@ -58,11 +59,14 @@ suspend fun <T : Any> untilAnswered(
 /** What the Mac says when it takes a new phone. [host] is where it is on Tailscale, if it is there as well. */
 class Welcome(val token: String, val name: String?, val host: String?)
 
+/** One picture of the Mac's screen as part of a video, or what changed since the last. Not [isNew] if it only makes the last one sharper. */
+class Frame(val number: Int, val width: Int, val height: Int, val delay: Int, val isNew: Boolean, val data: ByteArray)
+
 /** "Phone protocol, version 1" from docs/ecosystem.md. No answer is an [IOException], a refusal is [Refused]. */
 class Mac(private val route: Route, private val token: String? = null) {
     constructor(address: String, token: String? = null) : this(HttpRoute(address), token)
 
-    /** Without Tailscale: then sound is compressed. */
+    /** Without Tailscale: then the screen is a video. */
     val isDirect get() = route.isDirect
 
     suspend fun pair(code: String, name: String): Welcome {
@@ -111,6 +115,34 @@ class Mac(private val route: Route, private val token: String? = null) {
     suspend fun watch(view: String, after: String?): Picture? =
         call("GET", "/v1/screen", headers = listOfNotNull("X-Live" to view, after?.let { "If-None-Match" to it }).toMap(), isKept = true) { c ->
             if (c.status == 204) null else Picture(c.header("ETag"), c.body.readBytes())
+        }
+
+    /**
+     * The screen as video until it is over; returns why, in the Mac's words. [onFrame] gets a function to call once the picture can be seen, and may hold the
+     * thread. What is reported back tells the Mac how fast it may go. The parts are described in `ScreenVideo.swift`.
+     */
+    suspend fun film(view: String, onFrame: (Frame, shown: () -> Unit) -> Unit): String =
+        call("GET", "/v1/screen/video", left = SILENCE_MS, headers = mapOf("X-Live" to view)) { reply ->
+            fun report(kind: Int, number: Int) = reply.report(ByteBuffer.allocate(5).put(kind.toByte()).putInt(number).array())
+            fun DataInputStream.part(limit: Int) = ByteArray(readInt().also { if (it !in 0..limit) throw IOException("Not a picture") }).also(::readFully)
+            val input = DataInputStream(reply.body)
+            var why: String? = null
+            while (why == null) when (input.readByte().toInt()) {
+                0 -> why = String(input.part(4096))
+                1 -> {
+                    val size = input.readInt()
+                    val number = input.readInt()
+                    val width = input.readUnsignedShort()
+                    val height = input.readUnsignedShort()
+                    val delay = input.readUnsignedShort()
+                    val isNew = input.readByte().toInt() == 1
+                    if (size !in 0..MAX_FRAME) throw IOException("Not a picture")
+                    val data = ByteArray(size).also(input::readFully)
+                    report(1, number)
+                    onFrame(Frame(number, width, height, delay, isNew, data)) { report(2, number) }
+                }
+            }
+            why
         }
 
     /** The Mac's state, now and after every change, until the connection ends. [onSign] is called for every sign of life. */
@@ -165,6 +197,7 @@ class Mac(private val route: Route, private val token: String? = null) {
     companion object {
         private const val ANSWER_MS = 30_000L
         private const val MAX_PART = 1 shl 20
+        private const val MAX_FRAME = 1 shl 23
         const val SPEECH_RATE = 24_000
         /** The Mac sends at least a comment every 15 s. */
         const val SILENCE_MS = 40_000L

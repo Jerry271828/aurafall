@@ -107,13 +107,18 @@ extension SharedAgentTests {
             default: return "unknown"
             }
         }
-        let direct = link.direct, secret = SecretKey.generate().toBytes(), stored = direct.secret
+        let direct = link.direct, secret = SecretKey.generate().toBytes(), stored = direct.secret, source = ScreenWatch.shared.source
         if isDirect {
             (direct.isLocal, direct.secret) = (ProcessInfo.processInfo.environment["AURAFALL_RELAY"] != "1", { secret })
+            ScreenWatch.shared.source = {
+                let screen = PretendScreen()
+                Task { for i in 1..<400 { try? await Task.sleep(for: .milliseconds(100)); screen.draw(i) } }
+                return screen
+            }
             await direct.start()
             #expect(await AppControl.waitUntil(30) { direct.state == .ready })   // a relay has to know this Mac first
         }
-        defer { (direct.isLocal, direct.secret) = (false, stored); if isDirect { Task { await direct.stop() } } }
+        defer { ScreenWatch.shared.source = source; (direct.isLocal, direct.secret) = (false, stored); if isDirect { Task { await direct.stop() } } }
         link.phones.newCode(now: Date().addingTimeInterval(600))   // Gradle may take longer than a code lasts
         let p = app(isDirect ? link.pairingLink ?? "" : "http://127.0.0.1:\(port)", link.phones.code!.text), input = Pipe(), output = Pipe()
         (p.standardInput, p.standardOutput) = (input, output)
