@@ -1,0 +1,85 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Jarvis.Core;
+
+public enum Thinking { Quick, Smartest }
+public enum BarPlace { Left, Center, Right }
+
+/// Everything the user can choose. Kept as a small file in their own folder; what is said and shown is never in it.
+public sealed record Settings
+{
+    public string Shortcut { get; init; } = DefaultShortcut;
+    public Thinking Thinking { get; init; } = Thinking.Quick;
+    public BarPlace BarPlace { get; init; } = BarPlace.Center;
+    public string Instructions { get; init; } = "";
+    public string Memory { get; init; } = "";
+    /// Empty: looked for in the usual places.
+    public string ClaudePath { get; init; } = "";
+    public bool StartsWithWindows { get; init; }
+    public bool HasSeenWelcome { get; init; }
+
+    public const string DefaultShortcut = "ctrl+space";
+    public const int MemoryLimit = 4000, InstructionsLimit = 4000;
+
+    [JsonIgnore] public string Model => Thinking == Thinking.Smartest ? "opus" : "sonnet";
+    [JsonIgnore] public string Effort => Thinking == Thinking.Smartest ? "medium" : "low";
+
+    /// Adds a note, and lets the oldest go when there is no room left.
+    public Settings Remembering(string note)
+    {
+        var line = "- " + string.Join(' ', note.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var lines = (Memory.Length == 0 ? [] : Memory.Split('\n').Where(l => l.Length > 0 && l != line)).Append(line[..Math.Min(line.Length, 500)]).ToList();
+        while (lines.Count > 1 && lines.Sum(l => l.Length + 1) > MemoryLimit) lines.RemoveAt(0);
+        return this with { Memory = string.Join('\n', lines) };
+    }
+}
+
+public sealed class SettingsStore
+{
+    private static readonly JsonSerializerOptions format = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+    private readonly string file;
+
+    public Settings Now { get; private set; }
+    public event Action<Settings, Settings>? Changed;
+
+    public string Folder { get; }
+    /// Where they are kept, if not in `folder`: %APPDATA%\Jarvis.
+    public SettingsStore(string? folder = null)
+    {
+        Folder = folder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Jarvis");
+        file = Path.Combine(Folder, "settings.json");
+        Now = Load();
+    }
+
+    private Settings Load()
+    {
+        try { return JsonSerializer.Deserialize<Settings>(File.ReadAllText(file), format) ?? new(); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return new(); }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        {
+            // Kept, so that nothing the user wrote is lost when the next change is saved.
+            try { File.Copy(file, file + ".damaged", overwrite: true); } catch (Exception) { }
+            return new();
+        }
+    }
+
+    /// Returns what went wrong when saving, or null. The change counts either way until Jarvis is closed.
+    public string? Change(Func<Settings, Settings> how)
+    {
+        var (before, after) = (Now, how(Now));
+        if (after == before) return null;
+        Now = after;
+        string? problem = null;
+        try
+        {
+            Directory.CreateDirectory(Folder);
+            // Written beside it first, so a crash never leaves half a file.
+            File.WriteAllText(file + ".new", JsonSerializer.Serialize(after, format));
+            File.Move(file + ".new", file, overwrite: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { problem = "Your settings couldn't be saved: " + e.Message; }
+        Changed?.Invoke(before, after);
+        return problem;
+    }
+}

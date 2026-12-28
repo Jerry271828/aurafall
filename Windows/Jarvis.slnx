@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="FakeClaude/FakeClaude.csproj" />
+  <Project Path="Jarvis.App/Jarvis.App.csproj" />
+  <Project Path="Jarvis.Core/Jarvis.Core.csproj" />
+  <Project Path="Jarvis.Tests/Jarvis.Tests.csproj" />
+  <Project Path="Jarvis.WindowsTests/Jarvis.WindowsTests.csproj" />
+</Solution>

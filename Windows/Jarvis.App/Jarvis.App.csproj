@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <AssemblyName>Jarvis</AssemblyName>
+    <RootNamespace>Jarvis.App</RootNamespace>
+    <UseWPF>true</UseWPF>
+    <!-- Only for the icon by the clock. -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Jarvis.ico</ApplicationIcon>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The look of Windows 11 for the settings; still marked as a preview by Microsoft. WinForms doesn't need the manifest's DPI twice. -->
+    <NoWarn>$(NoWarn);WPF0001;WFO0003</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Jarvis.Core/Jarvis.Core.csproj" />
+    <Resource Include="Logo.png" />
+    <Resource Include="Jarvis.ico" />
+    <Using Include="System.IO" />
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <InternalsVisibleTo Include="Jarvis.WindowsTests" />
+  </ItemGroup>
+</Project>

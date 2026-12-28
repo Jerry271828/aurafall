@@ -1,0 +1,134 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+// They share one screen, mouse and keyboard.
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
+namespace Jarvis.WindowsTests;
+
+/// Helpers for tests on a real Windows desktop.
+internal static class Desk
+{
+    /// Pictures to look at afterwards.
+    public static readonly string Pictures = Directory.CreateDirectory(Environment.GetEnvironmentVariable("JARVIS_PICTURES") ?? Path.Combine(Path.GetTempPath(), "jarvis-pictures")).FullName;
+    public static readonly string Fake = Path.Combine(AppContext.BaseDirectory, "FakeClaude.exe");
+
+    /// Runs a test on a thread with windows of its own.
+    public static void Run(Func<Task> test, int seconds = 60)
+    {
+        Exception? problem = null;
+        var thread = new Thread(() =>
+        {
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
+            var frame = new DispatcherFrame();
+            var limit = new DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
+            limit.Tick += (_, _) => { problem = new TimeoutException($"The test took longer than {seconds} s."); frame.Continue = false; };
+            limit.Start();
+            async void Go()
+            {
+                try { await test(); } catch (Exception e) { problem = e; }
+                frame.Continue = false;
+            }
+            dispatcher.BeginInvoke(Go);
+            Dispatcher.PushFrame(frame);
+            dispatcher.InvokeShutdown();
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (problem is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(problem);
+    }
+
+    public static async Task<T> Until<T>(Func<T?> get, string what, int seconds = 15) where T : class
+    {
+        var end = Environment.TickCount64 + seconds * 1000;
+        while (true)
+        {
+            try { if (get() is { } found) return found; } catch (ElementNotAvailableException) { }
+            if (Environment.TickCount64 > end) { Shoot("missing"); throw new TimeoutException("This never happened: " + what); }
+            await Task.Delay(50);
+        }
+    }
+    public static Task Until(Func<bool> isTrue, string what, int seconds = 15) => Until(() => isTrue() ? "" : null, what, seconds);
+
+    /// How one of Jarvis's own windows looks. It isn't in pictures of the screen.
+    public static void Draw(Window window, string name)
+    {
+        window.UpdateLayout();
+        var content = (FrameworkElement)window.Content;
+        var picture = new RenderTargetBitmap((int)Math.Ceiling(content.ActualWidth * 1.5 + 60), (int)Math.Ceiling(content.ActualHeight * 1.5 + 60), 144, 144, PixelFormats.Pbgra32);
+        var drawing = new DrawingVisual();
+        using (var d = drawing.RenderOpen())
+        {
+            d.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x7A, 0x9C, 0xB8)), null, new Rect(0, 0, picture.Width, picture.Height));
+            d.DrawRectangle(new VisualBrush(content) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(20, 20, content.ActualWidth, content.ActualHeight));
+        }
+        picture.Render(drawing);
+        Save(picture, name);
+    }
+
+    public static void Save(BitmapSource picture, string name)
+    {
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(picture));
+        using var file = File.Create(Path.Combine(Pictures, name + ".png"));
+        png.Save(file);
+    }
+
+    /// The whole main screen.
+    public static void Shoot(string name)
+    {
+        using var picture = new System.Drawing.Bitmap(GetSystemMetrics(0), GetSystemMetrics(1));
+        using (var g = System.Drawing.Graphics.FromImage(picture)) g.CopyFromScreen(0, 0, 0, 0, picture.Size);
+        picture.Save(Path.Combine(Pictures, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+    }
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+
+    /// Keys as from a real keyboard: without Jarvis's mark.
+    public static void Keys(params (byte Code, bool Down)[] keys)
+    {
+        foreach (var (code, down) in keys) { keybd_event(code, 0, down ? 0u : 2u, 0); Thread.Sleep(15); }
+    }
+    public static void Tap(params byte[] together) => Keys([.. together.Select(k => (k, true)), .. together.Reverse().Select(k => (k, false))]);
+    [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, nint extra);
+}
+
+/// The real Jarvis.exe with a pretend Claude, looked at and used from outside.
+internal sealed class RunningJarvis : IDisposable
+{
+    public readonly string Folder = Directory.CreateTempSubdirectory("jarvis-app-").FullName;
+    public readonly Process Process;
+
+    public RunningJarvis(string? claude = null, string more = "")
+    {
+        File.WriteAllText(Path.Combine(Folder, "settings.json"), $$"""{ "ClaudePath": {{System.Text.Json.JsonSerializer.Serialize(claude ?? Desk.Fake)}}, "Shortcut": "ctrl+alt+j"{{more}} }""");
+        Process = Start();
+    }
+    public Process Start() => Process.Start(new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Jarvis.exe")) { ArgumentList = { "--data", Folder }, UseShellExecute = false })!;
+
+    public Task<AutomationElement> Bar() => Desk.Until(() => AutomationElement.RootElement.FindFirst(TreeScope.Children, new AndCondition(
+        new PropertyCondition(AutomationElement.ProcessIdProperty, Process.Id), new PropertyCondition(AutomationElement.NameProperty, "Jarvis"))), "Jarvis's bar is there");
+    public async Task<AutomationElement> Part(string name) { var bar = await Bar(); return await Desk.Until(() => bar.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, name)), name + " is there"); }
+    public string Reply(AutomationElement bar) => bar.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.NameProperty, "Jarvis's answer")) is { } box ? ((ValuePattern)box.GetCurrentPattern(ValuePattern.Pattern)).Current.Value : "";
+
+    /// Puts the words into the bar's field and presses Return on the keyboard.
+    public async Task Ask(string text)
+    {
+        var field = await Part("Ask Jarvis");
+        await Desk.Until(() => field.Current.HasKeyboardFocus, "the bar has the keyboard");
+        ((ValuePattern)field.GetCurrentPattern(ValuePattern.Pattern)).SetValue(text);
+        Desk.Tap(0x0D);
+    }
+
+    public void Dispose()
+    {
+        try { Process.Kill(true); Process.WaitForExit(5000); } catch (InvalidOperationException) { }
+        for (int i = 0; i < 20; i++) try { Directory.Delete(Folder, true); return; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(100); }
+    }
+}
