@@ -28,6 +28,8 @@ public sealed class HoldToTalk(Session session, IMicrophone microphone, Func<ISp
 
     /// The words, to be asked like typed ones.
     public event Action<string>? Heard;
+    /// The microphone goes on (true) or off (false), for the sounds.
+    public event Action<bool>? Listens;
     public bool IsListening => session.IsListening;
 
     public void Pressed()
@@ -40,6 +42,7 @@ public sealed class HoldToTalk(Session session, IMicrophone microphone, Func<ISp
         startedAt = clock.GetTimestamp();
         session.Heard = "";
         session.IsListening = true;
+        Listens?.Invoke(true);
         int now = ++press;
         _ = Task.Delay(Longest, clock).ContinueWith(_ => { if (press == now && session.IsListening) _ = Released(); }, TaskScheduler.FromCurrentSynchronizationContext());
     }
@@ -58,6 +61,7 @@ public sealed class HoldToTalk(Session session, IMicrophone microphone, Func<ISp
         session.IsListening = false;
         var samples = microphone.Stop();
         if (clock.GetElapsedTime(startedAt) < Shortest) return;
+        Listens?.Invoke(false);
         if (Wave.Peak(samples) < 0.002f) { session.Reply = Silence; return; }
         if (recognizer() is not { } speech) { session.Reply = NotReady; return; }
         var stop = (understanding = new()).Token;
@@ -67,8 +71,9 @@ public sealed class HoldToTalk(Session session, IMicrophone microphone, Func<ISp
         catch (Exception e) when (e is not ToolException) { session.Reply = $"Your words couldn't be understood ({e.GetType().Name}). Please try again."; return; }
         if (stop.IsCancellationRequested) return;
         if (text.Trim().Length == 0) { session.Reply = NothingHeard; return; }
-        session.Heard = text.Trim();
-        Heard?.Invoke(text.Trim());
+        text = HeardNames.Correct(text.Trim());
+        session.Heard = text;
+        Heard?.Invoke(text);
     }
 
     /// Stop, or Esc: whatever was heard so far is thrown away.

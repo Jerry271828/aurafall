@@ -23,6 +23,8 @@ public sealed record Settings
     /// The key to hold: "rctrl" or a function key.
     public string TalkKey { get; init; } = DefaultTalkKey;
     public const string DefaultTalkKey = "rctrl";
+    /// A soft sound when it starts and stops listening.
+    public bool ListeningSounds { get; init; } = true;
     /// Answers read aloud by a voice of Windows. Off until the user switches it on.
     public bool SpeaksReplies { get; init; }
     /// Its name; empty: Windows' default voice.

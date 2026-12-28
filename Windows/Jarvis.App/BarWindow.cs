@@ -192,7 +192,7 @@ internal sealed class BarWindow : Window
         label.Foreground = isError || session.IsWorking ? Look.Coral : Look.Quiet;
         hint.Text = session.IsListening ? "Talk, then let go of the key" : session.Phase.Kind switch
         {
-            PhaseKind.Asking => "Type your answer", PhaseKind.Confirming => "Or type yes or no",
+            PhaseKind.Asking => "Type your answer", PhaseKind.Confirming => "Tab for yes, or type yes or no",
             _ when session.IsWorking && session.Heard.Length > 0 => $"“{session.Heard}”",   // what it understood
             _ => "Ask Jarvis",
         };

@@ -22,6 +22,13 @@ internal sealed class Watch : IDisposable
     public volatile bool KeepsTalkKey;
     /// Raised on the watching thread, so whoever listens has to be quick.
     public event Action<TalkKeyEvent>? Talk;
+    /// A yes is waiting, and Tab gives it. Only then is it kept from apps, and never while the user is typing or in Jarvis's own windows, where it moves on as usual.
+    public volatile bool TabIsYes;
+    public event Action? Tab;
+    /// Somebody filling in a form presses Tab without having read anything.
+    private const long TypingTime = 1500;
+    private long typedAt = long.MinValue / 2;
+    private bool isTabTaken;
     /// Esc, anywhere. Raised on the watching thread.
     public event Action? Escaped;
 
@@ -97,6 +104,17 @@ internal sealed class Watch : IDisposable
             else
             {
                 bool isDown = message is 0x0100 or 0x0104, isUp = message is 0x0101 or 0x0105;
+                if (e.Code == 0x09)
+                {
+                    if (isUp && isTabTaken) { isTabTaken = false; return 1; }
+                    bool isAlone = (e.Flags & 0x20) == 0 && !Native.IsDown(0x11) && !Native.IsDown(0x10) && !Native.IsDown(0x5B) && !Native.IsDown(0x5C);
+                    if (isDown && isAlone && TabIsYes && Environment.TickCount64 - typedAt > TypingTime && !IsJarvis(Native.GetForegroundWindow()))
+                    {
+                        if (!isTabTaken) { isTabTaken = true; Tab?.Invoke(); }
+                        return 1;
+                    }
+                }
+                else if (isDown) typedAt = Environment.TickCount64;
                 int talk = TalkKey;
                 bool isTalk = talk != 0 && e.Code == talk;
                 if (isDown)

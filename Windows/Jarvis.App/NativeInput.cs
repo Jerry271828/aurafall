@@ -16,6 +16,7 @@ internal static partial class Native
     [LibraryImport("user32.dll", SetLastError = true)] public static partial uint SendInput(uint count, [In] Input[] inputs, int size);
     [LibraryImport("user32.dll")] public static partial int GetSystemMetrics(int index);
     [LibraryImport("user32.dll")] public static partial short GetAsyncKeyState(int code);
+    public static bool IsDown(int code) => GetAsyncKeyState(code) < 0;
     [LibraryImport("user32.dll", EntryPoint = "VkKeyScanExW")] public static partial short VkKeyScanEx(ushort character, nint layout);
     [LibraryImport("user32.dll")] public static partial nint GetKeyboardLayout(uint thread);
     [LibraryImport("user32.dll")] public static partial short GetKeyState(int code);

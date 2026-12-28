@@ -21,6 +21,33 @@ public static class Wave
         return samples;
     }
 
+    public static byte[] ToPcm16(ReadOnlySpan<float> samples)
+    {
+        var bytes = new byte[samples.Length * 2];
+        for (int i = 0; i < samples.Length; i++) BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(2 * i), (short)Math.Clamp(samples[i] * 32767f, -32768, 32767));
+        return bytes;
+    }
+
+    /// A WAV file with 16-bit samples, mono.
+    public static byte[] Write(ReadOnlySpan<float> samples, int rate)
+    {
+        var file = new byte[44 + samples.Length * 2];
+        var span = file.AsSpan();
+        void Text(int at, string word) => System.Text.Encoding.ASCII.GetBytes(word).CopyTo(file, at);
+        Text(0, "RIFF"); Text(8, "WAVE"); Text(12, "fmt "); Text(36, "data");
+        BinaryPrimitives.WriteInt32LittleEndian(span[4..], file.Length - 8);
+        BinaryPrimitives.WriteInt32LittleEndian(span[16..], 16);
+        BinaryPrimitives.WriteInt16LittleEndian(span[20..], 1);
+        BinaryPrimitives.WriteInt16LittleEndian(span[22..], 1);
+        BinaryPrimitives.WriteInt32LittleEndian(span[24..], rate);
+        BinaryPrimitives.WriteInt32LittleEndian(span[28..], rate * 2);
+        BinaryPrimitives.WriteInt16LittleEndian(span[32..], 2);
+        BinaryPrimitives.WriteInt16LittleEndian(span[34..], 16);
+        BinaryPrimitives.WriteInt32LittleEndian(span[40..], samples.Length * 2);
+        ToPcm16(samples).CopyTo(file, 44);
+        return file;
+    }
+
     /// A WAV file with 16-bit samples, at any rate, mono or stereo. Brought to mono at `Rate`.
     public static float[] Read(byte[] file)
     {
