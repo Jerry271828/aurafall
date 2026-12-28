@@ -12,6 +12,7 @@ struct SettingsView: View {
             Tab("Appearance", systemImage: "paintpalette") { AppearanceSettings() }
             Tab("Phone", systemImage: "iphone") { PhoneSettings() }
             Tab("Stay awake", systemImage: "cup.and.saucer") { StayAwakeSettings() }
+            Tab("Tasks", systemImage: "clock.badge.checkmark") { TaskSettings() }
             Tab("Permissions", systemImage: "lock.shield") { ScrollView { PermissionsView().padding(20) }.settingsPage("Permissions") }
             Tab("Usage", systemImage: "chart.bar") { UsageView() }
             Tab("Backup", systemImage: "externaldrive") { Form { BackupSettings() }.settingsPage("Backup") }

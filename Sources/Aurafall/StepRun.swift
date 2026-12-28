@@ -13,7 +13,7 @@ final class StepRun {
 
     init() { Tools.cameToFront = false }
 
-    static let notInBatches: Set<String> = ["do_steps", "ask_user", "confirm_action", "start_agents", "agent_results", "ask_sentient", ReactionLog.toolName]
+    static let notInBatches: Set<String> = ["do_steps", "ask_user", "confirm_action", "start_agents", "agent_results", "ask_sentient", ReactionLog.toolName, ScheduledTask.toolName, ScheduledTask.manageName]
 
     func add(_ steps: [[String: Any]]) {
         // Queue one overflow result at most, even for a huge streamed batch.

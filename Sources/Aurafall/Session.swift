@@ -134,6 +134,19 @@ final class Session: ObservableObject {
         Agent.shared.send(text, note: note)
     }
 
+    /// Something the user scheduled earlier. Nobody may be looking, so `TaskScheduler` makes everything risky wait for a yes.
+    func begin(_ task: String, note: String, for phone: UUID?) {
+        LiveGuide.shared.cancel()
+        (phoneAsked, headStartJoined) = (phone != nil, .distantPast)
+        PhoneLink.shared.origin = phone
+        lastRequest = Date()
+        ComputerControl.shared.requestWasSent()
+        dismiss { _ in true }
+        (reply, lastRoutine) = (nil, nil)
+        phase = .acting("Starting your task")
+        Agent.shared.send(task, note: note)
+    }
+
     /// Unlocks the Mac, then does what else was asked for. Never through Claude, so nothing it reads can make it do that.
     /// Work under way goes on: it may be what the Mac has to be unlocked for.
     private func unlock(_ text: String, then rest: String, from phone: UUID?, byOwner: Bool) {
@@ -378,9 +391,16 @@ final class Session: ObservableObject {
 
     /// Shows a countdown; resolves true when it elapses or the user taps Continue, false on Cancel.
     /// Whoever asked by phone may not be looking, and nobody is once the user has left, so then it takes a yes, and no answer is a no.
-    func confirm(_ description: String, seconds: Double) async -> Bool {
+    /// Whether what waits for a yes is a task to schedule, read back as a whole. See `TaskAnswer`. See `TaskAnswer`.
+    private(set) var confirmsTask = false
+
+    /// `takesYes`: true if only a yes will do, false if it may go ahead by itself, whoever asked.
+    func confirm(_ description: String, seconds: Double, takesYes: Bool? = nil, asTask: Bool = false) async -> Bool {
+        if takesYes == nil, TaskScheduler.shared.isActing, await TaskScheduler.shared.isCovered(description) { return true }   // agreed to when it was scheduled
         resolveConfirm(false)   // only one at a time
-        let needsYes = phoneAsked || PhoneLink.shared.origin != nil || Away.isUserGone(), seconds = needsYes ? PhoneLink.confirmSeconds : seconds
+        confirmsTask = asTask
+        let isTask = TaskScheduler.shared.isActing
+        let needsYes = takesYes ?? (isTask || phoneAsked || PhoneLink.shared.origin != nil) || Away.isUserGone(), seconds = !needsYes ? seconds : isTask ? TaskScheduler.confirmSeconds : PhoneLink.confirmSeconds
         (confirmLimit, confirmNeedsYes, confirmID) = (seconds, needsYes, UUID())
         phase = .confirming(description)
         confirmRemaining = seconds

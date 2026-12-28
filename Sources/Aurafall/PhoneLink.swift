@@ -306,7 +306,7 @@ final class PhoneLink: ObservableObject {
         phones.noteLanguage(language, of: phone)
 
         // Whoever is near a locked phone can say "Hi Jarvis", so a yes has to wait for its owner.
-        if r.headers["x-locked"] != nil, Session.shared.confirmID != nil, Self.isYes(text) { return .json(["status": "locked", "heard": text]) }
+        if r.headers["x-locked"] != nil, Session.shared.confirmID != nil, Self.isYes(text) || Session.shared.confirmsTask && TaskAnswer.read(text) == .yes { return .json(["status": "locked", "heard": text]) }
         if settlesConfirm(text, from: phone) { return .json(["status": "accepted", "heard": text]) }
         let session = Session.shared, isStop = session.asksToStop(text)
         BarController.shared.reveal()   // whoever is at the Mac should see what is going on, and can stop it
@@ -322,6 +322,11 @@ final class PhoneLink: ObservableObject {
         let session = Session.shared
         guard session.confirmID != nil, !session.asksToStop(text) else { return false }
         if session.keepComment(text) { return true }   // "too long" is neither
+        if session.confirmsTask, phone == nil || phone == origin {
+            let answer = TaskAnswer.read(text)
+            if answer == .unclear { Speaker.shared.say(language.own(TaskScheduler.unclear)) } else { session.resolveConfirm(answer == .yes) }
+            return answer != .change   // that goes to Claude, who reads the changed task back
+        }
         let isYes = Self.isYes(text) && (phone == nil || phone == origin)
         session.resolveConfirm(isYes)
         return isYes || Self.isNo(text)
@@ -414,6 +419,9 @@ final class PhoneLink: ObservableObject {
         guard origin == nil, server.isRunning else { return }
         origin = phones.all.max { $0.lastUsed < $1.lastUsed }?.id
     }
+
+    /// Its app is open, so it hears a reply at once.
+    func isListening(_ phone: UUID) -> Bool { streams.contains { $0.phone == phone } }
 
     /// "Should I go ahead?" has been answered, so it is no longer what the phone should show.
     func questionIsOver() { reply = nil }

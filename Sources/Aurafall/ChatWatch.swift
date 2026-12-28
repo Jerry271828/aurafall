@@ -257,7 +257,19 @@ final class ChatWatch {
     private struct Tracking { let id: UUID; let task: Task<Void, Never>; let what: AgentAlert.Ongoing; var answering = false }
     private var tracking: [ChatSurface: Tracking] = [:]
 
+    /// A message is about to be sent, or its answer isn't finished.
+    var isTracking: Bool { !tracking.isEmpty }
     var ongoing: [AgentAlert.Ongoing] { tracking.values.filter(\.answering).map(\.what) }
+
+    /// Whether the open chat of this app is a new one: nobody has said anything in it. False also if that can't be told.
+    func isNewChat(in app: NSRunningApplication) async -> Bool {
+        guard ChatSurface.allCases.contains(where: { $0.bundleIDs.contains(app.bundleIdentifier ?? "") }),
+              let window = AX.element(AX.app(app.processIdentifier, timeout: AX.messagingTimeout), kAXFocusedWindowAttribute) else { return false }
+        AXUIElementSetMessagingTimeout(window, 0.5)
+        let target = DesktopChatWindow(element: window)
+        guard let seen = await Task.detached(priority: .utility, operation: { target.sample() }).value else { return false }
+        return seen.turns.isEmpty && seen.responseControls == 0 && !seen.generating
+    }
 
     enum Start: Equatable { case fresh, keepCurrent, refuse(String) }
 

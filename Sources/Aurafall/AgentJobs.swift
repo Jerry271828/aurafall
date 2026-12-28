@@ -48,6 +48,9 @@ struct AgentAlert: Codable, Equatable {
                   outcome: job.state == .done ? .finished : .failed)
     }
 
+    /// About something other than an agent, in a sentence of its own.
+    init(text: String, language: Language) { (id, self.text, self.language) = (UUID(), String(text.prefix(Self.longest)), language) }
+
     enum Outcome { case finished, failed, cancelled, unconfirmed }
 
     /// Claude can be busy in several places at once, so an alert says which one it is about.
