@@ -189,6 +189,8 @@ private final class StreamWire: PhoneWire {
         } catch { close() }
     }
 
+    func stepBack() async { try? await stream.send().setPriority(p: -1) }
+
     func close() {
         let (stream, isFinished) = (stream, isFinished)
         Task {

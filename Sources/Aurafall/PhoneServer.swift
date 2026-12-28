@@ -32,7 +32,10 @@ protocol PhoneWire: AnyObject {
     /// The last thing can only follow what is part of the same answer.
     func send(_ data: Data, isLast: Bool, isAnswer: Bool) async
     func close()
+    /// Anything else to the same phone goes first.
+    func stepBack() async
 }
+extension PhoneWire { func stepBack() async {} }
 
 /// From Tailscale, or a test.
 @MainActor
@@ -102,6 +105,16 @@ final class PhoneConnection {
         await send(PhoneAnswer(type: type).head(isStream: true), isAnswer: true)
         while let piece = await next() { await send(piece, isAnswer: true) }
         await finish(sending: Data(), linger: linger)
+    }
+
+    /// For an answer that goes on while the phone reports back. `begin` sends the rest of it and returns when it is over.
+    func converse(_ type: String, linger: TimeInterval, _ begin: () async -> Void) async {
+        close(after: nil)
+        await wire.stepBack()
+        await send(PhoneAnswer(type: type).head(isStream: true), isAnswer: true)
+        await begin()
+        await send(Data(), isLast: true)
+        close(after: linger)
     }
 
     /// Stays until the phone leaves or is thrown out.

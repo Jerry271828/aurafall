@@ -21,13 +21,15 @@ class Outgoing(
 )
 
 /** The Mac's answer. Reading [body] holds the thread until something comes. */
-class Reply(val status: Int, val body: InputStream, private val headers: (String) -> String?) {
+class Reply(val status: Int, val body: InputStream, private val headers: (String) -> String?, private val answer: ((ByteArray) -> Unit)? = null) {
     fun header(name: String): String? = headers(name)
+    /** Reports back while the answer is still coming. Only a direct link can do that. */
+    fun report(bytes: ByteArray) { answer?.invoke(bytes) }
 }
 
 /** A way to the Mac. */
 interface Route {
-    /** Whether the Mac can be reached this way without Tailscale. Then sound is compressed. */
+    /** Whether the Mac can be reached this way without Tailscale. Then sound is compressed and the screen is a video. */
     val isDirect: Boolean
     /** Hands over the answer for as long as [read] takes, on a thread that may wait. No answer is an [IOException]. */
     suspend fun <T> send(out: Outgoing, read: (Reply) -> T): T

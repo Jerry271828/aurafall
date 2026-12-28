@@ -179,7 +179,7 @@ final class PhoneLink: ObservableObject {
     private static let routes: [String: (method: String, limit: Int)] = [
         "/v1/pair": ("POST", 4096), "/v1/say": ("POST", Wave.maxBytes), "/v1/confirm": ("POST", 4096), "/v1/stop": ("POST", 4096), "/v1/unpair": ("POST", 4096),
         "/v1/agent-alert/ack": ("POST", 512),
-        "/v1/events": ("GET", 0), "/v1/state": ("GET", 0), "/v1/screen": ("GET", 0),
+        "/v1/events": ("GET", 0), "/v1/state": ("GET", 0), "/v1/screen": ("GET", 0), "/v1/screen/video": ("GET", 0),
     ]
     private static let speechPath = "/v1/speech/"
 
@@ -251,6 +251,7 @@ final class PhoneLink: ObservableObject {
             return .done
         case "/v1/stop": Session.shared.submit("stop", from: phone.id); return .done
         case "/v1/screen": return if let view = r.headers["x-live"] { await watch(view, r, on: connection, phone) } else { await screen(for: phone.id) }
+        case "/v1/screen/video": return await film(r.headers["x-live"] ?? "", on: connection, phone)
         case "/v1/unpair":
             connection.phone = nil   // so that this answer still gets through
             remove(phone.id)
@@ -391,6 +392,25 @@ final class PhoneLink: ObservableObject {
             case .ended: .error(409, "Somebody at your Mac ended this.")
             }
         } catch { return Self.noPicture(error) }
+    }
+
+    /// The screen as video, see `ScreenVideo`. The phone answers while it goes on, which only works over `DirectLink`.
+    private func film(_ view: String, on connection: PhoneConnection, _ phone: PairedPhone) async -> PhoneAnswer? {
+        guard UUID(uuidString: view) != nil else { return .error(400, "The request has no number.") }
+        guard !Voice.isScreenLocked() else { return .error(503, "Your Mac is locked") }
+        guard ScreenWatch.shared.mayStay(view, phone.id, phone.name) else { return .error(409, "Somebody at your Mac ended this.") }
+        let source = ScreenWatch.shared.source(), own = phones.language(of: phone.id)
+        do { try await source.check() } catch { return Self.noPicture(error) }
+        let video = ScreenVideo(source, noPicture: own.own("Your Mac couldn't take a picture of its screen. It may be locked or asleep."), send: { await connection.send($0, isAnswer: true) }, receive: { await connection.receive() })
+        await connection.converse("application/octet-stream", linger: server.deadlines.linger) {
+            await video.run { @MainActor [phones] in
+                if Voice.isScreenLocked() { return own.own("Your Mac is locked") }
+                if !phones.contains(phone.id) { return own.own("This phone isn't paired with this Mac any more.") }
+                return ScreenWatch.shared.mayStay(view, phone.id, phone.name) ? nil : own.own("Somebody at your Mac ended this.")
+            }
+        }
+        ScreenWatch.shared.left(view)
+        return nil
     }
 
     private static func noPicture(_ error: Error) -> PhoneAnswer {

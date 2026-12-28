@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -139,13 +140,17 @@ class DirectRoute(private val ticket: String, private val key: ByteArray) : Rout
             currentCoroutineContext().ensureActive()
             throw InterruptedIOException("Couldn't send that in time")
         }
-        runInterruptible(Dispatchers.IO) {
-            val input = StreamInput(stream.recv(), out.left.coerceIn(1, Mac.SILENCE_MS)).buffered(1 shl 16)
-            val lines = head(input)
-            val status = lines.first().split(' ').getOrNull(1)?.toIntOrNull() ?: throw IOException("Not an answer")
-            val known = lines.drop(1).associate { it.substringBefore(':').trim().lowercase() to it.substringAfter(':').trim() }
-            read(Reply(status, input, { known[it.lowercase()] }))
-        }
+        val reports = Channel<ByteArray>(Channel.UNLIMITED)
+        val reporting = launch { try { for (bytes in reports) stream.send().writeAll(bytes) } catch (_: IrohException) { } }   // reading notices it too
+        try {
+            runInterruptible(Dispatchers.IO) {
+                val input = StreamInput(stream.recv(), out.left.coerceIn(1, Mac.SILENCE_MS)).buffered(1 shl 16)
+                val lines = head(input)
+                val status = lines.first().split(' ').getOrNull(1)?.toIntOrNull() ?: throw IOException("Not an answer")
+                val known = lines.drop(1).associate { it.substringBefore(':').trim().lowercase() to it.substringAfter(':').trim() }
+                read(Reply(status, input, { known[it.lowercase()] }) { reports.trySend(it) })
+            }
+        } finally { reporting.cancel() }
     }
 
     private fun head(input: InputStream): List<String> {

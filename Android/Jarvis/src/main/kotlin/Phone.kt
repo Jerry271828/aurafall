@@ -615,6 +615,38 @@ class Phone(private val context: Context) {
         }
     }
 
+    /** Whether the screen comes as a video, which it does without Tailscale. */
+    val films get() = mac?.isDirect == true
+
+    /** Shows the Mac's screen on [player] until it is over for good; [onChange] hears why there is nothing at the moment, null once there is. */
+    suspend fun film(player: Player, onChange: (Watched?) -> Unit) {
+        val view = UUID.randomUUID().toString()
+        val pause = pauser()
+        while (true) {
+            val mac = mac ?: return
+            try {
+                var isShown = false
+                val began = SystemClock.elapsedRealtime()
+                player.restart()
+                val why = mac.film(view) { frame, shown ->
+                    player.show(frame) {
+                        shown()
+                        if (!isShown) { isShown = true; Log.i(TAG, "The Mac's screen after ${SystemClock.elapsedRealtime() - began} ms"); scope.launch { onChange(null) } }
+                    }
+                }
+                return onChange(Watched(why = why, isOver = true))
+            } catch (e: Refused) {
+                if (e.status == 401) return forget(context.getString(R.string.removed))
+                return onChange(Watched(why = e.message, isOver = true))
+            } catch (e: IOException) {
+                Log.i(TAG, "The live screen broke off: $e")
+                onChange(Watched(why = (e as? NotReady)?.why ?: context.getString(R.string.status_no_connection)))
+                if (!mac.isDirect) return   // now it comes through Tailscale, as pictures
+                pause(1_000)
+            }
+        }
+    }
+
     private fun speak(line: Line) {
         val alert = alertPlayback
         alert?.cancel()

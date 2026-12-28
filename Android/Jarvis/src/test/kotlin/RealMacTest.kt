@@ -3,6 +3,10 @@ package local.aurafall.phone
 import computer.iroh.SecretKey
 import java.io.File
 import java.io.IOException
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -90,8 +94,19 @@ class RealMacTest {
         assertEquals("I opened the report. You said: June", next().text)
 
         if (mac.isDirect) {
+            // The screen as video, words meanwhile, and the end when somebody there stops it.
+            val frames = Channel<Frame>(Channel.UNLIMITED)
+            val view = UUID.randomUUID().toString()
+            val film = async(Dispatchers.IO + SupervisorJob()) { mac.film(view) { frame, shown -> frames.trySend(frame); shown() } }
+            val first = withTimeout(10_000) { frames.receive() }
+            assertArrayEquals(byteArrayOf(0, 0, 0, 1, 0x40), first.data.copyOf(5))
+            assertEquals(640 to 400, first.width to first.height)
+            withTimeout(10_000) { repeat(10) { frames.receive() } }
+            ask(Request.typed("Write another poem"))
+            assertEquals("I wrote a short poem about the rain and put it in Notes.", next().text)
             // The network goes away: everything breaks off at once, and comes back on a new connection.
             mac.hangUp()
+            assertThrows(IOException::class.java) { runBlocking { withTimeout(5_000) { film.await() } } }
             withTimeout(5_000) { events.join() }
             assertEquals("accepted", untilAnswered(20_000, System::currentTimeMillis, { delay(it) }) { mac.say(poem, it) }?.status)
             events = follow()
