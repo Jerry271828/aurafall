@@ -45,6 +45,8 @@ final class Voice {
     private static func words(_ text: String) -> [String] {
         text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" }.map(String.init)
     }
+    /// Chinese has no spaces, so there each character counts as a word.
+    static func wordsOrCharacters(_ text: String) -> [String] { words(text).flatMap { LanguageGuess.isChinese($0) ? $0.map(String.init) : [$0] } }
     private static let unfinishedEndings: Set<String> = ["um", "uh", "er", "hmm", "and", "or", "but", "then", "so", "because", "the", "a", "an", "my", "to", "for", "of", "from", "with", "into", "about", "if", "whether", "called", "named", "saying"]
 
     private var engine: AVAudioEngine?
@@ -162,7 +164,7 @@ final class Voice {
         guard let now = self.reply, now.hasPrefix(reply), Session.shared.micOn, let text = heard.text.map(HeardNames.correct) else { return }
         let isStop = Session.shared.asksToStop(text)
         let addressed = Self.name.isNamedGoodbye(text) || Self.name.rest(of: text) == ""
-        guard heard.who != .someoneElse || isStop, interruption.isReal(Self.words(text), over: Self.words(now), isStop: isStop || addressed, isSure: tap.talkOver.knowsTheRoom) else { return }
+        guard heard.who != .someoneElse || isStop, interruption.isReal(Self.wordsOrCharacters(text), over: Self.wordsOrCharacters(now), isStop: isStop || addressed, isSure: tap.talkOver.knowsTheRoom) else { return }
         letThemTalk()
         Speaker.shared.stop()
     }

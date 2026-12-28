@@ -54,7 +54,10 @@ final class PhoneLink: ObservableObject {
     var hearChinese: ([Float]) async throws -> String = { try await ChineseSpeech.transcribe($0) }
     var chineseProblem: () async -> String? = { await ChineseSpeech.shared.problem() }
     var chineseVoice: () -> PhoneSpeech.Reader? = {
-        ChineseVoice.phoneReader().map { read in { text, part in
+        if NaturalVoice.mandarin.state == .ready, let id = NaturalVoice.mandarinID(chosen: AppSettings.shared.mandarinVoiceID) {
+            return { text, part in for try await next in NaturalVoice.mandarin.synthesize(text, voice: id) { part(next) } }
+        }
+        return ChineseVoice.phoneReader().map { read in { text, part in
             let sound = try await read(text), speed = AppSettings.shared.speechSpeed
             part(try await Task.detached { try Tempo.change(sound, by: speed, rate: ChineseVoice.rate) }.value)
         } }

@@ -213,12 +213,12 @@ struct SpeechSettings: View {
                 ForEach(voices, id: \.identifier) { Text(Speaker.label($0)).tag($0.identifier) }
             }
             .disabled(!settings.speakReplies)
-            if !mandarin.isEmpty {
-                Picker("Mandarin voice", selection: $settings.mandarinVoiceID) {
-                    ForEach(mandarin, id: \.identifier) { Text(ChineseVoice.label($0)).tag($0.identifier == mandarin[0].identifier ? "" : $0.identifier) }
-                }
-                .disabled(!settings.speakReplies)
+            Picker("Mandarin voice", selection: $settings.mandarinVoiceID) {
+                ForEach(NaturalVoice.mandarinVoices, id: \.id) { Text("\($0.name) (natural)").tag($0.id == NaturalVoice.mandarinVoices[0].id ? "" : $0.id) }
+                Divider()
+                ForEach(mandarin, id: \.identifier) { Text(ChineseVoice.label($0)).tag($0.identifier) }
             }
+            .disabled(!settings.speakReplies)
             LabeledContent("Speed") {
                 HStack {
                     Slider(value: $settings.speechSpeed, in: Tempo.range, step: 0.1) { Text("Speed") }.labelsHidden()
@@ -231,6 +231,7 @@ struct SpeechSettings: View {
                 if !mandarin.isEmpty { Button("In Mandarin") { Speaker.shared.say(ChineseVoice.sample, here: true) }.accessibilityLabel("Play a sample in Mandarin") }
             }
             .disabled(!settings.speakReplies)
+            if !settings.understandChinese, NaturalVoice.mandarinID(chosen: settings.mandarinVoiceID) != nil { Hint("The natural Mandarin voice comes with “Understand Chinese”. Until then it's the Mac's voice.") }
             if natural.state == .loading {
                 Hint("Getting the natural voice (150 MB, once). Until then it's the Mac's voice.")
             } else if natural.state == .failed {
@@ -242,6 +243,7 @@ struct SpeechSettings: View {
         }
         .onChange(of: settings.speakReplies) { Speaker.shared.warmUp() }
         .onChange(of: settings.voiceID) { Speaker.shared.warmUp() }
+        .onChange(of: settings.mandarinVoiceID) { Speaker.shared.warmUp() }
         .onReceive(NotificationCenter.default.publisher(for: AVSpeechSynthesizer.availableVoicesDidChangeNotification)) { _ in (voices, mandarin) = (Speaker.voices(), ChineseVoice.voices()) }
     }
 }
@@ -378,6 +380,7 @@ struct OnboardingView: View {
             Text("Ask in words or voice and \(AppName.current) uses your Mac for you: it sees the screen, clicks, types, and shows you where things are.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 420)
             PermissionsView()
+            ChineseQuestion()
             Text("Press \(settings.shortcut.rawValue) anywhere to summon the bar. Press it again, hit Esc twice, or say “stop” to stop. Move your mouse to take over at any time.")
                 .font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 440)
             Button("Get started") { settings.onboarded = true; onDone() }

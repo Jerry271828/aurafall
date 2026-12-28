@@ -1,6 +1,6 @@
 import AVFoundation
 
-/// Chinese replies as sound, all in one of the Mac's own voices: Kokoro's Mandarin voices garble English names ("GitHub" comes out as "yi tu").
+/// Chinese replies in one of the Mac's own voices: if the user chose one, and until `NaturalVoice.mandarin` is there.
 enum ChineseVoice {
     static let rate = 24_000
 
@@ -43,7 +43,7 @@ enum ChineseVoice {
         }
     }
 
-    /// The one chosen in Settings. Otherwise, or once that is gone from this Mac: Tingting, which comes with macOS, else the best Mandarin voice installed.
+    /// The one chosen in Settings. Otherwise, or once that is gone from this Mac, or while the natural one isn't ready: Tingting, which comes with macOS, else the best Mandarin voice installed.
     @MainActor static var macVoice: AVSpeechSynthesisVoice? {
         let id = AppSettings.shared.mandarinVoiceID
         return (id.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: id)) ?? standard
@@ -63,7 +63,12 @@ enum ChineseVoice {
         let more = [voice.language == "zh-TW" ? "Taiwan" : nil, voice.quality == .premium ? "premium" : voice.quality == .enhanced ? "enhanced" : nil].compactMap { $0 }
         return voice.name + (more.isEmpty ? "" : " (\(more.joined(separator: ", ")))")
     }
-    static let sample = "我给小王回了消息，把会议改到了三点半。"
+    static let sample = "我给小王回了消息，把会议改到了三点半。GitHub 上有一个新的 pull request。"
+    /// Of any choice in Settings.
+    static func name(of id: String) -> String {
+        if let natural = NaturalVoice.mandarinID(chosen: id) { return NaturalVoice.mandarinVoices.first { $0.id == natural }!.name + " (natural)" }
+        return voices().first { $0.identifier == id }.map(label) ?? id
+    }
 
     private static let patience: Duration = .seconds(6), lastPartsTake: Duration = .milliseconds(200)
 

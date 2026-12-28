@@ -25,6 +25,7 @@ final class ChineseSpeech: ObservableObject {
 
     /// Does what the setting says, downloading the model the first time.
     func applySetting() {
+        NaturalVoice.updateMandarin()
         guard AppSettings.shared.understandChinese else {
             loading?.cancel()
             (loading, state) = (nil, .off)
@@ -133,7 +134,28 @@ struct ChineseSettings: View {
     var body: some View {
         Section {
             ChineseSetting(title: "Understand Chinese", isOn: $settings.understandChinese, speech: .shared)
-        } footer: { Hint("Recognizes Mandarin at your Mac and from your phone.", more: "It works out by itself whether you speak Mandarin or English. macOS downloads Apple's Mandarin speech model the first time.") }
+        } footer: { Hint("Recognizes Mandarin at your Mac and from your phone.", more: "It works out by itself whether you speak Mandarin or English, and answers in the same language. Apple's Mandarin speech model and a natural Mandarin voice (240 MB) are downloaded the first time.") }
+    }
+}
+
+/// Asked when setting up. Nothing more is to be done for it, here or in System Settings.
+struct ChineseQuestion: View {
+    @EnvironmentObject var settings: AppSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Image(systemName: "character.bubble").font(.title2).foregroundStyle(.secondary)
+                VStack(alignment: .leading) {
+                    Text("Do you also speak Chinese? 你也说中文吗？").font(.headline)
+                    Text("To understand Mandarin and answer in it. Downloads 240 MB.").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Toggle("Do you also speak Chinese?", isOn: $settings.understandChinese).labelsHidden().toggleStyle(.switch)
+            }
+            .onChange(of: settings.understandChinese) { ChineseSpeech.shared.applySetting() }
+            ZStack(alignment: .leading) { ChineseProgress() }.font(.caption).frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+        }
     }
 }
 
@@ -144,11 +166,31 @@ private struct ChineseSetting: View {
 
     var body: some View {
         Toggle(title, isOn: $isOn).onChange(of: isOn) { speech.applySetting() }
+        ChineseProgress()
+    }
+}
+
+/// How far what it takes to understand and speak Chinese has got.
+private struct ChineseProgress: View {
+    @ObservedObject private var speech = ChineseSpeech.shared
+    @ObservedObject private var voice = NaturalVoice.mandarin
+
+    var body: some View {
         switch speech.state {
         case .off: EmptyView()
         case .checking: ProgressView("Getting ready…").controlSize(.small)
         case .downloading(let part): ProgressView("Downloading Apple's speech model…", value: part)
-        case .ready: Label("Ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .ready:
+            switch voice.state {
+            case .loading: ProgressView("Getting the Chinese voice (240 MB, once)…").controlSize(.small)
+            case .failed:
+                HStack {
+                    Label("Couldn't get the Chinese voice, so it's the Mac's voice.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Brand.ember)
+                    Spacer()
+                    Button("Try again") { NaturalVoice.updateMandarin() }
+                }
+            case .idle, .ready: Label("Ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            }
         case .failed(let why):
             HStack {
                 Label("Couldn't download it: \(why)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Brand.ember)

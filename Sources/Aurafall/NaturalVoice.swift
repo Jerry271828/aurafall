@@ -1,44 +1,89 @@
 import AVFoundation
 import FluidAudio
 
-/// Kokoro, a natural-sounding voice that runs on this Mac. The model (about 150 MB) downloads once; no text is sent anywhere.
+/// Kokoro, a natural-sounding voice that runs on this Mac. The model (about 150 MB, and 240 MB for Mandarin) downloads once; no text is sent anywhere.
 @MainActor
 final class NaturalVoice: ObservableObject {
-    static let shared = NaturalVoice()
+    static let shared = NaturalVoice(isMandarin: false), mandarin = NaturalVoice(isMandarin: true)
     enum State: Equatable { case idle, loading, ready, failed }
 
     nonisolated static let voices = [(id: "af_heart", name: "Heart"), (id: "af_bella", name: "Bella"), (id: "am_michael", name: "Michael")]
+    nonisolated static let mandarinVoices = [(id: "zf_001", name: "Female"), (id: "zm_010", name: "Male")]
 
     @Published private(set) var state = State.idle
     // The folded generator is beta and adds about 550 MB for a few hundredths of a second.
-    private let model = KokoroAneManager(directory: Agent.workDir.appendingPathComponent("Voice"), version: .v3, foldedGenerator: false)
+    private let model: KokoroAneManager, isMandarin: Bool
+
+    private init(isMandarin: Bool) {
+        self.isMandarin = isMandarin
+        model = KokoroAneManager(variant: isMandarin ? .mandarin : .english, directory: Agent.workDir.appendingPathComponent("Voice"), version: .v3, foldedGenerator: false)
+    }
 
     /// The Kokoro voice for a saved choice; nil means the user picked one of the Mac's own voices.
     nonisolated static func id(chosen: String) -> String? {
         chosen.isEmpty ? voices[0].id : voices.first { $0.id == chosen }?.id
     }
 
+    /// The same for Mandarin.
+    nonisolated static func mandarinID(chosen: String) -> String? {
+        chosen.isEmpty ? mandarinVoices[0].id : mandarinVoices.first { $0.id == chosen }?.id
+    }
+
+    /// Gets the Mandarin voice for those who speak it, and frees its memory for those who don't any more.
+    static func updateMandarin() {
+        let settings = AppSettings.shared
+        if settings.understandChinese, mandarinID(chosen: settings.mandarinVoiceID) != nil {
+            if settings.speakReplies || settings.phoneLink { Task { await mandarin.load() } }
+        } else if mandarin.state == .ready {
+            mandarin.state = .idle
+            Task { await mandarin.model.cleanup() }
+        }
+    }
+
     func load() async {
         guard state == .idle || state == .failed else { return }
         state = .loading
         do {
-            try await model.initialize(preloadVoices: Set(Self.voices.map(\.id)), prewarm: .stages)
+            try await model.initialize(preloadVoices: Set((isMandarin ? Self.mandarinVoices : Self.voices).map(\.id)), prewarm: .stages)
+            if isMandarin { _ = try await model.englishPhonemes(for: "Ready") }   // for the names in it
             state = .ready
         } catch {
-            NSLog("Aurafall voice: Kokoro unavailable, using the Mac's voice: \(error)")
+            NSLog("Aurafall voice: Kokoro\(isMandarin ? " for Mandarin" : "") unavailable, using the Mac's voice: \(error)")
             state = .failed
         }
     }
 
     /// The sound of each sentence as soon as it is ready. Kokoro could talk faster itself, but from 1.5 on it swallows words.
     func synthesize(_ text: String, voice: String, speed: Double? = nil) -> AsyncThrowingStream<[Float], Error> {
-        let parts = model.synthesizeStreaming(text: text, voice: voice), speed = speed ?? AppSettings.shared.speechSpeed
+        let parts = sentences(of: text, voice: voice), speed = speed ?? AppSettings.shared.speechSpeed
         return AsyncThrowingStream { sink in
             let work = Task {
                 do {
                     for try await part in parts {
-                        let sound = Self.withoutLead(part.samples)
+                        let sound = Self.withoutLead(part)
                         sink.yield(try await Task.detached { try Tempo.change(sound, by: speed, rate: KokoroAneConstants.sampleRate) }.value)
+                    }
+                    sink.finish()
+                } catch { sink.finish(throwing: error) }
+            }
+            sink.onTermination = { _ in work.cancel() }
+        }
+    }
+
+    /// As Kokoro makes them.
+    private func sentences(of text: String, voice: String) -> AsyncThrowingStream<[Float], Error> {
+        let model = model, isMandarin = isMandarin
+        return AsyncThrowingStream { sink in
+            let work = Task {
+                do {
+                    if isMandarin {
+                        for piece in MixedText.pieces(of: text) {
+                            let sounds = try await MixedText.sounds(of: piece, mandarin: { try await model.phonemes(for: $0) }, english: { try await model.englishPhonemes(for: $0) })
+                            try Task.checkCancellation()
+                            sink.yield(try await model.synthesizeFromPhonemesDetailed(sounds, voice: voice).samples)
+                        }
+                    } else {
+                        for try await part in model.synthesizeStreaming(text: text, voice: voice) { sink.yield(part.samples) }
                     }
                     sink.finish()
                 } catch { sink.finish(throwing: error) }

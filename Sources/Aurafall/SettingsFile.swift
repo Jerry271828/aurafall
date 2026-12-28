@@ -64,8 +64,8 @@ enum SettingsFile {
         flag("sayHiBack", "Say hi and bye back", \.greetsBack),
         flag("readRepliesAloud", "Read replies aloud", \.speakReplies, .voice),
         choice("voice", "Voice", \.voiceID, .voice, show: voiceName) { id in id.isEmpty || NaturalVoice.voices.contains { $0.id == id } || Speaker.voices().contains { $0.identifier == id } },
-        choice("mandarinVoice", "Mandarin voice", \.mandarinVoiceID, show: { id in ChineseVoice.voices().first { id.isEmpty || $0.identifier == id }.map(ChineseVoice.label) ?? id }) { id in
-            id.isEmpty || ChineseVoice.voices().contains { $0.identifier == id }
+        choice("mandarinVoice", "Mandarin voice", \.mandarinVoiceID, .voice, show: ChineseVoice.name) { id in
+            NaturalVoice.mandarinID(chosen: id) != nil || ChineseVoice.voices().contains { $0.identifier == id }
         },
         item("speechSpeed", "Speed of the voice", \.speechSpeed, show: Tempo.label) { raw in
             guard bool(raw) == nil, let speed = raw as? Double, Tempo.range.contains(speed) else { return nil }
