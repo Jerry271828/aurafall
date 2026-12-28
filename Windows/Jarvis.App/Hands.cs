@@ -146,16 +146,17 @@ internal static class Hands
             StillThere();
             Send(pass, [.. batch]);
             batch.Clear();
-            await Task.Delay(8, pass);
+            await Task.Delay(10, pass);
         }
         foreach (var rune in text.EnumerateRunes())
         {
             if (rune.Value is '\n' or '\t')
             {
                 await Flush();
+                await Task.Delay(20, pass);
                 StillThere();
                 Press(rune.Value == '\t' ? tab : softBreaks ? softEnter : enter, pass);
-                await Task.Delay(12, pass);
+                await Task.Delay(30, pass);   // a new line is more work for an app than a letter
             }
             else if (hasKeys && rune.IsBmp && KeyFor((char)rune.Value, layout) is { } key)
             {
@@ -163,7 +164,7 @@ internal static class Hands
                 batch.Add(Key(key.Code, true));
                 batch.Add(Key(key.Code, false));
                 if (key.IsShifted) batch.Add(Key(0x10, false));
-                if (batch.Count >= 24) await Flush();
+                if (batch.Count >= 8) await Flush();   // about 400 letters a second; much faster than that, some apps lose a few
             }
             else
             {

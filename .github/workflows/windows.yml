@@ -24,14 +24,15 @@ jobs:
       JARVIS_PICTURES: ${{ github.workspace }}\pictures
     steps:
       - uses: actions/checkout@v4
-      # This machine starts with a page of Windows' first-run setup in front of everything.
-      - name: Close the setup page
+      # This machine starts with a page of Windows' first-run setup in front of everything, and a window that offers to install Linux and keeps coming forward.
+      - name: Close what is in the way
         if: matrix.os == 'windows-11-arm' && matrix.part != 'Shared'
         shell: pwsh
         run: |
           Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
-          Get-Process WWAHost, CloudExperienceHost*, UserOOBEBroker, FirstLogonAnim, SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction Continue
+          Get-Process WWAHost, CloudExperienceHost*, UserOOBEBroker, FirstLogonAnim, SystemSettings, wsl -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction Continue
           Start-Sleep 3
+          Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
       - run: dotnet test ${{ matrix.part == 'Shared' && 'Windows/Jarvis.Tests' || format('Windows/Jarvis.WindowsTests --filter FullyQualifiedName~.{0}', matrix.part) }} --logger "console;verbosity=normal" --blame-hang-timeout 4m
       - uses: actions/upload-artifact@v4
         if: always() && matrix.part != 'Shared'
