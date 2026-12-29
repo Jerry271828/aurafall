@@ -97,6 +97,27 @@ public sealed class SpeechTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.True(wrong.Count <= files.Count / 6, string.Join("\n", wrong));
     }
 
+    /// The sound that says it listens is heard by the microphone too, while the user may already be talking.
+    [SpeechFact] public async Task TheStartSoundIsNoWord()
+    {
+        var store = new ModelStore(Models);
+        using var ears = Recognizer.Load(store, SpeechModel.English)!;
+        using var voice = NaturalVoice.Load(store)!;
+        var chime = Wave.Resample(Chime.Samples(isBeginning: true), Chime.Rate);
+        var alone = await ears.Recognize([.. chime.Select(s => s * 0.4f), .. new float[Wave.Rate]], default);
+        output.WriteLine("The sound alone: " + alone);
+        var said = Wave.Resample(voice.Say("Please open the calendar and show me tomorrow.", NaturalVoice.Voices[0].Id, 1), voice.Rate);
+        foreach (int after in new[] { 0, Wave.Rate / 5 })
+        {
+            var both = new float[after + said.Length + Wave.Rate / 2];
+            said.CopyTo(both, after);
+            for (int i = 0; i < chime.Length; i++) both[i] += chime[i] * 0.4f;   // as loud as speakers near a microphone
+            var heard = await ears.Recognize(both, default);
+            output.WriteLine($"{after}: {heard}");
+            Assert.Equal(Plain("Please open the calendar and show me tomorrow."), Plain(heard));
+        }
+    }
+
     [SpeechFact] public async Task SilenceSaysLittle()
     {
         using var recognizer = Recognizer.Load(new ModelStore(Models), SpeechModel.English)!;

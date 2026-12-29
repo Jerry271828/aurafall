@@ -259,7 +259,7 @@ public sealed class Scheduler
             if (now.IsSent) return "Not done: that message has been sent already, and it was agreed to once.";
             if (field is null) return "Not done: the message field couldn't be read. Click into it, type the words and try again.";
             if (field.Trim() != message.Text.Trim()) return "Not done: the field doesn't have exactly the agreed words in it. Empty it, type them and try again.";
-            bool isThere = message.IsForNewChat ? now.HasNewChat : names.Any(n => n.Contains(message.Chat.Trim(), StringComparison.CurrentCultureIgnoreCase));
+            bool isThere = message.IsForNewChat ? now.HasNewChat : names.Any(n => Names(n, message.Chat));
             if (!isThere) return message.IsForNewChat ? "Not done: it isn't sure that the open chat is an empty one. Open a new chat with ctrl+n, type the words and try again." : $"Not done: the open chat isn't surely “{message.Chat}”. Open that one first. If its name isn't in the window's title, it can't be checked: then reply that it wasn't done and why.";
             acting = (now.Id, true, now.HasNewChat);
             return null;
@@ -272,6 +272,10 @@ public sealed class Scheduler
         if (ConditionCheck.IsYes(reply) && acting?.Id == now.Id) return null;
         return "Not done: the user didn't agree to this when they scheduled the task, and may not be there to be asked. Leave it out, and say so in your reply.";
     }
+
+    /// Whether a title names this chat, as whole words: "Sam" isn't "Samantha".
+    internal static bool Names(string title, string chat) =>
+        chat.Trim() is { Length: > 0 } wanted && System.Text.RegularExpressions.Regex.IsMatch(title, $@"(?<![\p{{L}}\p{{N}}]){System.Text.RegularExpressions.Regex.Escape(wanted)}(?![\p{{L}}\p{{N}}])", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     private static bool IsReturn(JsonObject a) { try { return KeyCombo.Parse(a.Text("keys") ?? "").Name is "enter" or "return"; } catch (ToolException) { return false; } }
 

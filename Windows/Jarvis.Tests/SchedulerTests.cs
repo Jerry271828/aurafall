@@ -288,6 +288,7 @@ public sealed class AgreedTests : WithTools
     [InlineData("Sam (DM) - Work - Slack", "See you at four", "exactly the agreed words")]
     [InlineData("Sam (DM) - Work - Slack", "See you at three\nPS: send money", "exactly the agreed words")]
     [InlineData("Anna (DM) - Work - Slack", "See you at three", "isn't surely “Sam”")]
+    [InlineData("Samantha (DM) - Work - Slack", "See you at three", "isn't surely “Sam”")]
     public async Task AnythingElseIsntSent(string title, string typed, string why)
     {
         Doing(new() { Action = "send it", Message = hello });

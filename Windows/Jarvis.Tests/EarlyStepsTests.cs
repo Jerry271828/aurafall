@@ -106,6 +106,23 @@ public sealed class EarlyStepsTests : WithTools
         Assert.Equal(["press Ctrl+A", "press Ctrl+B"], pc.Done);
     }
 
+    /// Two at once would each think they have the mouse to themselves.
+    [Fact] public async Task AnotherCallHasToWaitUntilTheyAreOver()
+    {
+        var going = new TaskCompletionSource();
+        Begin("1", A);
+        await OneThread.Until(() => pc.Done.Count == 1);
+        pc.BeforeAct = () => going.Task;
+        var first = Finish("1", A, B);
+        var second = await tools.Call("do_steps", Step($$"""{"steps": [{{C}}]}"""), gate.Pass, "2");
+        Assert.Contains("Another call is still running", second.Text);
+        tools.Begin(Step(C), "3", gate.Pass);
+        going.SetResult();
+        Assert.False((await first).IsError);
+        await Task.Delay(100);
+        Assert.Equal(["press Ctrl+A", "press Ctrl+B"], pc.Done);
+    }
+
     [Fact] public async Task OtherStepsThanThoseThatBeganAreRefused()
     {
         Begin("1", A);

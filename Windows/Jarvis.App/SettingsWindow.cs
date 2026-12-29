@@ -14,6 +14,9 @@ namespace Jarvis.App;
 internal sealed class SettingsHooks
 {
     public required ModelStore Models { get; init; }
+    /// Before a model is deleted, and once one has come or gone.
+    public Action LetModelsGo { get; init; } = () => { };
+    public Action ModelsChanged { get; init; } = () => { };
     /// Returns why a shortcut can't be used, or null.
     public Func<string, string?> TryShortcut { get; init; } = _ => null;
     public Func<string?> NewPhoneCode { get; init; } = () => null;
@@ -70,13 +73,13 @@ internal sealed partial class SettingsWindow : Window
         start.Click += (_, _) => Change(s => s with { StartsWithWindows = start.IsChecked == true });
         Add(start);
 
-        Add(Talking(hooks.Models));
+        Add(Talking(hooks));
 
         Add(Head("Reading aloud"), Note("Jarvis reads the beginning of each answer aloud. It stays on this PC. Press Esc, Stop, or start talking, and it is quiet at once."));
         var speaks = new CheckBox { Content = "Read answers aloud", IsChecked = now.SpeaksReplies, Margin = new(0, 4, 0, 0) };
         speaks.Click += (_, _) => Change(s => s with { SpeaksReplies = speaks.IsChecked == true });
         Add(speaks);
-        Add(Voice(hooks.Models));
+        Add(Voice(hooks));
         Add(Choice("Speed", new[] { 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2 }.Append(now.SpeechSpeed).Distinct().Order().Select(x => (SettingsFile.SpeedLabel(x), x)).ToArray(), now.SpeechSpeed, v => Change(s => s with { SpeechSpeed = v })));
 
         Add(Phones(hooks.NewPhoneCode, hooks.GiveLastAnswer));
@@ -201,8 +204,9 @@ internal sealed partial class SettingsWindow : Window
     }
 
     /// Windows' own voices, and natural ones that are fetched only after the user says yes to their size and source.
-    private StackPanel Voice(ModelStore models)
+    private StackPanel Voice(SettingsHooks hooks)
     {
+        var models = hooks.Models;
         var (model, part) = (SpeechModel.Kokoro, new StackPanel());
         var box = new ComboBox { MinWidth = 340, HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetName(box, "Voice");
@@ -244,8 +248,10 @@ internal sealed partial class SettingsWindow : Window
         remove.Click += (_, _) =>
         {
             if (Jarvis.Speech.NaturalVoice.Is(store.Now.Voice)) Change(s => s with { Voice = "" });
+            hooks.LetModelsGo();
             try { models.Remove(model); status.Text = "Removed."; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { status.Text = "They are still in use. Try again in a moment."; }
+            hooks.ModelsChanged();
             Fill();
         };
         Fill();
@@ -256,8 +262,9 @@ internal sealed partial class SettingsWindow : Window
     private CancellationTokenSource? downloading;
 
     /// Hold a key to talk. Off at first; the model is fetched only after the user says yes to its size and source.
-    private StackPanel Talking(ModelStore models)
+    private StackPanel Talking(SettingsHooks hooks)
     {
+        var models = hooks.Models;
         var model = SpeechModel.English;
         var part = new StackPanel();
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new(0, 6, 0, 0) };
@@ -303,8 +310,10 @@ internal sealed partial class SettingsWindow : Window
         {
             Change(s => s with { HoldToTalk = false });
             on.IsChecked = false;
+            hooks.LetModelsGo();
             try { models.Remove(model); status.Text = "Removed."; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { status.Text = "It couldn't be removed yet: " + e.Message; }
+            hooks.ModelsChanged();
             Show();
         };
         Closed += (_, _) => downloading?.Cancel();

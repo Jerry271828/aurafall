@@ -132,6 +132,7 @@ internal sealed class Host : IDisposable
             talk?.Cancel();
             replies?.Stop();
             if (!agent.IsBusy && !session.IsWorking) return;
+            if (isStop) jobs.CancelAll();   // Esc Esc means everything, like "stop"
             agent.Stop();
             session.Reply = isStop ? "Stopped." : "You took over, so I stopped.";
             bar.Open(toType: false);
@@ -368,6 +369,17 @@ internal sealed class Host : IDisposable
         return WindowsVoice.Say(sentence, Jarvis.Speech.NaturalVoice.Is(now.Voice) ? "" : now.Voice, now.SpeechSpeed, stop);
     }
 
+    /// Before the files of a model are deleted: nothing may hold them open.
+    private void LetModelsGo()
+    {
+        talk?.Cancel();
+        replies?.Stop();
+        if (phone is not null) phone.Hear = null;
+        speech?.Dispose();
+        speech = null;
+        lock (naturalGuard) { natural?.Dispose(); natural = null; }
+    }
+
     /// Frees its memory, and its files, once nobody needs it.
     private void LetNaturalVoiceGo() => Task.Run(() => { lock (naturalGuard) { natural?.Dispose(); natural = null; } });
 
@@ -421,7 +433,7 @@ internal sealed class Host : IDisposable
     {
         if (window is null)
         {
-            window = new(settings, new() { Models = models!, TryShortcut = TryShortcut, NewPhoneCode = NewPhoneCode, GiveLastAnswer = to => { if (lastAnswer is not { } last || phone is null) return false; phone.Give(last, to); return true; }, MayStartWithWindows = data is null, Routines = routines, Keys = keys, KeyChanged = () => agent?.StartAfresh(), Reactions = reactions, Tasks = tasks, Shortcuts = shortcuts, Awake = awake, Live = live, AskClaude = question => ClaudeRun.Ask(question, isSmall: false, Path.Combine(data ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jarvis"), "ask"), settings.Now, keys, CancellationToken.None) });
+            window = new(settings, new() { Models = models!, TryShortcut = TryShortcut, NewPhoneCode = NewPhoneCode, GiveLastAnswer = to => { if (lastAnswer is not { } last || phone is null) return false; phone.Give(last, to); return true; }, MayStartWithWindows = data is null, Routines = routines, Keys = keys, KeyChanged = () => agent?.StartAfresh(), LetModelsGo = LetModelsGo, ModelsChanged = () => ApplyTalk(settings.Now), Reactions = reactions, Tasks = tasks, Shortcuts = shortcuts, Awake = awake, Live = live, AskClaude = question => ClaudeRun.Ask(question, isSmall: false, Path.Combine(data ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Jarvis"), "ask"), settings.Now, keys, CancellationToken.None) });
             window.Closed += (_, _) => window = null;
             window.Show();
         }

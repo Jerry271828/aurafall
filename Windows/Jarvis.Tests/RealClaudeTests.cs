@@ -35,7 +35,7 @@ public sealed class RealClaudeTests(Xunit.Abstractions.ITestOutputHelper output)
     }
 
     /// The whole app apart from the windows, with the real Claude and a pretend PC. `answer`: what the user says when asked.
-    private void Try(string request, Action<PretendMachine> set, bool answer, Action<PretendMachine, List<string>, string> check, bool again = false)
+    private void Try(string request, Action<PretendMachine> set, bool answer, Action<PretendMachine, List<string>, string> check, bool again = false, string? then = null)
     {
         if (Environment.GetEnvironmentVariable("JARVIS_REAL_CLAUDE") != "1") return;
         var folder = Directory.CreateTempSubdirectory("jarvis-real-").FullName;
@@ -51,10 +51,17 @@ public sealed class RealClaudeTests(Xunit.Abstractions.ITestOutputHelper output)
             var routines = new Routines(null);
             agent.Use(tools, routines, () => pc.Front()?.App, () => false);
             agent.Told += takeover.Disarm;
+            var scheduler = new Scheduler(settings, new() { Look = _ => Task.FromResult("Folder Downloads, 1 item: report.pdf.crdownload, still being downloaded") }, null) { Confirm = (question, pass) => session.Confirm(question, pass) };
+            (tools.Tasks, tools.Shortcuts, tools.Point) = (scheduler, new(settings, scheduler), p => pc.Done.Add("point at " + p.Target.Center + ": " + p.Text));
+            settings.Change(s => s with { LearnsFromReactions = true });
+            var log = tools.Reactions = new ReactionLog(settings, new KeysInMemory(), folder);
+            agent.Learned = () => (log.Instructions, log.Version);
+            agent.Finished += () => log.Finished(true);
+            void Hear(string text) => log.Hear(text, null, session.Reply, false, false);
             var here = SynchronizationContext.Current!;
             var calls = new List<string>();
             var asked = new List<string>();
-            server.List = ToolCatalog.List;
+            server.List = () => ToolCatalog.List(log.Tools);
             server.Call = (name, args, _, id) =>
             {
                 if (id is null) calls.Add("NO NUMBER for this call");
@@ -72,6 +79,7 @@ public sealed class RealClaudeTests(Xunit.Abstractions.ITestOutputHelper output)
             bool isOver = false;
             agent.Finished += () => isOver = true;
             var watch = System.Diagnostics.Stopwatch.StartNew();
+            Hear(request);
             await agent.Send(request);
             await OneThread.Until(() => isOver, 100, "an answer to: " + request);
             var answered = watch.Elapsed.TotalSeconds;
@@ -87,6 +95,17 @@ public sealed class RealClaudeTests(Xunit.Abstractions.ITestOutputHelper output)
                 output.WriteLine($"AGAIN ({watch.Elapsed.TotalSeconds:0.0} s, {calls.Count - before} calls, {routines.Count} known)");
                 Assert.Equal(before, calls.Count);
             }
+            if (then is not null)
+            {
+                (isOver, var before) = (false, calls.Count);
+                Hear(then);
+                await agent.Send(then);
+                await OneThread.Until(() => isOver, 100, "an answer to: " + then);
+                foreach (var line in calls.Skip(before).Append("THEN " + session.Reply)) output.WriteLine(line);
+            }
+            foreach (var t in scheduler.Tasks) output.WriteLine("TASK " + t.ReadBack(scheduler.Now));
+            foreach (var x in log.Rules) output.WriteLine("RULE " + x.Text);
+            (left, rules, now) = (scheduler.Tasks, log.Rules, settings.Now);
             Assert.Equal(PhaseKind.Idle, session.Phase.Kind);
             check(pc, asked, session.Reply);
         }, 110);
@@ -99,6 +118,42 @@ public sealed class RealClaudeTests(Xunit.Abstractions.ITestOutputHelper output)
         Assert.Contains("tile_right CalculatorApp", pc.Done);
         Assert.Empty(asked);
     }, again: true);
+
+    private IReadOnlyList<ScheduledTask> left = [];
+    private IReadOnlyList<Rule> rules = [];
+    private Settings now = new();
+
+    [Fact] public void SchedulesATask() => Try("When report.pdf has finished downloading, open it. Check every 5 minutes and give up after two hours.", _ => { }, true, (pc, asked, _) =>
+    {
+        Assert.Single(asked);
+        if (left.Count == 0) return;
+        Assert.Equal((WhenKind.Condition, 5), (left[0].When, left[0].Every));
+        Assert.Empty(pc.Done);
+    });
+
+    [Fact] public void ShowsWhere() => Try("Where do I click to send this message?", pc =>
+    {
+        pc.Open = [new(1, 1, "slack", "Sam - Slack", new(100, 100, 800, 600))];
+        pc.Elements = [new("edit", "Message to Sam", "Hi", new(150, 600, 600, 40)), new("button", "Send", "", new(780, 600, 60, 40))];
+    }, false, (pc, asked, _) =>
+    {
+        Assert.Contains(pc.Done, d => d.StartsWith("point at ScreenPoint { X = 810"));
+        Assert.DoesNotContain(pc.Done, d => d.StartsWith("press") || d.StartsWith("click"));   // shown, not done for them
+        Assert.Empty(asked);
+    });
+
+    [Fact] public void ChangesItsOwnSettings() => Try("Please talk a bit faster and put your bar on the left.", _ => { }, true, (_, asked, _) =>
+    {
+        Assert.Single(asked);
+        Assert.True(now.SpeechSpeed > 1);
+        Assert.Equal(BarPlace.Left, now.BarPlace);
+    });
+
+    [Fact] public void LearnsFromACorrection() => Try("Which browser do I have open?", pc => pc.Open = [new(1, 1, "msedge", "News", new(100, 100, 800, 600))], true, (_, _, _) =>
+    {
+        Assert.Single(rules);
+        Assert.Contains("Chrome", rules[0].Text);
+    }, then: "No. When I say the browser I always mean Chrome.");
 
     private static readonly AppWindow notes = new(1, 1, "notepad", "Untitled - Notepad", new(100, 100, 800, 600));
 

@@ -3,7 +3,7 @@
 Jarvis for Windows has only run on GitHub's test machines so far. This list is for the first person who tries it on a real PC.
 
 - **Part 1, the basics:** about 10 minutes.
-- **Part 2, everything else:** about 20 minutes more.
+- **Part 2, everything else:** about 20 minutes more for steps 11 to 36, and 15 for the new things, steps 37 to 49.
 
 Each step says what to do and what should happen. If something else happens, write down the step number, what you saw, and if you can, take a screenshot (<kbd>Win</kbd> <kbd>Shift</kbd> <kbd>S</kbd>). That is all a bug report needs.
 
@@ -33,7 +33,7 @@ Jarvis sends a picture of your screen to Claude with every request, so close any
 
 If all ten work, the basics are fine.
 
-## Part 2: everything else (20 minutes)
+## Part 2: everything else (35 minutes)
 
 ### Safety
 
@@ -83,6 +83,34 @@ Skip what your PC doesn't have.
 | 34 | Tap the right Ctrl key briefly, or press Ctrl+C with the right Ctrl. | Nothing happens: a tap or a shortcut isn't talking. |
 | 35 | Tick **Read answers aloud** and ask something. While it reads, press Esc. | It reads the answer with a Windows voice, and is quiet at once when you press Esc. |
 | 36 | If your PC has no microphone, or Windows doesn't let apps use it (Settings → Privacy & security → Microphone), hold the key and talk. | A clear message about the microphone, not a hang. |
+
+### New: quicker, and showing where
+
+| # | Do this | What should happen |
+|---|---|---|
+| 37 | Ask *Put Notepad on the left and my browser on the right.* Then ask exactly the same again. | It works both times. The second time it takes less than a second or two, as Claude isn't asked. |
+| 38 | Ask *Where do I click to print this?* with a document open. | It draws a box around the place with an arrow and a few words, and clicks nothing. Rest the mouse on the words: they stay. Move away: they go after a few seconds. |
+| 39 | Ask *Send: test* in your chat with yourself, take your hands off the keyboard, and press <kbd>Tab</kbd> when it asks. | Tab is a yes, and the message is sent once. |
+| 40 | Ask *Talk a bit faster and put your bar on the left.* | It asks once, and after your yes the bar moves. |
+
+### New: later, and in the background
+
+| # | Do this | What should happen |
+|---|---|---|
+| 41 | Ask *In 2 minutes, open the calculator.* Answer what it asks, click Yes, and take your hands off. | After 2 minutes the calculator opens, once. Settings → Open Tasks shows it as done. |
+| 42 | Ask *When a file called test.txt is in my Downloads folder, open it. Check every minute, give up after 10 minutes.* Click Yes, then save a file with that name there. | Within about a minute it opens, without asking again. |
+| 43 | Ask *Make shortcut 27: right away, open Notepad.* Click Yes. Then type only *27*. | Saving opens nothing. After 27 it asks once, and Notepad opens. |
+| 44 | Ask *Keep my PC awake for 30 minutes.* | The bar shows *Awake 0:30* and counts down. The screen doesn't turn off. |
+| 45 | Only if you have a project folder: ask *Have Claude explain the code in C:\path\to\folder in the background.* | It asks first and names the folder. A small button shows under the bar; when it is done, Jarvis says so, and a click shows the answer. |
+
+### New: learning, voices, backup
+
+| # | Do this | What should happen |
+|---|---|---|
+| 46 | In the settings choose the voice **Heart (natural)**. | It asks before downloading about 150 MB. Afterwards answers are read in a natural voice. Write down how long it takes until you hear it, and whether it stutters: slow laptops may. |
+| 47 | Settings → Open Teach → Start, and answer three situations with the keys 1 to 3. | Each key goes on to the next. Esc goes back. |
+| 48 | Switch on **Learn from my reactions** in Teach, ask for something, then say or type *Perfect*. | It answers *Got it.* at once, and the feedback shows in Teach. |
+| 49 | Settings → Backup → Export, then change the place of the bar, then Import the file. | It shows what will change before anything does. **Undo the import** brings the other place back. |
 
 ### When things go wrong
 

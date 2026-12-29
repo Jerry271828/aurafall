@@ -171,6 +171,7 @@ public sealed class ServiceTests : IDisposable
         int over = 0;
         agent.Finished += () => over++;
         async Task<string> Ask(string text) { int before = over; await agent.Send(text); await OneThread.Until(() => over > before, what: text); return session.Reply; }
+        agent.WarmUp();   // nothing is set up yet, and nobody has asked
         Assert.Equal(Service.Incomplete, await Ask("names"));
         keys.Save(Service.Of(settings.Now)!.Account, "test-key");
         var names = await Ask("names");

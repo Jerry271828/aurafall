@@ -50,7 +50,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
     {
         Gate.Check(pass);
         if (id is null) knowsIds = false; else over.Add(id);
-        if (early is { } begun)
+        if (early is { IsTaken: false } begun)
         {
             // Those of a request that is over or of a reply that broke off end first, so that never two act at once.
             bool isThis = begun.Pass == pass && name == "do_steps" && (id is null || id == begun.Id);
@@ -62,7 +62,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
                 if (begun.Pass == pass && begun.Log.Count > 0)
                     return await Picture($"Not done yet: your last reply broke off after these steps had been done already:\n{string.Join('\n', begun.Log)}\nLook at the screenshot and send only what is left.\n", pass) with { IsError = true };
             }
-            else isBusy = false;   // it goes on in here
+            else (begun.IsTaken, isBusy) = (true, false);   // it goes on in here, and until it is over no other call may
         }
         Using(name, a);
         if (name == ReactionLog.Tool && Reactions is not null) return Reactions.Learn(a);
@@ -98,7 +98,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
     {
         public readonly CancellationToken Pass = pass;
         public readonly List<string> Log = [];
-        public bool IsDoubtful, HasFailed, WasStopped, HasActed;
+        public bool IsDoubtful, HasFailed, WasStopped, HasActed, IsTaken;
         /// The app a yes was for.
         public string? ApprovedFor;
         // For those that begin early:
@@ -115,6 +115,7 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
     public void Begin(JsonObject step, string id, CancellationToken pass)
     {
         if (pass.IsCancellationRequested || !knowsIds || over.Contains(id)) return;
+        if (early is { IsTaken: true }) return;
         if (early is { } old && old.Id != id)
         {
             if (!old.Last.IsCompleted || old.Pass == pass) return;
@@ -178,8 +179,8 @@ public sealed class Tools(IMachine machine, Session session, SettingsStore setti
     public async Task<string?> Repeat(JsonArray steps, CancellationToken pass)
     {
         Gate.Check(pass);
-        if (early is { } old) await old.Last;
-        if (isBusy && early is null) return "Something else was still being done.";
+        if (early is { IsTaken: false } old) await old.Last;
+        if (isBusy && early is null or { IsTaken: true }) return "Something else was still being done.";
         (early, isBusy) = (null, true);
         try
         {

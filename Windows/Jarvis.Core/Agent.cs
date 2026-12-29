@@ -216,7 +216,7 @@ public sealed class Agent : IDisposable
     public void WarmUp()
     {
         if (process is not null || isBusy || ClaudeCode.Find(settings.Now.ClaudePath) is not { } path) return;
-        try { Launch(path); } catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException) { }
+        try { Launch(path); } catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException or ToolException) { }   // the first request says what is wrong
     }
 
     /// Ends everything at once. Claude is closed, as it might otherwise go on; the next one is told what was said so far.
