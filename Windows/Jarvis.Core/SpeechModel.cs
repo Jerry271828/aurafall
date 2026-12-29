@@ -25,13 +25,14 @@ public sealed record SpeechModel(string Folder, string Title, string Licence, st
         ]);
 
     /// Kokoro 1.0 by hexgrad (Apache-2.0), in the form sherpa-onnx reads: the voice the Mac has too. Only the English parts are fetched.
+    /// Not the compressed one, although it is a third of the size: on the test machines it took 1.2 seconds for each second of speech, this one half a second.
     public static readonly SpeechModel Kokoro = new("kokoro-en", "Kokoro", "Apache-2.0, hexgrad",
-        "https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/d384ef19c482b7ada4a247f3441a652c9c3a7c87/",
+        "https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/8da34122463e59320677a45b8b86ff182ba07c82/",
         [
             new("tokens.txt", 687, "6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425"),
             new("lexicon-us-en.txt", 5956885, "7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14"),
             new("voices.bin", 28200960, "1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29"),
-            new("model.int8.onnx", 114260535, "6bd8278f9da7ef00b4efba1478b05a8d284187dc3de441685ffe23e96c13ec61"),
+            new("model.onnx", 325560556, "b40f62b166ac8164b0627ef48a0b358eda0985e272fb03ef5252e7206305da11"),
         ]);
 }
 

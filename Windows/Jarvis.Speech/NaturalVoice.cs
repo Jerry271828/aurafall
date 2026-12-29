@@ -24,11 +24,11 @@ public sealed class NaturalVoice : IDisposable
         if (!store.Has(model)) return null;
         string Of(string name) => store.PathOf(model, model.Files.Single(f => f.Name == name));
         var config = new OfflineTtsConfig { MaxNumSentences = 1 };
-        config.Model.Kokoro.Model = Of("model.int8.onnx");
+        config.Model.Kokoro.Model = Of("model.onnx");
         config.Model.Kokoro.Voices = Of("voices.bin");
         config.Model.Kokoro.Tokens = Of("tokens.txt");
         config.Model.Kokoro.Lexicon = Of("lexicon-us-en.txt");
-        config.Model.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 2);   // measured: more only get in each other's way
+        config.Model.NumThreads = Math.Clamp(Environment.ProcessorCount, 1, 4);   // measured on Windows, x64 and Arm
         return new(new OfflineTts(config), new(File.ReadLines(Of("lexicon-us-en.txt"))));
     }
 
@@ -36,7 +36,7 @@ public sealed class NaturalVoice : IDisposable
     /// Whether it can say this word as it is written.
     public bool Knows(string word) => words.Knows(word);
 
-    /// One sentence. On a slow PC it takes nearly as long as the sentence lasts.
+    /// One sentence. Takes about half as long as it lasts, on the machines it was measured on.
     public float[] Say(string sentence, string voice, double speed)
     {
         var text = SpeakableText.Of(sentence, Knows);

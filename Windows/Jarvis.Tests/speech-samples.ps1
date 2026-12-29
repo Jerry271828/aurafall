@@ -52,9 +52,9 @@ function Fetch($folder, $source, $files) {
   }
 }
 Fetch $folder $source $files
-Fetch (Join-Path $Models 'kokoro-en') 'https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/d384ef19c482b7ada4a247f3441a652c9c3a7c87/' @{
+Fetch (Join-Path $Models 'kokoro-en') 'https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/8da34122463e59320677a45b8b86ff182ba07c82/' @{
   'lexicon-us-en.txt' = '7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14'
-  'model.int8.onnx' = '6bd8278f9da7ef00b4efba1478b05a8d284187dc3de441685ffe23e96c13ec61'
+  'model.onnx' = 'b40f62b166ac8164b0627ef48a0b358eda0985e272fb03ef5252e7206305da11'
   'tokens.txt' = '6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425'
   'voices.bin' = '1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29'
 }

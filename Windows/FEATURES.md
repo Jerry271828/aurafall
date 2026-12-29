@@ -59,7 +59,7 @@ The whole repository is only a few days old: its history starts on 24 December 2
 | Feature | Mac | Android | Windows | Copy to Windows? |
 |---|---|---|---|---|
 | Hold to talk, speech recognised on the computer | Yes (Apple's speech, then Cohere Transcribe) | Records, the Mac recognises | Built: hold right Ctrl (or F8/F9/F10/Pause), English, Moonshine Base via sherpa-onnx, off by default, 290 MB after a yes | Done (English only) |
-| Spoken replies with a voice on the computer | Yes (Kokoro) | Plays the Mac's audio | Built: Windows' own voices, or Kokoro after a download of 150 MB; off by default | Done (English) |
+| Spoken replies with a voice on the computer | Yes (Kokoro) | Plays the Mac's audio | Built: Windows' own voices, or Kokoro after a download of 360 MB; off by default | Done (English) |
 | Reads a reply sentence by sentence while the rest is being made | Yes | Yes | Built | Done |
 | Talking over a reply stops it | Yes, new (27 Dec) | — | Not built | Later |
 | Speech speed 0.5× to 2× | Yes, new (27 Dec) | Yes | Built | Done |

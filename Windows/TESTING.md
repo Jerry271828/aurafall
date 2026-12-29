@@ -107,7 +107,7 @@ Skip what your PC doesn't have.
 
 | # | Do this | What should happen |
 |---|---|---|
-| 46 | In the settings choose the voice **Heart (natural)**. | It asks before downloading about 150 MB. Afterwards answers are read in a natural voice. Write down how long it takes until you hear it, and whether it stutters: slow laptops may. |
+| 46 | In the settings choose the voice **Heart (natural)**. | It asks before downloading about 360 MB. Afterwards answers are read in a natural voice. Write down how long it takes until you hear it, and whether it stutters: slow laptops may. |
 | 47 | Settings → Open Teach → Start, and answer three situations with the keys 1 to 3. | Each key goes on to the next. Esc goes back. |
 | 48 | Switch on **Learn from my reactions** in Teach, ask for something, then say or type *Perfect*. | It answers *Got it.* at once, and the feedback shows in Teach. |
 | 49 | Settings → Backup → Export, then change the place of the bar, then Import the file. | It shows what will change before anything does. **Undo the import** brings the other place back. |
