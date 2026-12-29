@@ -80,11 +80,12 @@ public static class Wave
         throw new InvalidDataException("The WAV file has no sound in it.");
     }
 
-    /// Straight lines between the samples: plenty for speech.
     public static float[] Resample(float[] samples, int rate) => Resample(samples, rate, Rate);
     public static float[] Resample(float[] samples, int rate, int wanted)
     {
         if (rate == wanted || samples.Length == 0) return samples;
+        if (rate > wanted) return Lowered(samples, rate, wanted);
+        // Upwards, straight lines between the samples are plenty for speech.
         var result = new float[(int)((long)samples.Length * wanted / rate)];
         for (int i = 0; i < result.Length; i++)
         {
@@ -93,6 +94,26 @@ public static class Wave
             float right = left + 1 < samples.Length ? samples[left + 1] : samples[left];
             result[i] = (float)(samples[left] + (right - samples[left]) * (at - left));
         }
+        return result;
+    }
+
+    /// To a lower rate. What is too high for it has to go first: left in, it comes back as other sounds, and "shopping" is heard as "sopping".
+    private static float[] Lowered(float[] samples, int rate, int wanted)
+    {
+        const int reach = 12;   // zero crossings on each side
+        double step = (double)rate / wanted, cut = 0.95 / step, half = reach / cut;
+        var result = new float[(int)((long)samples.Length * wanted / rate)];
+        Parallel.For(0, result.Length, i =>
+        {
+            double at = i * step, sum = 0, weight = 0;
+            for (int n = Math.Max(0, (int)Math.Ceiling(at - half)); n <= Math.Min(samples.Length - 1, (int)(at + half)); n++)
+            {
+                double x = n - at, w = 0.5 + 0.5 * Math.Cos(Math.PI * x / half), y = Math.PI * x * cut, s = Math.Abs(y) < 1e-9 ? w : w * Math.Sin(y) / y;
+                sum += samples[n] * s;
+                weight += s;
+            }
+            result[i] = (float)(sum / weight);
+        });
         return result;
     }
 

@@ -19,6 +19,18 @@ public sealed class SoundTests
     [InlineData("the code is on the left", "the code is on the left")]
     public void NamesOfToolsArePutRight(string heard, string meant) => Assert.Equal(meant, HeardNames.Correct(heard));
 
+    /// What is too high for a lower rate has to be gone, not come back as another sound; the rest stays as it is.
+    [Theory] [InlineData(48000)] [InlineData(24000)] [InlineData(22050)]
+    public void ALowerRateAddsNoSounds(int rate)
+    {
+        float[] Tone(double pitch) => [.. Enumerable.Range(0, rate).Select(i => (float)(0.5 * Math.Sin(2 * Math.PI * pitch * i / rate)))];
+        static float Loud(float[] s) => MathF.Sqrt(s.Skip(500).SkipLast(500).Average(x => x * x));
+        Assert.InRange(Loud(Wave.Resample(Tone(1000), rate)), 0.34f, 0.36f);
+        Assert.InRange(Loud(Wave.Resample(Tone(5000), rate)), 0.33f, 0.36f);
+        Assert.True(Loud(Wave.Resample(Tone(10500), rate)) < 0.01f);
+        Assert.Equal(Wave.Rate, Wave.Resample(Tone(1000), rate).Length);
+    }
+
     [Fact] public void ASoundSurvivesItsFile()
     {
         var chime = Chime.Samples(isBeginning: true);
