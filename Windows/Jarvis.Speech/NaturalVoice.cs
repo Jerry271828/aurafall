@@ -46,7 +46,8 @@ public sealed class NaturalVoice : IDisposable
         {
             ObjectDisposedException.ThrowIf(isOver, this);
             // By its sounds, not its letters: the library leaves out every word that isn't in its dictionary.
-            var sound = tts.GenerateWithConfig(text, new() { Sid = place, Speed = 1, Tokens = [[.. words.Of(text)]] }, null);
+            // As numbers, not as text: Windows would hand the signs over in an old encoding, and the voice would talk gibberish.
+            var sound = tts.GenerateWithConfig(text, new() { Sid = place, Speed = 1, PhonemeCodepoints = [[.. words.Of(text).Select(s => char.ConvertToUtf32(s, 0))]] }, null);
             float[] samples;
             try { samples = sound.Samples; } finally { sound.Dispose(); }
             // It could talk faster itself, but from 1.5 on it swallows words.

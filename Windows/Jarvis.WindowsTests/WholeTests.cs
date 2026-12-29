@@ -62,6 +62,28 @@ public sealed class WholeTests : WithJarvis
         }
     });
 
+    /// The steps begin while they are still being written, and the reply that came along ends the request.
+    [Fact] public void TheReplyComesAlongWithTheSteps() => Run(async (jarvis, bar, window) =>
+    {
+        await jarvis.Ask($$"""stream 1500 {"steps": [{{Focus}}, {"press_keys": "ctrl+k"}], "say": "I pressed it, and this reply is a little longer so that writing it takes its time."}""" + "\nsay This must never be shown.");
+        await window.Has("keys K, Control");
+        await Desk.Until(() => jarvis.Reply(bar).StartsWith("I pressed it"), () => "the reply is shown. " + jarvis.Reply(bar));
+        await Task.Delay(1500);
+        Assert.StartsWith("I pressed it", jarvis.Reply(bar));
+        Assert.Single(window.Notes, n => n.StartsWith("keys K"));
+    });
+
+    /// What needs no Claude: these would otherwise be repeated by the pretend one or do nothing.
+    [Fact] public void KnowsShortcutsAndStayingAwake() => Run(async (jarvis, bar, _) =>
+    {
+        await jarvis.Ask("27");
+        await Desk.Until(() => jarvis.Reply(bar) == "There is no shortcut 27.", () => "the number is understood. " + jarvis.Reply(bar));
+        await jarvis.Ask("Keep my PC awake for 30 minutes");
+        await Desk.Until(() => jarvis.Reply(bar) == "I'll keep your PC awake for 30 minutes.", () => "it stays awake. " + jarvis.Reply(bar));
+        await jarvis.Ask("let my PC sleep again");
+        await Desk.Until(() => jarvis.Reply(bar) == "Okay, your PC may sleep as usual again.", () => "it may sleep again. " + jarvis.Reply(bar));
+    });
+
     [Fact] public void ItsOwnBarIsntInThePictures() => Run(async (jarvis, bar, window) =>
     {
         await jarvis.Ask("wait 2500\nsay done");

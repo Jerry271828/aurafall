@@ -64,6 +64,30 @@ jobs:
       - name: Computer-made speech and the model
         shell: powershell
         run: ./Windows/Jarvis.Tests/speech-samples.ps1 -Samples "$env:JARVIS_SPEECH_SAMPLES" -Models "$env:JARVIS_SPEECH_MODELS"
+      # Temporary: which file of the voice is quicker here.
+      - name: Voice speed
+        shell: pwsh
+        run: |
+          mkdir bench | Out-Null; cd bench
+          curl.exe -sfL -o model.onnx https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/8da34122463e59320677a45b8b86ff182ba07c82/model.onnx
+          '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup><ItemGroup><PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" /></ItemGroup></Project>' | Set-Content bench.csproj
+          @'
+          using SherpaOnnx; using System.Diagnostics;
+          var d = Path.Combine(Environment.GetEnvironmentVariable("JARVIS_SPEECH_MODELS")!, "kokoro-en") + "/";
+          Console.WriteLine($"{Environment.ProcessorCount} processors");
+          foreach (var model in new[] { d + "model.int8.onnx", "model.onnx" })
+              foreach (var threads in new[] { 1, 2, 4 })
+              {
+                  var c = new OfflineTtsConfig { MaxNumSentences = 1 };
+                  c.Model.Kokoro.Model = model; c.Model.Kokoro.Voices = d + "voices.bin"; c.Model.Kokoro.Tokens = d + "tokens.txt"; c.Model.Kokoro.Lexicon = d + "lexicon-us-en.txt"; c.Model.NumThreads = threads;
+                  var tts = new OfflineTts(c); tts.Generate("Warm up.", 1, 3).Dispose();
+                  double made = 0; var w = Stopwatch.StartNew();
+                  foreach (var s in new[] { "The website is open and the tests are here.", "The calendar is free for the rest of the day." }) { var a = tts.Generate(s, 1, 3); made += (double)a.NumSamples / a.SampleRate; a.Dispose(); }
+                  Console.WriteLine($"SPEED {Path.GetFileName(model)}, {threads} threads: {w.Elapsed.TotalSeconds / made:0.00} s for each second of speech");
+                  tts.Dispose();
+              }
+          '@ | Set-Content Program.cs
+          dotnet run -c Release
       - run: dotnet test Windows/Jarvis.Tests --filter "FullyQualifiedName~SpeechTests" --logger "console;verbosity=normal"
   app:
     name: App (${{ matrix.arch }})
